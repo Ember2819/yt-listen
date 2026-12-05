@@ -1,0 +1,625 @@
+package dev.ytlisten.playback
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.media.audiofx.LoudnessEnhancer
+import android.os.Bundle
+import android.util.Log
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import dev.ytlisten.MainActivity
+import dev.ytlisten.core.RepeatMode
+import dev.ytlisten.data.Engine
+import dev.ytlisten.data.PlaybackSnapshot
+import dev.ytlisten.data.TrackEntity
+import dev.ytlisten.extract.AllSourcesFailedException
+import dev.ytlisten.extract.ErrorText
+import dev.ytlisten.extract.Http
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Media3 library service hosting the ExoPlayer. Media3's default notification provides the native media
+ * notification, lockscreen and quick-settings player; MediaLibraryService also exposes a browse tree for
+ * Android Auto / Wear / Bluetooth browsers.
+ */
+@UnstableApi
+class PlaybackService : MediaLibraryService() {
+
+    private lateinit var engine: Engine
+    private lateinit var exo: ExoPlayer
+    private lateinit var player: ShufflingPlayer
+    private lateinit var trackResolver: TrackResolver
+    private var session: MediaLibrarySession? = null
+    private val scope: CoroutineScope = MainScope()
+
+    private var loudness: LoudnessEnhancer? = null
+    private var normalize = false
+
+    private var sleepJob: Job? = null
+    private var sleepEndsAt: Long? = null
+    private var sleepAtEndOfTrack = false
+
+    private var countedCurrent = false
+    private var errorRetries = 0
+    private var consecutiveSkips = 0
+    private var restoring: Job? = null
+    private var currentFavorite = false
+
+    override fun onCreate() {
+        super.onCreate()
+        engine = Engine.get(this)
+        trackResolver = TrackResolver(engine)
+
+        // OkHttp for streaming; adds a default UA only when the resolved stream didn't specify one.
+        val okHttp = Http.client.newBuilder()
+            .callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                chain.proceed(if (req.header("User-Agent") == null) req.newBuilder().header("User-Agent", Http.BROWSER_UA).build() else req)
+            }
+            .build()
+        val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(okHttp))
+        val dataSourceFactory = ResolvingDataSource.Factory(upstream, trackResolver)
+
+        exo = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(30_000)
+            .build()
+        player = ShufflingPlayer(exo)
+        exo.addListener(listener)
+
+        val sessionActivity = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaLibrarySession.Builder(this, player, callback)
+            .setSessionActivity(sessionActivity)
+            .setMediaButtonPreferences(buttons())
+            .build()
+        setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
+
+        observeSettings()
+        restoreIfEmpty()
+        startPeriodicSave()
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        saveState()
+        if (!isPlaybackOngoing) pauseAllPlayersAndStopSelf()
+    }
+
+    override fun onDestroy() {
+        saveState()
+        sleepJob?.cancel()
+        scope.cancel()
+        releaseLoudness()
+        session?.run {
+            release()
+            session = null
+        }
+        exo.removeListener(listener)
+        exo.release()
+        super.onDestroy()
+    }
+
+    // ---- settings: skip silence & volume normalisation ----
+
+    private fun observeSettings() {
+        scope.launch {
+            engine.settings.settings.map { it.skipSilence to it.normalizeVolume }.distinctUntilChanged().collect { (skip, norm) ->
+                exo.skipSilenceEnabled = skip
+                normalize = norm
+                applyLoudness()
+            }
+        }
+    }
+
+    private fun applyLoudness() {
+        if (!normalize) { releaseLoudness(); return }
+        val sid = exo.audioSessionId
+        if (sid == C.AUDIO_SESSION_ID_UNSET) return
+        try {
+            if (loudness == null) loudness = LoudnessEnhancer(sid)
+            loudness?.setTargetGain(NORMALIZE_GAIN_MB)
+            loudness?.enabled = true
+        } catch (e: Throwable) {
+            Log.w(TAG, "LoudnessEnhancer unavailable: ${e.message}")
+            releaseLoudness()
+        }
+    }
+
+    private fun releaseLoudness() {
+        runCatching { loudness?.release() }
+        loudness = null
+    }
+
+    // ---- state persistence ----
+
+    private fun snapshot(): PlaybackSnapshot? {
+        if (exo.mediaItemCount == 0) return null
+        return PlaybackSnapshot(
+            queueIds = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId },
+            index = exo.currentMediaItemIndex,
+            positionMs = exo.currentPosition.coerceAtLeast(0),
+            shuffle = exo.shuffleModeEnabled,
+            repeat = when (exo.repeatMode) { Player.REPEAT_MODE_ALL -> RepeatMode.ALL; Player.REPEAT_MODE_ONE -> RepeatMode.ONE; else -> RepeatMode.OFF },
+            speed = exo.playbackParameters.speed,
+        )
+    }
+
+    /** Persists queue/position and the current track's resume position. Uses the app scope so it outlives the service. */
+    private fun saveState() {
+        if (!::exo.isInitialized || restoring?.isActive == true) return
+        val snap = snapshot() ?: return
+        val id = exo.currentMediaItem?.mediaId
+        val pos = exo.currentPosition
+        val dur = exo.duration
+        engine.scope.launch {
+            engine.playbackState.save(snap)
+            if (id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
+                engine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
+            }
+        }
+    }
+
+    private fun startPeriodicSave() {
+        scope.launch {
+            while (isActive) {
+                delay(10_000)
+                if (exo.isPlaying) saveState()
+            }
+        }
+    }
+
+    private fun restoreIfEmpty() {
+        if (exo.mediaItemCount > 0) return
+        restoring = scope.launch {
+            try {
+                val snap = engine.playbackState.load() ?: return@launch
+                val items = withContext(Dispatchers.IO) { buildItems(snap.queueIds) }
+                if (items.isEmpty() || exo.mediaItemCount > 0) return@launch
+                val index = snap.queueIds.getOrNull(snap.index)?.let { id -> items.indexOfFirst { it.mediaId == id } }?.takeIf { it >= 0 } ?: 0
+                exo.setMediaItems(items, index, snap.positionMs)
+                player.restoreShuffleFlag(snap.shuffle)
+                exo.repeatMode = snap.repeat.toPlayer()
+                exo.setPlaybackSpeed(snap.speed.coerceIn(0.25f, 3f))
+                // Not prepared: avoids network use and a notification until the user presses play
+                // (Media3 prepares automatically on play).
+            } catch (e: Throwable) {
+                Log.w(TAG, "Restore failed", e)
+            }
+        }
+    }
+
+    private suspend fun buildItems(ids: List<String>): List<MediaItem> =
+        engine.library.getEntities(ids).map { MediaItems.fromEntity(this, engine.storage, it) }
+
+    // ---- player events ----
+
+    private val listener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            countedCurrent = false
+            errorRetries = 0
+            val id = mediaItem?.mediaId ?: return
+            trackResolver.retainOnly(setOf(id))
+            updateWakeMode(mediaItem)
+            if (exo.isPlaying) countPlay()
+            // Resume long tracks where the user left off (playlist changes are handled in onSetMediaItems).
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                scope.launch {
+                    val e = engine.library.getEntity(id) ?: return@launch
+                    val resume = resumePositionFor(e)
+                    if (resume > 0 && exo.currentMediaItem?.mediaId == id && exo.currentPosition < 5_000) exo.seekTo(resume)
+                }
+            }
+            refreshFavorite(id)
+            saveState()
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                consecutiveSkips = 0
+                countPlay()
+            } else {
+                saveState()
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && sleepAtEndOfTrack) {
+                setSleepAtEndOfTrack(false)
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                exo.currentMediaItem?.mediaId?.let { id -> engine.scope.launch { engine.library.savePosition(id, 0) } }
+                if (sleepAtEndOfTrack) setSleepAtEndOfTrack(false)
+            }
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = updateButtons()
+        override fun onRepeatModeChanged(repeatMode: Int) = updateButtons()
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            releaseLoudness(); applyLoudness()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val id = exo.currentMediaItem?.mediaId
+            Log.w(TAG, "Playback error on $id: ${error.errorCodeName}", error)
+            if (id == null) return
+            val httpRejected = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode in listOf(401, 403, 404, 410)
+            val offline = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                generateSequence<Throwable>(error) { it.cause }.any { it is AllSourcesFailedException && it.isNetworkOnly } ||
+                ErrorText.isNetwork(error)
+            val wasPlaying = exo.playWhenReady
+            when {
+                errorRetries < MAX_ERROR_RETRIES -> {
+                    errorRetries++
+                    trackResolver.invalidate(id, rejected = httpRejected || errorRetries > 1)
+                    exo.prepare()
+                    if (wasPlaying) exo.play()
+                }
+                // No connectivity: stay on this track (the user can press play again) instead of burning through the queue.
+                offline -> trackResolver.clearExclusions(id)
+                exo.hasNextMediaItem() && consecutiveSkips < exo.mediaItemCount -> {
+                    consecutiveSkips++
+                    errorRetries = 0
+                    trackResolver.clearExclusions(id)
+                    exo.seekToNextMediaItem()
+                    exo.prepare()
+                    if (wasPlaying) exo.play()
+                }
+                else -> trackResolver.clearExclusions(id)
+            }
+        }
+    }
+
+    private fun countPlay() {
+        if (countedCurrent) return
+        val id = exo.currentMediaItem?.mediaId ?: return
+        countedCurrent = true
+        engine.scope.launch { engine.library.markPlayed(id) }
+    }
+
+    private fun updateWakeMode(item: MediaItem) {
+        val downloaded = item.mediaMetadata.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true
+        exo.setWakeMode(if (downloaded) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
+    }
+
+    private fun resumePositionFor(e: TrackEntity): Long {
+        val durMs = e.durationSec * 1000
+        return if (durMs > LONG_TRACK_MS && e.lastPositionMs in 5_000 until (durMs - 15_000)) e.lastPositionMs else 0
+    }
+
+    private fun refreshFavorite(id: String) {
+        scope.launch {
+            currentFavorite = engine.library.getEntity(id)?.favorite == true
+            updateButtons()
+        }
+    }
+
+    // ---- custom buttons (shuffle / repeat / favorite) ----
+
+    private fun buttons(): List<CommandButton> {
+        val shuffle = CommandButton.Builder(if (::exo.isInitialized && exo.shuffleModeEnabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
+            .setDisplayName("Shuffle")
+            .setSessionCommand(SessionCommand(Commands.TOGGLE_SHUFFLE, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+        val repeatIcon = when (if (::exo.isInitialized) exo.repeatMode else Player.REPEAT_MODE_OFF) {
+            Player.REPEAT_MODE_ALL -> CommandButton.ICON_REPEAT_ALL
+            Player.REPEAT_MODE_ONE -> CommandButton.ICON_REPEAT_ONE
+            else -> CommandButton.ICON_REPEAT_OFF
+        }
+        val repeat = CommandButton.Builder(repeatIcon)
+            .setDisplayName("Repeat")
+            .setSessionCommand(SessionCommand(Commands.CYCLE_REPEAT, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+        val favorite = CommandButton.Builder(if (currentFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
+            .setDisplayName(if (currentFavorite) "Remove from favorites" else "Add to favorites")
+            .setSessionCommand(SessionCommand(Commands.TOGGLE_FAVORITE, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+        return listOf(shuffle, repeat, favorite)
+    }
+
+    private fun updateButtons() {
+        session?.setMediaButtonPreferences(buttons())
+    }
+
+    // ---- sleep timer ----
+
+    private fun setSleepTimer(minutes: Int) {
+        sleepJob?.cancel()
+        sleepJob = null
+        if (minutes <= 0) {
+            sleepEndsAt = null
+            publishExtras()
+            return
+        }
+        val endsAt = System.currentTimeMillis() + minutes * 60_000L
+        sleepEndsAt = endsAt
+        publishExtras()
+        sleepJob = scope.launch {
+            delay((endsAt - System.currentTimeMillis() - FADE_MS).coerceAtLeast(0))
+            // Gentle fade-out, then pause and restore volume.
+            val startVol = exo.volume
+            val steps = 20
+            repeat(steps) { i ->
+                exo.volume = startVol * (1f - (i + 1f) / steps)
+                delay(FADE_MS / steps)
+            }
+            exo.pause()
+            exo.volume = startVol
+            sleepEndsAt = null
+            sleepJob = null
+            publishExtras()
+        }
+    }
+
+    private fun setSleepAtEndOfTrack(enabled: Boolean) {
+        sleepAtEndOfTrack = enabled
+        exo.pauseAtEndOfMediaItems = enabled
+        publishExtras()
+    }
+
+    private fun publishExtras() {
+        session?.sessionExtras = Bundle().apply {
+            putLong(Commands.EXTRA_SLEEP_ENDS_AT, sleepEndsAt ?: 0L)
+            putBoolean(Commands.EXTRA_SLEEP_END_OF_TRACK, sleepAtEndOfTrack)
+        }
+    }
+
+    // ---- session callback ----
+
+    private val callback = object : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+                .add(SessionCommand(Commands.TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .add(SessionCommand(Commands.CYCLE_REPEAT, Bundle.EMPTY))
+                .add(SessionCommand(Commands.TOGGLE_FAVORITE, Bundle.EMPTY))
+                .add(SessionCommand(Commands.SET_SLEEP_TIMER, Bundle.EMPTY))
+                .add(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .setMediaButtonPreferences(buttons())
+                .build()
+        }
+
+        override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            publishExtras()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                Commands.TOGGLE_SHUFFLE -> player.shuffleModeEnabled = !player.shuffleModeEnabled
+                Commands.CYCLE_REPEAT -> exo.repeatMode = when (exo.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                Commands.TOGGLE_FAVORITE -> {
+                    val id = exo.currentMediaItem?.mediaId ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+                    currentFavorite = !currentFavorite
+                    updateButtons()
+                    val fav = currentFavorite
+                    engine.scope.launch { engine.library.setFavorite(id, fav) }
+                }
+                Commands.SET_SLEEP_TIMER -> setSleepTimer(args.getInt(Commands.ARG_MINUTES, 0))
+                Commands.SET_SLEEP_END_OF_TRACK -> setSleepAtEndOfTrack(args.getBoolean(Commands.ARG_ENABLED, false))
+                else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        /** Rebuild every incoming item from the database (controllers only send ids + metadata). */
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            withContext(Dispatchers.IO) {
+                val byId = engine.library.getEntities(mediaItems.map { it.mediaId }.distinct()).associateBy { it.id }
+                mediaItems.map { item ->
+                    byId[item.mediaId]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
+                        ?: item.buildUpon().setUri(MediaItems.trackUri(item.mediaId)).build()
+                }.toMutableList()
+            }
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            val ids = mediaItems.map { it.mediaId }
+            // Expand a browsed folder (e.g. Android Auto tapping a playlist) into its tracks.
+            val expanded = if (mediaItems.size == 1 && BrowseTree.isFolder(ids[0])) BrowseTree.tracksIn(engine, ids[0]).map { it.id } else ids
+            val items = withContext(Dispatchers.IO) {
+                val byId = engine.library.getEntities(expanded.distinct()).associateBy { it.id }
+                expanded.mapNotNull { id ->
+                    byId[id]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
+                        ?: mediaItems.firstOrNull { it.mediaId == id }?.buildUpon()?.setUri(MediaItems.trackUri(id))?.build()
+                }
+            }
+            val idx = if (expanded === ids) startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else 0
+            var pos = startPositionMs
+            if (pos == C.TIME_UNSET) {
+                val e = items.getOrNull(idx)?.mediaId?.let { engine.library.getEntity(it) }
+                pos = e?.let { resumePositionFor(it) }?.takeIf { it > 0 } ?: C.TIME_UNSET
+            }
+            MediaSession.MediaItemsWithStartPosition(items, if (startIndex == C.INDEX_UNSET) C.INDEX_UNSET else idx, pos)
+        }
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            val snap = engine.playbackState.load()
+            val items = snap?.let { withContext(Dispatchers.IO) { buildItems(it.queueIds) } }.orEmpty()
+            if (snap == null || items.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
+            val index = snap.queueIds.getOrNull(snap.index)?.let { id -> items.indexOfFirst { it.mediaId == id } }?.takeIf { it >= 0 } ?: 0
+            MediaSession.MediaItemsWithStartPosition(items, index, snap.positionMs)
+        }
+
+        // ---- browse tree (Android Auto / Wear / Bluetooth browsers) ----
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(MediaItems.folder(BrowseTree.ROOT, "Listen"), params))
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
+            BrowseTree.folderItem(engine, mediaId)?.let { return@future LibraryResult.ofItem(it, null) }
+            val e = engine.library.getEntity(mediaId) ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+            LibraryResult.ofItem(withContext(Dispatchers.IO) { MediaItems.fromEntity(this@PlaybackService, engine.storage, e) }, null)
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            val children = withContext(Dispatchers.IO) { BrowseTree.children(this@PlaybackService, engine, parentId) }
+                ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+            val from = (page * pageSize).coerceAtLeast(0)
+            val slice = if (pageSize <= 0 || pageSize == Int.MAX_VALUE) children else children.drop(from).take(pageSize)
+            LibraryResult.ofItemList(ImmutableList.copyOf(slice), params)
+        }
+    }
+
+    companion object {
+        private const val TAG = "PlaybackService"
+        private const val LONG_TRACK_MS = 10 * 60_000L
+        private const val MAX_ERROR_RETRIES = 2
+        private const val FADE_MS = 8_000L
+        private const val NORMALIZE_GAIN_MB = 600
+    }
+}
+
+private fun RepeatMode.toPlayer() = when (this) {
+    RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+    RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+    RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+}
+
+/** Custom session commands shared by the service and [MediaControllerPlayer]. */
+object Commands {
+    const val TOGGLE_SHUFFLE = "dev.ytlisten.TOGGLE_SHUFFLE"
+    const val CYCLE_REPEAT = "dev.ytlisten.CYCLE_REPEAT"
+    const val TOGGLE_FAVORITE = "dev.ytlisten.TOGGLE_FAVORITE"
+    const val SET_SLEEP_TIMER = "dev.ytlisten.SET_SLEEP_TIMER"
+    const val SET_SLEEP_END_OF_TRACK = "dev.ytlisten.SET_SLEEP_END_OF_TRACK"
+    const val ARG_MINUTES = "minutes"
+    const val ARG_ENABLED = "enabled"
+    const val EXTRA_SLEEP_ENDS_AT = "sleep_ends_at"
+    const val EXTRA_SLEEP_END_OF_TRACK = "sleep_end_of_track"
+}
+
+/** Browse tree: root → All songs / Favorites / Playlists → playlist → tracks. */
+@UnstableApi
+object BrowseTree {
+    const val ROOT = "root"
+    private const val ALL = "all"
+    private const val FAVORITES = "favorites"
+    private const val PLAYLISTS = "playlists"
+    private const val PLAYLIST_PREFIX = "playlist:"
+
+    fun isFolder(id: String) = id == ROOT || id == ALL || id == FAVORITES || id == PLAYLISTS || id.startsWith(PLAYLIST_PREFIX)
+
+    suspend fun folderItem(engine: Engine, id: String): MediaItem? = when {
+        id == ROOT -> MediaItems.folder(ROOT, "Listen")
+        id == ALL -> MediaItems.folder(ALL, "All songs", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+        id == FAVORITES -> MediaItems.folder(FAVORITES, "Favorites", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
+        id == PLAYLISTS -> MediaItems.folder(PLAYLISTS, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS)
+        id.startsWith(PLAYLIST_PREFIX) -> {
+            val pid = id.removePrefix(PLAYLIST_PREFIX).toLongOrNull()
+            engine.db.playlists().playlists().firstOrNull { it.id == pid }?.let { MediaItems.folder(id, it.name, MediaMetadata.MEDIA_TYPE_PLAYLIST) }
+        }
+        else -> null
+    }
+
+    suspend fun tracksIn(engine: Engine, folderId: String): List<TrackEntity> = when {
+        folderId == ALL -> engine.db.tracks().recent(500)
+        folderId == FAVORITES -> engine.db.tracks().favorites()
+        folderId.startsWith(PLAYLIST_PREFIX) -> {
+            val pid = folderId.removePrefix(PLAYLIST_PREFIX).toLongOrNull() ?: return emptyList()
+            engine.library.getEntities(engine.db.playlists().trackIds(pid))
+        }
+        else -> emptyList()
+    }
+
+    suspend fun children(context: android.content.Context, engine: Engine, parentId: String): List<MediaItem>? = when {
+        parentId == ROOT -> listOf(
+            MediaItems.folder(ALL, "All songs"),
+            MediaItems.folder(FAVORITES, "Favorites"),
+            MediaItems.folder(PLAYLISTS, "Playlists", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
+        )
+        parentId == PLAYLISTS -> engine.db.playlists().playlists().map { MediaItems.folder(PLAYLIST_PREFIX + it.id, it.name, MediaMetadata.MEDIA_TYPE_PLAYLIST) }
+        isFolder(parentId) -> tracksIn(engine, parentId).map { MediaItems.fromEntity(context, engine.storage, it) }
+        else -> null
+    }
+}

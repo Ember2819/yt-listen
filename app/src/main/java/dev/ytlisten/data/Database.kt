@@ -1,0 +1,307 @@
+package dev.ytlisten.data
+
+import android.content.Context
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import androidx.room.Upsert
+import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.Track
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "tracks", indices = [Index("downloadState"), Index("channelId")])
+data class TrackEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val channelName: String,
+    val channelId: String?,
+    val durationSec: Long,
+    /** Remote thumbnail (YouTube CDN). */
+    val thumbnailUrl: String?,
+    /** Locally cached 16:9 thumbnail, once downloaded. */
+    val localThumbPath: String?,
+    val addedAt: Long,
+    val downloadState: String,
+    val progress: Float,
+    val localPath: String?,
+    val fileSizeBytes: Long,
+    val errorMessage: String?,
+    val lastPlayedAt: Long?,
+    val playCount: Int,
+    val lastPositionMs: Long,
+    val favorite: Boolean,
+    val sourceUsed: String?,
+    val mimeType: String?,
+) {
+    fun toTrack(): Track = Track(
+        id = id,
+        title = title,
+        channelName = channelName,
+        channelId = channelId,
+        durationSec = durationSec,
+        thumbnailUrl = localThumbPath?.let { "file://$it" } ?: thumbnailUrl,
+        addedAt = addedAt,
+        downloadState = runCatching { DownloadState.valueOf(downloadState) }.getOrDefault(DownloadState.QUEUED),
+        progress = progress,
+        localPath = localPath,
+        fileSizeBytes = fileSizeBytes,
+        errorMessage = errorMessage,
+        lastPlayedAt = lastPlayedAt,
+        playCount = playCount,
+        lastPositionMs = lastPositionMs,
+        favorite = favorite,
+        sourceUsed = sourceUsed,
+    )
+}
+
+@Entity(tableName = "channels")
+data class ChannelEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val avatarUrl: String?,
+    val addedAt: Long,
+    val autoDownload: Boolean,
+    /** Newest upload id seen at the last refresh; uploads newer than this are "new". */
+    val lastSeenVideoId: String?,
+    val lastRefreshedAt: Long,
+)
+
+@Entity(tableName = "playlists")
+data class PlaylistEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAt: Long,
+)
+
+@Entity(
+    tableName = "playlist_tracks",
+    primaryKeys = ["playlistId", "trackId"],
+    foreignKeys = [
+        ForeignKey(entity = PlaylistEntity::class, parentColumns = ["id"], childColumns = ["playlistId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = TrackEntity::class, parentColumns = ["id"], childColumns = ["trackId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("trackId")],
+)
+data class PlaylistTrackRef(
+    val playlistId: Long,
+    val trackId: String,
+    val position: Int,
+)
+
+@Entity(tableName = "recent_searches")
+data class RecentSearchEntity(
+    @PrimaryKey val query: String,
+    @ColumnInfo(name = "at") val at: Long,
+)
+
+@Dao
+interface TrackDao {
+    @Query("SELECT * FROM tracks ORDER BY addedAt DESC")
+    fun byAdded(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks ORDER BY lastPlayedAt IS NULL, lastPlayedAt DESC, addedAt DESC")
+    fun byPlayed(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks ORDER BY title COLLATE NOCASE ASC")
+    fun byTitle(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks ORDER BY channelName COLLATE NOCASE ASC, addedAt DESC")
+    fun byChannel(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks ORDER BY durationSec DESC, title COLLATE NOCASE ASC")
+    fun byDuration(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks ORDER BY playCount DESC, lastPlayedAt DESC")
+    fun byMostPlayed(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE id = :id")
+    fun observe(id: String): Flow<TrackEntity?>
+
+    @Query("SELECT * FROM tracks WHERE id = :id")
+    suspend fun get(id: String): TrackEntity?
+
+    @Query("SELECT * FROM tracks WHERE id IN (:ids)")
+    suspend fun getAll(ids: List<String>): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE favorite = 1 ORDER BY addedAt DESC")
+    suspend fun favorites(): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks ORDER BY addedAt DESC LIMIT :limit")
+    suspend fun recent(limit: Int): List<TrackEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = :id)")
+    fun exists(id: String): Flow<Boolean>
+
+    @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM tracks WHERE downloadState = 'DONE'")
+    fun storageUsed(): Flow<Long>
+
+    @Query("SELECT * FROM tracks WHERE downloadState IN ('QUEUED','RESOLVING','DOWNLOADING')")
+    suspend fun pending(): List<TrackEntity>
+
+    @Query("SELECT id FROM tracks")
+    suspend fun allIds(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(track: TrackEntity): Long
+
+    @Upsert
+    suspend fun upsert(track: TrackEntity)
+
+    @Query("DELETE FROM tracks WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("UPDATE tracks SET favorite = :fav WHERE id = :id")
+    suspend fun setFavorite(id: String, fav: Boolean)
+
+    @Query("UPDATE tracks SET downloadState = 'PAUSED', progress = 0, localPath = NULL, fileSizeBytes = 0, errorMessage = NULL WHERE id = :id")
+    suspend fun clearLocal(id: String)
+
+    @Query("UPDATE tracks SET downloadState = :state, progress = :progress, errorMessage = :error WHERE id = :id")
+    suspend fun setState(id: String, state: String, progress: Float, error: String?)
+
+    /** Conditional transition so a cancelled worker can't overwrite a user action. Returns rows updated. */
+    @Query("UPDATE tracks SET downloadState = :state, errorMessage = :error WHERE id = :id AND downloadState IN (:from)")
+    suspend fun transition(id: String, from: List<String>, state: String, error: String?): Int
+
+    @Query("UPDATE tracks SET progress = :progress, downloadState = 'DOWNLOADING' WHERE id = :id AND downloadState IN ('RESOLVING','DOWNLOADING')")
+    suspend fun setProgress(id: String, progress: Float): Int
+
+    @Query(
+        """UPDATE tracks SET downloadState = 'DONE', progress = 1, localPath = :path, fileSizeBytes = :size,
+           errorMessage = NULL, sourceUsed = :source, mimeType = :mime WHERE id = :id""",
+    )
+    suspend fun markDone(id: String, path: String, size: Long, source: String, mime: String?)
+
+    @Query("UPDATE tracks SET progress = 0 WHERE id = :id AND downloadState != 'DONE'")
+    suspend fun resetProgress(id: String)
+
+    @Query("UPDATE tracks SET sourceUsed = :source WHERE id = :id")
+    suspend fun setSource(id: String, source: String)
+
+    @Query(
+        """UPDATE tracks SET
+           title = CASE WHEN :title IS NOT NULL AND (title = '' OR title = id) THEN :title ELSE title END,
+           channelName = CASE WHEN :channelName IS NOT NULL AND channelName = '' THEN :channelName ELSE channelName END,
+           channelId = COALESCE(channelId, :channelId),
+           durationSec = CASE WHEN durationSec <= 0 AND :durationSec > 0 THEN :durationSec ELSE durationSec END
+           WHERE id = :id""",
+    )
+    suspend fun backfill(id: String, title: String?, channelName: String?, channelId: String?, durationSec: Long)
+
+    @Query("UPDATE tracks SET localThumbPath = :path WHERE id = :id")
+    suspend fun setLocalThumb(id: String, path: String?)
+
+    @Query("UPDATE tracks SET lastPositionMs = :pos WHERE id = :id")
+    suspend fun setPosition(id: String, pos: Long)
+
+    @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = :at WHERE id = :id")
+    suspend fun markPlayed(id: String, at: Long)
+}
+
+@Dao
+interface ChannelDao {
+    @Query("SELECT * FROM channels ORDER BY name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<ChannelEntity>>
+
+    @Query("SELECT * FROM channels WHERE autoDownload = 1")
+    suspend fun autoDownload(): List<ChannelEntity>
+
+    @Query("SELECT * FROM channels WHERE id = :id")
+    suspend fun get(id: String): ChannelEntity?
+
+    @Upsert
+    suspend fun upsert(channel: ChannelEntity)
+
+    @Query("DELETE FROM channels WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("UPDATE channels SET autoDownload = :enabled WHERE id = :id")
+    suspend fun setAutoDownload(id: String, enabled: Boolean)
+
+    @Query("UPDATE channels SET lastSeenVideoId = :videoId, lastRefreshedAt = :at WHERE id = :id")
+    suspend fun setLastSeen(id: String, videoId: String?, at: Long)
+}
+
+@Dao
+interface PlaylistDao {
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    fun observePlaylists(): Flow<List<PlaylistEntity>>
+
+    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position")
+    fun observeRefs(): Flow<List<PlaylistTrackRef>>
+
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    suspend fun playlists(): List<PlaylistEntity>
+
+    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :id ORDER BY position")
+    suspend fun trackIds(id: Long): List<String>
+
+    @Insert
+    suspend fun insert(p: PlaylistEntity): Long
+
+    @Query("DELETE FROM playlists WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("UPDATE playlists SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlistId = :id")
+    suspend fun maxPosition(id: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRef(ref: PlaylistTrackRef): Long
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId AND trackId = :trackId")
+    suspend fun deleteRef(playlistId: Long, trackId: String)
+
+    @Transaction
+    suspend fun append(playlistId: Long, trackId: String) {
+        insertRef(PlaylistTrackRef(playlistId, trackId, maxPosition(playlistId) + 1))
+    }
+}
+
+@Dao
+interface RecentSearchDao {
+    @Query("SELECT `query` FROM recent_searches ORDER BY at DESC LIMIT 20")
+    fun observe(): Flow<List<String>>
+
+    @Upsert
+    suspend fun upsert(e: RecentSearchEntity)
+
+    @Query("DELETE FROM recent_searches WHERE `query` NOT IN (SELECT `query` FROM recent_searches ORDER BY at DESC LIMIT 50)")
+    suspend fun trim()
+
+    @Query("DELETE FROM recent_searches")
+    suspend fun clear()
+}
+
+@Database(
+    entities = [TrackEntity::class, ChannelEntity::class, PlaylistEntity::class, PlaylistTrackRef::class, RecentSearchEntity::class],
+    version = DB_VERSION,
+    exportSchema = true,
+    // autoMigrations = [AutoMigration(from = 1, to = 2)], // see Migrations.kt
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun tracks(): TrackDao
+    abstract fun channels(): ChannelDao
+    abstract fun playlists(): PlaylistDao
+    abstract fun recentSearches(): RecentSearchDao
+
+    companion object {
+        fun build(context: Context): AppDatabase =
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "ytlisten.db")
+                // No destructive fallback: updates must never wipe the library. See Migrations.kt.
+                .addMigrations(*MIGRATIONS)
+                .build()
+    }
+}

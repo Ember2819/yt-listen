@@ -1,0 +1,159 @@
+package dev.ytlisten.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dev.ytlisten.core.AudioQuality
+import dev.ytlisten.core.RepeatMode
+import dev.ytlisten.core.Settings
+import dev.ytlisten.core.SettingsRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+
+private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(
+    name = "settings",
+    // A corrupt file must never crash the app; fall back to defaults.
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+private val Context.playbackStore: DataStore<Preferences> by preferencesDataStore(
+    name = "playback_state",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+
+/**
+ * Reads a key without trusting its stored type: a value written by another app version under the same
+ * name but a different type reads as missing instead of throwing ClassCastException.
+ */
+internal fun <T> Preferences.safe(key: Preferences.Key<T>): T? = try {
+    this[key]
+} catch (_: ClassCastException) {
+    null
+}
+
+class DataStoreSettingsRepository(context: Context) : SettingsRepository {
+    private val store = context.applicationContext.settingsStore
+
+    /**
+     * Key names are persisted: never rename or reuse one for a different type. Unknown keys (from a
+     * newer or older version) are ignored on read and left untouched on write.
+     */
+    private object K {
+        val wifiOnly = booleanPreferencesKey("download_wifi_only")
+        val quality = stringPreferencesKey("audio_quality")
+        val dither = floatPreferencesKey("dither_intensity")
+        val skipSilence = booleanPreferencesKey("skip_silence")
+        val normalize = booleanPreferencesKey("normalize_volume")
+        val ytDlp = booleanPreferencesKey("enable_ytdlp")
+        val piped = stringPreferencesKey("piped_instance")
+        val updateRepo = stringPreferencesKey("update_repo")
+        val autoCheckUpdates = booleanPreferencesKey("auto_check_updates")
+        val includePrereleases = booleanPreferencesKey("include_prereleases")
+    }
+
+    private fun read(p: Preferences): Settings {
+        val d = Settings()
+        return Settings(
+            downloadOnWifiOnly = p.safe(K.wifiOnly) ?: d.downloadOnWifiOnly,
+            audioQuality = p.safe(K.quality)?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() } ?: d.audioQuality,
+            ditherIntensity = p.safe(K.dither)?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: d.ditherIntensity,
+            skipSilence = p.safe(K.skipSilence) ?: d.skipSilence,
+            normalizeVolume = p.safe(K.normalize) ?: d.normalizeVolume,
+            enableYtDlpFallback = p.safe(K.ytDlp) ?: d.enableYtDlpFallback,
+            pipedInstance = p.safe(K.piped)?.takeIf { it.isNotBlank() },
+            updateRepo = p.safe(K.updateRepo)?.takeIf { it.isNotBlank() },
+            autoCheckUpdates = p.safe(K.autoCheckUpdates) ?: d.autoCheckUpdates,
+            includePrereleases = p.safe(K.includePrereleases) ?: d.includePrereleases,
+        )
+    }
+
+    override val settings: Flow<Settings> = store.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map(::read)
+        .distinctUntilChanged()
+
+    override suspend fun update(transform: (Settings) -> Settings) {
+        store.edit { p ->
+            val n = transform(read(p))
+            p[K.wifiOnly] = n.downloadOnWifiOnly
+            p[K.quality] = n.audioQuality.name
+            p[K.dither] = n.ditherIntensity
+            p[K.skipSilence] = n.skipSilence
+            p[K.normalize] = n.normalizeVolume
+            p[K.ytDlp] = n.enableYtDlpFallback
+            p.putOrRemove(K.piped, n.pipedInstance?.trim())
+            p.putOrRemove(K.updateRepo, n.updateRepo?.trim())
+            p[K.autoCheckUpdates] = n.autoCheckUpdates
+            p[K.includePrereleases] = n.includePrereleases
+        }
+    }
+
+    private fun MutablePreferences.putOrRemove(key: Preferences.Key<String>, value: String?) {
+        if (value.isNullOrEmpty()) remove(key) else set(key, value)
+    }
+}
+
+/** Snapshot of the player queue, persisted so playback can be restored after process death. */
+data class PlaybackSnapshot(
+    val queueIds: List<String>,
+    val index: Int,
+    val positionMs: Long,
+    val shuffle: Boolean,
+    val repeat: RepeatMode,
+    val speed: Float,
+)
+
+class PlaybackStateStore(context: Context) {
+    private val store = context.applicationContext.playbackStore
+
+    private object K {
+        val queue = stringPreferencesKey("queue")
+        val index = intPreferencesKey("index")
+        val position = longPreferencesKey("position")
+        val shuffle = booleanPreferencesKey("shuffle")
+        val repeat = stringPreferencesKey("repeat")
+        val speed = floatPreferencesKey("speed")
+    }
+
+    suspend fun load(): PlaybackSnapshot? = try {
+        val p = store.data.first()
+        val ids = p.safe(K.queue)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
+        PlaybackSnapshot(
+            queueIds = ids,
+            index = (p.safe(K.index) ?: 0).coerceIn(0, (ids.size - 1).coerceAtLeast(0)),
+            positionMs = p.safe(K.position) ?: 0,
+            shuffle = p.safe(K.shuffle) ?: false,
+            repeat = p.safe(K.repeat)?.let { runCatching { RepeatMode.valueOf(it) }.getOrNull() } ?: RepeatMode.OFF,
+            speed = p.safe(K.speed) ?: 1f,
+        )
+    } catch (_: IOException) {
+        null
+    }
+
+    suspend fun save(s: PlaybackSnapshot) {
+        try {
+            store.edit { p ->
+                p[K.queue] = s.queueIds.joinToString(",")
+                p[K.index] = s.index
+                p[K.position] = s.positionMs
+                p[K.shuffle] = s.shuffle
+                p[K.repeat] = s.repeat.name
+                p[K.speed] = s.speed
+            }
+        } catch (_: IOException) {
+        }
+    }
+}

@@ -1,0 +1,186 @@
+package dev.ytlisten.ui.player
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.ytlisten.core.PlayerState
+import dev.ytlisten.core.Track
+import dev.ytlisten.ui.common.LocalDeps
+import dev.ytlisten.ui.common.formatDuration
+import dev.ytlisten.ui.common.formatTotal
+import dev.ytlisten.ui.common.plural
+import dev.ytlisten.ui.common.rememberHaptics
+import dev.ytlisten.ui.components.Artwork
+import dev.ytlisten.ui.components.Equalizer
+import dev.ytlisten.ui.components.Hairline
+import dev.ytlisten.ui.components.SectionHeader
+import dev.ytlisten.ui.components.SlateSheet
+import dev.ytlisten.ui.components.SwipeToRemove
+import dev.ytlisten.ui.components.tappable
+import dev.ytlisten.ui.dither.ditherScrollEdges
+import dev.ytlisten.ui.theme.Motion
+import dev.ytlisten.ui.theme.Radius
+import dev.ytlisten.ui.theme.Slate
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
+
+private data class QueueEntry(val key: String, val track: Track)
+
+/** The same track may be queued twice, so keys carry an occurrence number. */
+private fun entriesOf(queue: List<Track>): List<QueueEntry> {
+    val seen = HashMap<String, Int>()
+    return queue.map { track ->
+        val n = seen.merge(track.id, 1, Int::plus)
+        QueueEntry("${track.id}#$n", track)
+    }
+}
+
+@Composable
+internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
+    val player = LocalDeps.current.player
+    val haptics = rememberHaptics()
+    val colors = Slate.colors
+    var entries by remember { mutableStateOf(entriesOf(state.queue)) }
+    var dragged by remember { mutableStateOf<String?>(null) }
+    var dragFrom by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(state.queue, dragged) { if (dragged == null) entries = entriesOf(state.queue) }
+
+    val listState = rememberLazyListState((state.currentIndex - 1).coerceAtLeast(0))
+    val reorder = rememberReorderableLazyListState(listState) { from, to ->
+        entries = entries.toMutableList().apply { add(to.index, removeAt(from.index)) }
+        haptics.tick()
+    }
+    val currentKey = entriesOf(state.queue).getOrNull(state.currentIndex)?.key
+
+    SlateSheet(onDismiss) { _ ->
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f)) {
+            val ahead = state.queue.drop(state.currentIndex.coerceAtLeast(0)).sumOf { it.durationSec.coerceAtLeast(0) }
+            SectionHeader("Queue", count = plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} ahead" else "")
+            Hairline()
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().ditherScrollEdges(listState, top = 18.dp, bottom = 18.dp, color = colors.surface),
+                listState,
+                PaddingValues(vertical = 6.dp),
+            ) {
+                itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
+                    ReorderableItem(reorder, key = entry.key) { isDragging ->
+                        val isCurrent = entry.key == currentKey
+                        val lift by animateFloatAsState(if (isDragging) 1f else 0f, Motion.snappy(), label = "lift")
+                        SwipeToRemove(
+                            onRemove = { player.removeFromQueue(index) },
+                            enabled = !isCurrent && !isDragging,
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = 1f + 0.015f * lift
+                                scaleY = 1f + 0.015f * lift
+                            },
+                        ) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        when {
+                                            isDragging -> colors.high
+                                            isCurrent -> colors.accentWash
+                                            else -> colors.surface
+                                        },
+                                    )
+                                    .tappable({ player.skipToQueueIndex(index) }, scale = 0.99f, onClickLabel = "Play")
+                                    .semantics {
+                                        customActions = buildList {
+                                            if (index > 0) add(CustomAccessibilityAction("Move up") { player.moveInQueue(index, index - 1); true })
+                                            if (index < entries.lastIndex) add(CustomAccessibilityAction("Move down") { player.moveInQueue(index, index + 1); true })
+                                        }
+                                    }
+                                    .padding(start = 20.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                    Artwork(entry.track.thumbnailUrl, Modifier.fillMaxSize())
+                                    if (isCurrent) {
+                                        Box(
+                                            Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.s)).background(colors.bg.copy(alpha = 0.72f)),
+                                            contentAlignment = Alignment.Center,
+                                        ) { Equalizer(state.isPlaying) }
+                                    }
+                                }
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        entry.track.title,
+                                        style = Slate.type.bodyStrong,
+                                        color = if (isCurrent) colors.accent else colors.text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "${entry.track.channelName}  ·  ${formatDuration(entry.track.durationSec)}",
+                                        style = Slate.type.small,
+                                        color = colors.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .size(48.dp)
+                                        .draggableHandle(
+                                            onDragStarted = {
+                                                dragged = entry.key
+                                                dragFrom = entries.indexOfFirst { it.key == entry.key }
+                                                haptics.longPress()
+                                            },
+                                            onDragStopped = {
+                                                val to = entries.indexOfFirst { it.key == dragged }
+                                                if (dragFrom >= 0 && to >= 0 && to != dragFrom) player.moveInQueue(dragFrom, to)
+                                                dragged = null
+                                                haptics.confirm()
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.DragHandle, "Drag to reorder", Modifier.size(20.dp), tint = colors.textTertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Box(Modifier.navigationBarsPadding())
+        }
+    }
+}

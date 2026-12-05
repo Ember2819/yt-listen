@@ -1,0 +1,208 @@
+package dev.ytlisten.extract
+
+import android.util.Log
+import dev.ytlisten.core.AudioQuality
+import dev.ytlisten.core.ChannelDetails
+import dev.ytlisten.core.Page
+import dev.ytlisten.core.SearchFilter
+import dev.ytlisten.core.SearchItem
+import dev.ytlisten.core.SearchRepository
+import dev.ytlisten.core.SettingsRepository
+import dev.ytlisten.core.VideoItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Runs an operation against an ordered list of backends, each bounded by a timeout, returning the first success.
+ * When all fail, throws [AllSourcesFailedException] with a readable summary like
+ * "All sources failed: NewPipe (HTTP 403), Piped (timeout), Invidious (no connection)".
+ */
+object Chain {
+    private const val TAG = "ExtractorChain"
+
+    suspend fun <B : Backend, T> firstSuccess(
+        what: String,
+        backends: List<B>,
+        timeoutMs: (B) -> Long,
+        block: suspend (B) -> T,
+    ): Pair<T, B> {
+        val failures = ArrayList<Pair<String, Throwable>>()
+        for (b in backends) {
+            try {
+                val r = withTimeout(timeoutMs(b)) { block(b) }
+                if (failures.isNotEmpty()) Log.i(TAG, "$what succeeded with ${b.name} after: ${summary(failures)}")
+                return r to b
+            } catch (e: TimeoutCancellationException) {
+                failures += b.name to e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "$what failed on ${b.name}: ${e.message}")
+                failures += b.name to e
+            }
+        }
+        throw failed(what, failures)
+    }
+
+    fun failed(what: String, failures: List<Pair<String, Throwable>>): AllSourcesFailedException {
+        val msg = when {
+            failures.isEmpty() -> "No sources available for $what"
+            failures.all { ErrorText.isNetwork(it.second) && ErrorText.short(it.second) != "timeout" } -> "No internet connection"
+            else -> "All sources failed: ${summary(failures)}"
+        }
+        return AllSourcesFailedException(msg, failures)
+    }
+
+    fun summary(failures: List<Pair<String, Throwable>>) =
+        failures.joinToString(", ") { (n, e) -> "$n (${ErrorText.short(e)})" }
+}
+
+/** Resolves a playable audio URL for a video through NewPipe → Piped → Invidious → yt-dlp, with a short-lived cache. */
+class StreamResolver(
+    private val settings: SettingsRepository,
+    private val newPipe: NewPipeBackend,
+    private val piped: PipedBackend,
+    private val invidious: InvidiousBackend,
+    val ytDlp: YtDlpBackend,
+) {
+    private val cache = ConcurrentHashMap<String, ResolvedStream>()
+
+    suspend fun resolve(
+        videoId: String,
+        exclude: Set<String> = emptySet(),
+        useCache: Boolean = true,
+        quality: AudioQuality? = null,
+    ): ResolvedStream {
+        val s = settings.settings.first()
+        val q = quality ?: s.audioQuality
+        if (useCache) {
+            cache[videoId]?.let { c ->
+                if (c.backend !in exclude && c.expiresAt > System.currentTimeMillis()) return c
+            }
+        }
+        val backends = buildList<StreamBackend> {
+            add(newPipe); add(piped); add(invidious)
+            if (s.enableYtDlpFallback) add(ytDlp)
+        }.filter { it.name !in exclude }
+        val (stream, _) = Chain.firstSuccess("resolve $videoId", backends, timeoutMs = {
+            when (it) {
+                is YtDlpBackend -> 120_000L // first run unpacks Python
+                is NewPipeBackend -> 25_000L
+                else -> 40_000L // instance rotation tries several instances
+            }
+        }) { it.resolve(videoId, q) }
+        cache[videoId] = stream
+        return stream
+    }
+
+    fun invalidate(videoId: String) {
+        cache.remove(videoId)
+    }
+}
+
+/** [SearchRepository] over NewPipe → Piped → Invidious. Pages are always continued by the backend that produced them. */
+class ChainSearchRepository(
+    private val newPipe: NewPipeBackend,
+    private val piped: PipedBackend,
+    private val invidious: InvidiousBackend,
+    private val resolver: StreamResolver,
+) : SearchRepository {
+    private val searchBackends: List<SearchBackend> = listOf(newPipe, piped, invidious)
+    private val channelBackends: List<ChannelBackend> = listOf(newPipe, piped, invidious)
+
+    private fun timeout(b: Backend) = if (b is NewPipeBackend) 20_000L else 35_000L
+
+    override suspend fun search(query: String, filter: SearchFilter, page: Any?): Page<SearchItem> {
+        val q = query.trim()
+        if (q.isEmpty()) return Page(emptyList(), null)
+        if (page is PageToken) {
+            val b = searchBackends.first { it.name == page.backend }
+            val r = try {
+                withTimeout(timeout(b)) { b.search(q, filter, page.cursor) }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) throw Chain.failed("search", listOf(b.name to e)) else throw e
+            } catch (e: Throwable) {
+                throw Chain.failed("search", listOf(b.name to e))
+            }
+            return r.wrap(b.name)
+        }
+        val (r, b) = Chain.firstSuccess("search", searchBackends, ::timeout) { it.search(q, filter, null) }
+        return r.wrap(b.name)
+    }
+
+    override suspend fun suggestions(query: String): List<String> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        return try {
+            Chain.firstSuccess("suggestions", searchBackends, { 6_000L }) { it.suggestions(q) }.first.distinct().take(12)
+        } catch (e: AllSourcesFailedException) {
+            emptyList() // suggestions are best-effort
+        }
+    }
+
+    override suspend fun channel(channelIdOrUrl: String): ChannelDetails {
+        val ref = toRef(channelIdOrUrl) ?: throw IllegalArgumentException("Not a YouTube channel: $channelIdOrUrl")
+        val (r, b) = Chain.firstSuccess("channel", channelBackends, ::timeout) { it.channel(ref) }
+        return r.copy(videos = r.videos.wrap(b.name))
+    }
+
+    override suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem> {
+        if (page is PageToken) {
+            val b = channelBackends.first { it.name == page.backend }
+            val r = try {
+                withTimeout(timeout(b)) { b.channelVideos(channelId, page.cursor) }
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) throw Chain.failed("channel videos", listOf(b.name to e)) else throw e
+            } catch (e: Throwable) {
+                throw Chain.failed("channel videos", listOf(b.name to e))
+            }
+            return r.wrap(b.name)
+        }
+        val (r, b) = Chain.firstSuccess("channel videos", channelBackends, ::timeout) { it.channelVideos(channelId, null) }
+        return r.wrap(b.name)
+    }
+
+    override suspend fun resolveLink(text: String): SearchItem? {
+        val trimmed = text.trim()
+        val parsed = YouTubeLinks.parse(trimmed) ?: return null
+        val isRawToken = !trimmed.contains('/') && !trimmed.contains('.')
+        return try {
+            when (parsed) {
+                is YouTubeLinks.Parsed.Video -> SearchItem.Video(videoInfo(parsed.id))
+                is YouTubeLinks.Parsed.Channel -> SearchItem.Channel(
+                    Chain.firstSuccess("channel", channelBackends, ::timeout) { it.channel(parsed.ref) }.first.channel,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // A bare 11-char word might just be a search query, not an id.
+            if (isRawToken) null else throw e
+        }
+    }
+
+    /** Metadata for a single video (via stream resolution, which also warms the stream cache for instant playback). */
+    suspend fun videoInfo(id: String): VideoItem {
+        val s = resolver.resolve(id)
+        return VideoItem(
+            id = id,
+            title = s.title ?: id,
+            channelName = s.channelName ?: "",
+            channelId = s.channelId,
+            durationSec = s.durationSec,
+            thumbnailUrl = YouTubeLinks.videoThumbnail(id),
+            isLive = s.isLive,
+        )
+    }
+
+    private fun toRef(s: String): ChannelRef? {
+        val t = s.trim()
+        if (YouTubeLinks.isChannelId(t)) return ChannelRef.Id(t)
+        return (YouTubeLinks.parse(t) as? YouTubeLinks.Parsed.Channel)?.ref
+    }
+
+    private fun <T> Page<T>.wrap(backend: String) = Page(items, nextPage?.let { PageToken(backend, it) })
+}

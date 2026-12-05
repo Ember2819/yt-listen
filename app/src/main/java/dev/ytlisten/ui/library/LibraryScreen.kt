@@ -1,0 +1,636 @@
+package dev.ytlisten.ui.library
+
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.Timelapse
+import androidx.compose.ui.graphics.vector.ImageVector
+import dev.ytlisten.ui.components.Dock
+import dev.ytlisten.ui.components.DockedBar
+import dev.ytlisten.ui.components.CircleToggle
+import dev.ytlisten.ui.components.PopupMenu
+import dev.ytlisten.ui.components.MenuItem
+import dev.ytlisten.ui.components.CircleStyle
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.Playlist
+import dev.ytlisten.core.SavedChannel
+import dev.ytlisten.core.SortOrder
+import dev.ytlisten.core.Track
+import dev.ytlisten.ui.common.LocalApp
+import dev.ytlisten.ui.common.LocalBottomInset
+import dev.ytlisten.ui.common.LocalDeps
+import dev.ytlisten.ui.common.LocalNav
+import dev.ytlisten.ui.common.OnReselect
+import dev.ytlisten.ui.common.PlaybackMarker
+import dev.ytlisten.ui.common.depsViewModel
+import dev.ytlisten.ui.common.formatBytes
+import dev.ytlisten.ui.common.formatTotal
+import dev.ytlisten.ui.common.playbackMarker
+import dev.ytlisten.ui.common.plural
+import dev.ytlisten.ui.common.rememberHaptics
+import dev.ytlisten.ui.components.PillStyle
+import dev.ytlisten.ui.components.ChannelRow
+import dev.ytlisten.ui.components.ConfirmDialog
+import dev.ytlisten.ui.components.EmptyState
+import dev.ytlisten.ui.components.Hairline
+import dev.ytlisten.ui.components.NameDialog
+import dev.ytlisten.ui.components.Overline
+import dev.ytlisten.ui.components.PlaylistPickerSheet
+import dev.ytlisten.ui.components.SectionHeader
+import dev.ytlisten.ui.components.SegmentedTabs
+import dev.ytlisten.ui.components.SheetAction
+import dev.ytlisten.ui.components.SkeletonKind
+import dev.ytlisten.ui.components.SkeletonRows
+import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.CircleIconButton
+import dev.ytlisten.ui.components.SlateSheet
+import dev.ytlisten.ui.components.SlateTextField
+import dev.ytlisten.ui.components.SwipeToRemove
+import dev.ytlisten.ui.components.TrackActionsSheet
+import dev.ytlisten.ui.components.TrackRow
+import dev.ytlisten.ui.components.tappable
+import dev.ytlisten.ui.dither.Illustration
+import dev.ytlisten.ui.dither.ditherScrollEdges
+import dev.ytlisten.ui.dither.ditherTexture
+import dev.ytlisten.ui.theme.Motion
+import dev.ytlisten.ui.theme.Radius
+import dev.ytlisten.ui.theme.Slate
+
+private val tabs = listOf("Tracks", "Channels", "Playlists", "Downloads")
+
+private val SortOrder.label: String
+    get() = when (this) {
+        SortOrder.RECENTLY_ADDED -> "Recently added"
+        SortOrder.RECENTLY_PLAYED -> "Recently played"
+        SortOrder.TITLE -> "Title"
+        SortOrder.CHANNEL -> "Channel"
+        SortOrder.DURATION -> "Duration"
+        SortOrder.MOST_PLAYED -> "Most played"
+    }
+
+@Composable
+fun LibraryScreen() {
+    val model = depsViewModel { deps, app -> LibraryViewModel(deps, app) }
+    val app = LocalApp.current
+    val nav = LocalNav.current
+    val haptics = rememberHaptics()
+    val focus = LocalFocusManager.current
+    val tab by app.libraryTab.collectAsStateWithLifecycle()
+    val tracks by model.tracks.collectAsStateWithLifecycle()
+    val storage by model.storage.collectAsStateWithLifecycle()
+    var menu by remember { mutableStateOf<Track?>(null) }
+    var picking by remember { mutableStateOf<List<Track>?>(null) }
+    val selecting = model.selection.isNotEmpty()
+    val bottom = LocalBottomInset.current
+
+    BackHandler(selecting) { model.clearSelection() }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            AnimatedContent(selecting, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "header") { inSelection ->
+                Row(
+                    Modifier.fillMaxWidth().height(76.dp).padding(start = if (inSelection) 12.dp else 20.dp, end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (inSelection) {
+                        CircleIconButton(Icons.Rounded.Close, "Clear selection", model::clearSelection)
+                        Text(
+                            "${model.selection.size} selected",
+                            Modifier.weight(1f).padding(start = 10.dp),
+                            style = Slate.type.headline,
+                        )
+                        CircleIconButton(Icons.Rounded.DoneAll, "Select all", model::selectAll)
+                    } else {
+                        Column(Modifier.weight(1f)) {
+                            Text("Library", Modifier.semantics { heading() }, style = Slate.type.display)
+                            val total = tracks?.total.orEmpty()
+                            Overline(
+                                "${plural(total.size, "track")}  ·  ${formatBytes(storage)} on device",
+                                Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            val active = tracks?.total.orEmpty().count { it.downloadState != DownloadState.DONE && it.downloadState != DownloadState.PAUSED }
+            SegmentedTabs(
+                tabs,
+                tab,
+                {
+                    focus.clearFocus()
+                    model.clearSelection()
+                    app.libraryTab.value = it
+                },
+                badges = mapOf(3 to active),
+            )
+            val holder = rememberSaveableStateHolder()
+            AnimatedContent(
+                tab,
+                Modifier.fillMaxSize(),
+                transitionSpec = {
+                    val direction = if (targetState > initialState) 1 else -1
+                    (fadeIn(tween(220, delayMillis = 40)) + slideInHorizontally(Motion.snappy()) { direction * it / 12 }) togetherWith
+                        (fadeOut(tween(90)) + slideOutHorizontally(tween(120)) { -direction * it / 16 })
+                },
+                label = "libraryTab",
+            ) { shown ->
+                holder.SaveableStateProvider(shown) {
+                    when (shown) {
+                        0 -> TracksTab(model, tracks, bottom, selecting, { menu = it })
+                        1 -> ChannelsTab(model, bottom)
+                        2 -> PlaylistsTab(model, tracks?.total.orEmpty(), bottom)
+                        else -> DownloadsTab(model, tracks, storage, bottom) { menu = it }
+                    }
+                }
+            }
+        }
+
+        if (selecting) {
+            DisposableEffect(Unit) {
+                val undock = app.dockBar()
+                onDispose { undock() }
+            }
+        }
+        AnimatedVisibility(
+            selecting,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = (bottom - Dock.Clearance + Dock.Gap).coerceAtLeast(0.dp)),
+            enter = slideInVertically(Motion.snappy()) { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+        ) {
+            DockedBar {
+                PillButton("Play", {
+                    app.play(model.selectedTracks())
+                    model.clearSelection()
+                }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow)
+                PillButton("Playlist", { picking = model.selectedTracks() }, Modifier.weight(1f), PillStyle.Secondary, Icons.AutoMirrored.Rounded.PlaylistAdd)
+                CircleIconButton(
+                    Icons.Rounded.DeleteOutline,
+                    "Delete selected",
+                    {
+                        haptics.confirm()
+                        model.deleteSelected()
+                    },
+                    tint = Slate.colors.danger,
+                    style = CircleStyle.Outline,
+                    haptic = false,
+                )
+            }
+        }
+    }
+
+    menu?.let { track ->
+        TrackActionsSheet(track, onDismiss = { menu = null }, onSelect = if (tab == 0) ({ model.toggle(track.id) }) else null)
+    }
+    picking?.let { chosen ->
+        PlaylistPickerSheet(chosen, onDismiss = { picking = null }, onDone = { model.clearSelection() })
+    }
+}
+
+@Composable
+private fun TabList(bottom: Dp, content: LazyListScope.() -> Unit) {
+    val state = rememberLazyListState()
+    val docked = LocalApp.current.dockedBars > 0
+    OnReselect(2) { state.animateScrollToItem(0) }
+    LazyColumn(
+        Modifier.fillMaxSize().ditherScrollEdges(state),
+        state,
+        PaddingValues(bottom = bottom + if (docked) 76.dp else 8.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, selecting: Boolean, onMenu: (Track) -> Unit) {
+    val app = LocalApp.current
+    val nav = LocalNav.current
+    val player = LocalDeps.current.player
+    val haptics = rememberHaptics()
+    val focus = LocalFocusManager.current
+    val playing by remember(player) { playbackMarker(player.state) }.collectAsStateWithLifecycle(PlaybackMarker())
+    val sort by model.sort.collectAsStateWithLifecycle()
+    val favourites by model.favouritesOnly.collectAsStateWithLifecycle()
+
+    TabList(bottom) {
+        if (list == null) {
+            item { SkeletonRows(SkeletonKind.Track, 8, Modifier.padding(top = 12.dp)) }
+            return@TabList
+        }
+        if (list.total.isEmpty()) {
+            item(key = "empty") {
+                EmptyState(
+                    Illustration.Disc,
+                    "Your library is empty",
+                    "Add videos from Search and their audio is kept here for offline listening.",
+                    Modifier.padding(top = 24.dp),
+                    actionLabel = "Search YouTube",
+                    onAction = nav::openSearch,
+                )
+            }
+            return@TabList
+        }
+        item(key = "filter") {
+            Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                SlateTextField(
+                    model.query,
+                    model::onQueryChange,
+                    "Filter library",
+                    Modifier.weight(1f),
+                    leading = Icons.Rounded.Search,
+                    imeAction = ImeAction.Search,
+                    onSubmit = { focus.clearFocus() },
+                    height = 44.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                CircleToggle(
+                    favourites,
+                    if (favourites) "Show all tracks" else "Show favourites only",
+                    {
+                        haptics.toggle(!favourites)
+                        model.toggleFavouritesOnly()
+                    },
+                    haptic = false,
+                ) { tint ->
+                    Icon(
+                        if (favourites) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        null,
+                        Modifier.size(20.dp),
+                        tint = tint,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                SortButton(sort, model::setSort)
+            }
+        }
+        item(key = "playRow") {
+            Row(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton("Play all", { app.playAll(list.visible) }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, enabled = list.visible.isNotEmpty())
+                PillButton("Shuffle all", { app.playAll(list.visible, shuffle = true) }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Shuffle, enabled = list.visible.isNotEmpty())
+            }
+        }
+        item(key = "count") {
+            SectionHeader(
+                sort.label,
+                count = if (list.visible.size == list.total.size) list.total.size.toString() else "${list.visible.size}/${list.total.size}",
+            )
+        }
+        if (list.visible.isEmpty()) {
+            item(key = "noMatch") {
+                EmptyState(
+                    Illustration.Search,
+                    "Nothing matches",
+                    if (favourites && model.query.isBlank()) "Mark tracks as favourites and they'll show up here." else "Try another filter.",
+                )
+            }
+        }
+        items(list.visible, key = { it.id }) { track ->
+            SwipeToRemove(
+                onRemove = { app.removeTracks(listOf(track)) },
+                modifier = Modifier.animateItem(),
+                enabled = !selecting,
+            ) {
+                TrackRow(
+                    track,
+                    onClick = {
+                        if (selecting) {
+                            haptics.tick()
+                            model.toggle(track.id)
+                        } else {
+                            focus.clearFocus()
+                            app.play(list.visible, list.visible.indexOfFirst { it.id == track.id })
+                        }
+                    },
+                    onLongClick = { model.toggle(track.id) },
+                    onMore = { onMenu(track) },
+                    isCurrent = playing.id == track.id,
+                    isPlaying = playing.playing,
+                    selectionMode = selecting,
+                    selected = track.id in model.selection,
+                )
+            }
+        }
+    }
+}
+
+private val SortOrder.icon: ImageVector
+    get() = when (this) {
+        SortOrder.RECENTLY_ADDED -> Icons.Rounded.Schedule
+        SortOrder.RECENTLY_PLAYED -> Icons.Rounded.History
+        SortOrder.TITLE -> Icons.Rounded.SortByAlpha
+        SortOrder.CHANNEL -> Icons.Rounded.PersonOutline
+        SortOrder.DURATION -> Icons.Rounded.Timelapse
+        SortOrder.MOST_PLAYED -> Icons.AutoMirrored.Rounded.TrendingUp
+    }
+
+@Composable
+private fun SortButton(selected: SortOrder, onSelect: (SortOrder) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    PopupMenu(
+        expanded = open,
+        onDismiss = { open = false },
+        items = SortOrder.entries.map { order -> MenuItem(order.label, order.icon, selected = order == selected) { onSelect(order) } },
+    ) {
+        CircleIconButton(
+            Icons.AutoMirrored.Rounded.Sort,
+            "Sort: ${selected.label}",
+            { open = true },
+            tint = Slate.colors.textSecondary,
+            style = CircleStyle.Outline,
+        )
+    }
+}
+
+@Composable
+private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
+    val channels by model.channels.collectAsStateWithLifecycle()
+    val nav = LocalNav.current
+    var menu by remember { mutableStateOf<SavedChannel?>(null) }
+    TabList(bottom) {
+        val list = channels
+        if (list == null) {
+            item { SkeletonRows(SkeletonKind.Channel, 6, Modifier.padding(top = 12.dp)) }
+        } else if (list.isEmpty()) {
+            item(key = "empty") {
+                EmptyState(
+                    Illustration.Wave,
+                    "No saved channels",
+                    "Save a channel to keep it close, and optionally add its new uploads automatically.",
+                    Modifier.padding(top = 24.dp),
+                    actionLabel = "Find channels",
+                    onAction = nav::openSearch,
+                )
+            }
+        } else {
+            item(key = "refresh") {
+                Column(Modifier.padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp)) {
+                    PillButton(
+                        if (model.refreshing) "Checking…" else "Check for new uploads",
+                        model::refreshChannels,
+                        Modifier.fillMaxWidth(),
+                        PillStyle.Secondary,
+                        Icons.Rounded.Refresh,
+                        loading = model.refreshing,
+                    )
+                    if (model.refreshing) {
+                        dev.ytlisten.ui.dither.DitherProgressBar({ 0f }, Modifier.padding(top = 8.dp), height = 3.dp, indeterminate = true)
+                    }
+                }
+            }
+            items(list, key = { it.id }) { channel ->
+                ChannelRow(
+                    channel.name,
+                    channel.avatarUrl,
+                    if (channel.autoDownload) "AUTO-ADDS NEW UPLOADS" else "SAVED",
+                    onClick = { nav.openChannel(channel.id) },
+                    modifier = Modifier.animateItem(),
+                    onLongClick = { menu = channel },
+                ) {
+                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${channel.name}", { menu = channel }, tint = Slate.colors.textTertiary)
+                }
+            }
+        }
+    }
+    menu?.let { channel ->
+        SlateSheet({ menu = null }) { close ->
+            Column(Modifier.padding(bottom = 10.dp)) {
+                SectionHeader(channel.name)
+                SheetAction(Icons.Rounded.PersonOutline, "Open channel", { close { nav.openChannel(channel.id) } })
+                SheetAction(
+                    if (channel.autoDownload) Icons.Rounded.Close else Icons.Rounded.Add,
+                    if (channel.autoDownload) "Stop auto-adding uploads" else "Auto-add new uploads",
+                    { close { model.setAutoAdd(channel, !channel.autoDownload) } },
+                )
+                SheetAction(Icons.Rounded.DeleteOutline, "Remove channel", { close { model.removeChannel(channel) } }, danger = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: Dp) {
+    val playlists by model.playlists.collectAsStateWithLifecycle()
+    val nav = LocalNav.current
+    val byId = remember(tracks) { tracks.associateBy { it.id } }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf<Playlist?>(null) }
+    var renaming by remember { mutableStateOf<Playlist?>(null) }
+    var deleting by remember { mutableStateOf<Playlist?>(null) }
+
+    TabList(bottom) {
+        val list = playlists
+        if (list == null) {
+            item { SkeletonRows(SkeletonKind.Track, 5, Modifier.padding(top = 12.dp)) }
+        } else if (list.isEmpty()) {
+            item(key = "empty") {
+                EmptyState(
+                    Illustration.Stack,
+                    "No playlists yet",
+                    "Group tracks the way you like to hear them.",
+                    Modifier.padding(top = 24.dp),
+                    actionLabel = "New playlist",
+                    onAction = { creating = true },
+                )
+            }
+        } else {
+            item(key = "new") {
+                PillButton("New playlist", { creating = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp), PillStyle.Secondary, Icons.Rounded.Add)
+            }
+            items(list, key = { it.id }) { playlist ->
+                val members = playlist.trackIds.mapNotNull { byId[it] }
+                Row(
+                    Modifier
+                        .animateItem()
+                        .fillMaxWidth()
+                        .tappable({ nav.openPlaylist(playlist.id) }, { menu = playlist }, scale = 0.98f)
+                        .padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlaylistArt(members, Modifier.size(60.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val length = members.sumOf { it.durationSec.coerceAtLeast(0) }
+                        Overline(plural(members.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "")
+                    }
+                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${playlist.name}", { menu = playlist }, tint = Slate.colors.textTertiary)
+                }
+            }
+        }
+    }
+
+    if (creating) {
+        NameDialog("New playlist", "Create", { name -> model.createPlaylist(name) { nav.openPlaylist(it) } }, { creating = false })
+    }
+    menu?.let { playlist ->
+        SlateSheet({ menu = null }) { close ->
+            Column(Modifier.padding(bottom = 10.dp)) {
+                SectionHeader(playlist.name)
+                SheetAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { close { renaming = playlist } })
+                SheetAction(Icons.Rounded.DeleteOutline, "Delete playlist", { close { deleting = playlist } }, danger = true)
+            }
+        }
+    }
+    renaming?.let { playlist ->
+        NameDialog("Rename playlist", "Rename", { model.renamePlaylist(playlist.id, it) }, { renaming = null }, initial = playlist.name)
+    }
+    deleting?.let { playlist ->
+        ConfirmDialog(
+            "Delete “${playlist.name}”?",
+            "The tracks stay in your library.",
+            "Delete",
+            { model.deletePlaylist(playlist.id) },
+            { deleting = null },
+            danger = true,
+        )
+    }
+}
+
+@Composable
+private fun DownloadsTab(model: LibraryViewModel, list: TrackList?, storage: Long, bottom: Dp, onMenu: (Track) -> Unit) {
+    val app = LocalApp.current
+    val all = list?.total.orEmpty()
+    val active = all.filter {
+        it.downloadState == DownloadState.DOWNLOADING || it.downloadState == DownloadState.RESOLVING || it.downloadState == DownloadState.QUEUED
+    }.sortedBy {
+        when (it.downloadState) {
+            DownloadState.DOWNLOADING -> 0
+            DownloadState.RESOLVING -> 1
+            else -> 2
+        }
+    }
+    val failed = all.filter { it.downloadState == DownloadState.FAILED }
+    val paused = all.filter { it.downloadState == DownloadState.PAUSED }
+    val done = all.filter { it.downloadState == DownloadState.DONE }
+
+    fun LazyListScope.group(label: String, tracks: List<Track>, action: String? = null, onAction: () -> Unit = {}) {
+        if (tracks.isEmpty()) return
+        item(key = "h-$label") {
+            SectionHeader(label, Modifier.animateItem().padding(top = 6.dp), count = tracks.size.toString(), actionLabel = action, onAction = onAction)
+        }
+        items(tracks, key = { it.id }) { track ->
+            SwipeToRemove(onRemove = { app.removeTracks(listOf(track)) }, modifier = Modifier.animateItem()) {
+                TrackRow(track, onClick = { app.play(listOf(track)) }, onLongClick = { onMenu(track) }, onMore = { onMenu(track) })
+            }
+        }
+    }
+
+    TabList(bottom) {
+        if (list == null) {
+            item { SkeletonRows(SkeletonKind.Track, 6, Modifier.padding(top = 12.dp)) }
+            return@TabList
+        }
+        item(key = "storage") { StorageCard(storage, done.size) }
+        if (active.isEmpty() && failed.isEmpty() && paused.isEmpty()) {
+            item(key = "idle") {
+                EmptyState(
+                    Illustration.Download,
+                    "Nothing downloading",
+                    if (done.isEmpty()) "Anything you add is downloaded here automatically." else "Everything in your library is on this device.",
+                )
+            }
+        }
+        group("In progress", active)
+        group("Failed", failed, "Retry all") { model.retryAll(failed) }
+        group("Paused", paused, "Resume all") { model.retryAll(paused) }
+        group("On device", done)
+    }
+}
+
+@Composable
+private fun StorageCard(bytes: Long, count: Int) {
+    val context = LocalContext.current
+    val colors = Slate.colors
+    val free = remember(bytes) { context.filesDir.usableSpace }
+    val shape = RoundedCornerShape(Radius.l)
+    Column(
+        Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surface)
+            .border(Dp.Hairline, colors.hairline, shape)
+            .padding(16.dp),
+    ) {
+        Overline("Storage used")
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
+            Text(formatBytes(bytes), style = Slate.type.monoLarge.copy(fontSize = Slate.type.display.fontSize))
+            Spacer(Modifier.weight(1f))
+            Text("${formatBytes(free)} free", Modifier.padding(bottom = 4.dp), style = Slate.type.mono, color = colors.textTertiary)
+        }
+        // Share of the space this app could ever use that it is using now.
+        val share = if (bytes + free > 0) (bytes.toFloat() / (bytes + free)) else 0f
+        Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(8.dp).clip(RoundedCornerShape(2.dp)).ditherTexture(colors.hairlineStrong, 0.5f)) {
+            if (bytes > 0) Box(Modifier.fillMaxWidth(share.coerceIn(0.012f, 1f)).height(8.dp).background(colors.accent))
+        }
+        Overline(plural(count, "track") + " available offline", Modifier.padding(top = 10.dp))
+    }
+}
