@@ -1,0 +1,16 @@
+package dev.ytlisten.core
+
+import android.content.Context
+
+/**
+ * Manual DI. The engine agent provides real implementations in [EngineFactory].
+ * UI code reads dependencies via `LocalAppContainer.current` / `(application as YtListenApp).container`.
+ */
+class AppContainer(context: Context) {
+    private val app = context.applicationContext
+    val settings: SettingsRepository by lazy { EngineFactory.settings(app) }
+    val search: SearchRepository by lazy { EngineFactory.search(app, settings) }
+    val library: LibraryRepository by lazy { EngineFactory.library(app, settings) }
+    val player: PlayerController by lazy { EngineFactory.player(app, library, settings) }
+    val updates: UpdateManager by lazy { EngineFactory.updates(app, settings) }
+}

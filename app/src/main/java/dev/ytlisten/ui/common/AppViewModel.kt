@@ -1,0 +1,261 @@
+package dev.ytlisten.ui.common
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.ytlisten.core.ChannelItem
+import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.SearchItem
+import dev.ytlisten.core.Track
+import dev.ytlisten.core.VideoItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class UiMessage(
+    val text: String,
+    val actionLabel: String? = null,
+    val durationMs: Long = 2800,
+    val onAction: (() -> Unit)? = null,
+)
+
+sealed interface LinkState {
+    data object Idle : LinkState
+    data class Resolving(val text: String) : LinkState
+    data class Found(val item: SearchItem) : LinkState
+    data class Failed(val text: String, val message: String, val canRetry: Boolean) : LinkState
+}
+
+private const val UNDO_WINDOW_MS = 5000L
+
+/** A not-yet-saved video, shaped as a Track so the player can stream it. */
+fun VideoItem.asStreamTrack(): Track = Track(
+    id = id,
+    title = title,
+    channelName = channelName,
+    channelId = channelId,
+    durationSec = durationSec,
+    thumbnailUrl = thumbnailUrl,
+    addedAt = System.currentTimeMillis(),
+    downloadState = DownloadState.QUEUED,
+    progress = 0f,
+    localPath = null,
+    fileSizeBytes = 0,
+    errorMessage = null,
+    lastPlayedAt = null,
+    playCount = 0,
+    lastPositionMs = 0,
+    favorite = false,
+    sourceUsed = null,
+)
+
+fun Track.asVideo(): VideoItem = VideoItem(
+    id = id,
+    title = title,
+    channelName = channelName,
+    channelId = channelId,
+    durationSec = durationSec,
+    thumbnailUrl = thumbnailUrl,
+)
+
+val Track.url: String get() = "https://www.youtube.com/watch?v=$id"
+
+/**
+ * App-wide actions and transient state: snackbars, undoable removals, shared links and the
+ * moment at which to ask for the notification permission. Outlives individual screens.
+ */
+class AppViewModel(private val deps: UiDeps) : ViewModel() {
+    private val library = deps.library
+    private val player = deps.player
+
+    private val messageChannel = Channel<UiMessage>(Channel.BUFFERED)
+    val messages = messageChannel.receiveAsFlow()
+
+    fun message(text: String, actionLabel: String? = null, durationMs: Long = 2800, onAction: (() -> Unit)? = null) {
+        messageChannel.trySend(UiMessage(text, actionLabel, durationMs, onAction))
+    }
+
+    /** Runs an engine call that outlives the screen that asked for it, reporting failures. */
+    fun perform(failure: String = "That didn't work", block: suspend CoroutineScope.() -> Unit): Job =
+        viewModelScope.launch {
+            attempt { block() }.onFailure { message(failure) }
+        }
+
+    // region Removal with undo ---------------------------------------------------------------
+
+    private val hiddenIds = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Tracks awaiting deletion; lists must filter these out. */
+    val hidden: StateFlow<Set<String>> = hiddenIds.asStateFlow()
+    private val pending = mutableMapOf<String, Job>()
+
+    /** Hides immediately and deletes (with the audio file) once the undo window has passed. */
+    fun removeTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val ids = tracks.map { it.id }.toSet()
+        hiddenIds.update { it + ids }
+        val job = viewModelScope.launch {
+            delay(UNDO_WINDOW_MS)
+            ids.forEach { id ->
+                pending.remove(id)
+                attempt { library.removeTrack(id) }.onFailure { message("Couldn't remove a track") }
+            }
+            hiddenIds.update { it - ids }
+        }
+        ids.forEach { pending[it] = job }
+        val label = if (tracks.size == 1) "Removed from library" else "Removed ${tracks.size} tracks"
+        message(label, "Undo", UNDO_WINDOW_MS - 200) { restore(ids) }
+    }
+
+    private fun restore(ids: Set<String>) {
+        ids.mapNotNull { pending.remove(it) }.distinct().forEach { it.cancel() }
+        hiddenIds.update { it - ids }
+    }
+
+    // endregion
+    // region Library -------------------------------------------------------------------------
+
+    private val notificationWish = MutableStateFlow(false)
+
+    /** Becomes true the first time the user does something that benefits from notifications. */
+    val wantsNotifications: StateFlow<Boolean> = notificationWish.asStateFlow()
+
+    fun notificationsHandled() {
+        notificationWish.value = false
+    }
+
+    fun add(video: VideoItem) {
+        notificationWish.value = true
+        if (video.id in hiddenIds.value) {
+            restore(setOf(video.id))
+            return
+        }
+        perform("Couldn't add that video") {
+            library.addVideo(video)
+            message("Added to library", "Undo", 4000) {
+                perform { library.removeTrack(video.id) }
+            }
+        }
+    }
+
+    fun addAll(videos: List<VideoItem>) {
+        if (videos.isEmpty()) return
+        notificationWish.value = true
+        perform("Couldn't add those videos") {
+            restore(videos.map { it.id }.toSet().intersect(hiddenIds.value))
+            library.addVideos(videos)
+            message("Added ${plural(videos.size, "video")} to library")
+        }
+    }
+
+    fun saveChannel(channel: ChannelItem) {
+        perform("Couldn't save the channel") {
+            library.saveChannel(channel)
+            message("Saved ${channel.name}")
+        }
+    }
+
+    // endregion
+    // region Playback ------------------------------------------------------------------------
+
+    fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        notificationWish.value = true
+        val start = if (shuffle) tracks.indices.random() else index.coerceIn(tracks.indices)
+        player.playQueue(tracks, start, shuffle)
+    }
+
+    /** "Play all": prefer what is already on the device. */
+    fun playAll(tracks: List<Track>, shuffle: Boolean = false) {
+        val ready = tracks.filter { it.downloadState == DownloadState.DONE }
+        play(ready.ifEmpty { tracks }, 0, shuffle)
+    }
+
+    /** Plays a track and returns to where the listener left off. */
+    fun resume(track: Track) {
+        play(listOf(track))
+        if (track.lastPositionMs > 0) player.seekTo(track.lastPositionMs)
+    }
+
+    private suspend fun trackFor(video: VideoItem): Track =
+        library.track(video.id).first() ?: video.asStreamTrack()
+
+    fun playNow(video: VideoItem) = perform("Couldn't play that video") {
+        play(listOf(trackFor(video)))
+    }
+
+    fun playNext(video: VideoItem) = perform { playNextTrack(trackFor(video)) }
+
+    fun enqueue(video: VideoItem) = perform { enqueueTrack(trackFor(video)) }
+
+    fun playNextTrack(track: Track) {
+        notificationWish.value = true
+        if (player.state.value.current == null) player.playQueue(listOf(track)) else player.playNext(track)
+        message("Playing next")
+    }
+
+    fun enqueueTrack(track: Track) {
+        notificationWish.value = true
+        if (player.state.value.current == null) player.playQueue(listOf(track)) else player.addToQueue(track)
+        message("Added to queue")
+    }
+
+    // endregion
+    // region Shared and pasted links ---------------------------------------------------------
+
+    private val link = MutableStateFlow<LinkState>(LinkState.Idle)
+    val linkState: StateFlow<LinkState> = link.asStateFlow()
+    private var linkJob: Job? = null
+
+    fun openLink(text: String) {
+        val target = findYouTubeLink(text) ?: text.trim()
+        linkJob?.cancel()
+        link.value = LinkState.Resolving(target)
+        linkJob = viewModelScope.launch {
+            attempt { deps.search.resolveLink(target) }.fold(
+                onSuccess = { item ->
+                    link.value = if (item != null) LinkState.Found(item)
+                    else LinkState.Failed(target, "That doesn't look like a YouTube video or channel link.", false)
+                },
+                onFailure = { link.value = LinkState.Failed(target, friendlyError(it), true) },
+            )
+        }
+    }
+
+    fun dismissLink() {
+        linkJob?.cancel()
+        link.value = LinkState.Idle
+    }
+
+    // endregion
+
+    /** Selection action bars currently docked above the mini player. */
+    var dockedBars by mutableIntStateOf(0)
+        private set
+
+    /** Reports a docked bar; call the returned function when it leaves. */
+    fun dockBar(): () -> Unit {
+        dockedBars++
+        return { dockedBars-- }
+    }
+
+    /** Which Library segment is showing; shared so other screens can deep-link into it. */
+    val libraryTab = MutableStateFlow(0)
+
+    /** Incremented to ask the Search screen to focus its field. */
+    val searchFocus = MutableStateFlow(0)
+
+    /** A tab index each time its nav button is tapped while its root is already showing. */
+    val reselected = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+}

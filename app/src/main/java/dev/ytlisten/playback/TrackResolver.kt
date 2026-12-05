@@ -1,0 +1,76 @@
+package dev.ytlisten.playback
+
+import android.net.Uri
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.ResolvingDataSource
+import dev.ytlisten.core.DownloadState
+import dev.ytlisten.data.Engine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Resolves `ytlisten://track/<id>` at load time (on ExoPlayer's loader thread): local file if downloaded,
+ * otherwise a stream URL from the extractor chain. The resolution is pinned per id so that seeks within the same
+ * item keep hitting the same bytes (a different format mid-item would corrupt the extractor state).
+ */
+@UnstableApi
+class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
+
+    data class Pinned(val uri: Uri, val headers: Map<String, String>, val local: Boolean, val expiresAt: Long, val backend: String?)
+
+    private val pinned = ConcurrentHashMap<String, Pinned>()
+    private val excluded = ConcurrentHashMap<String, MutableSet<String>>()
+
+    override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
+        val id = MediaItems.idFromUri(dataSpec.uri) ?: return dataSpec
+        val p = pinned[id]?.takeIf { it.local || it.expiresAt > System.currentTimeMillis() } ?: resolve(id).also { pinned[id] = it }
+        var spec = dataSpec.withUri(p.uri)
+        if (p.headers.isNotEmpty()) spec = spec.withAdditionalHeaders(p.headers)
+        return spec
+    }
+
+    private fun resolve(id: String): Pinned = try {
+        runBlocking(Dispatchers.IO) {
+            val e = engine.db.tracks().get(id)
+            val path = e?.localPath
+            if (e != null && e.downloadState == DownloadState.DONE.name && path != null && File(path).exists()) {
+                Pinned(Uri.fromFile(File(path)), emptyMap(), true, Long.MAX_VALUE, null)
+            } else {
+                val ex = excluded[id].orEmpty().toSet()
+                val s = withTimeout(90_000) { engine.resolver.resolve(id, exclude = ex, useCache = ex.isEmpty()) }
+                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend)
+            }
+        }
+    } catch (e: IOException) {
+        throw e
+    } catch (e: InterruptedException) {
+        throw java.io.InterruptedIOException("Interrupted")
+    } catch (e: Throwable) {
+        throw IOException(e.message ?: "Couldn't resolve audio stream", e)
+    }
+
+    fun isLocal(id: String): Boolean? = pinned[id]?.local
+
+    /** Forget the resolution for [id]; if [rejected], also skip the backend that produced the failing URL. */
+    fun invalidate(id: String, rejected: Boolean) {
+        val p = pinned.remove(id)
+        if (rejected && p != null && !p.local && p.backend != null) {
+            excluded.getOrPut(id) { ConcurrentHashMap.newKeySet() }.add(p.backend)
+        }
+        engine.resolver.invalidate(id)
+    }
+
+    fun clearExclusions(id: String) {
+        excluded.remove(id)
+    }
+
+    /** Drop pins for items that are no longer current so a later replay picks up a finished download. */
+    fun retainOnly(ids: Set<String>) {
+        pinned.keys.retainAll(ids)
+    }
+}

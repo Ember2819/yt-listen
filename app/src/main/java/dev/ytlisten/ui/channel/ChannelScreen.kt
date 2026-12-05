@@ -1,0 +1,393 @@
+package dev.ytlisten.ui.channel
+
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import dev.ytlisten.ui.components.Dock
+import dev.ytlisten.ui.components.DockedBar
+import dev.ytlisten.ui.components.CircleStyle
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.core.ChannelDetails
+import dev.ytlisten.core.SavedChannel
+import dev.ytlisten.core.VideoItem
+import dev.ytlisten.ui.common.LocalApp
+import dev.ytlisten.ui.common.LocalBottomInset
+import dev.ytlisten.ui.common.LocalNav
+import dev.ytlisten.ui.common.OnNearEnd
+import dev.ytlisten.ui.common.depsViewModel
+import dev.ytlisten.ui.common.formatCount
+import dev.ytlisten.ui.common.plural
+import dev.ytlisten.ui.common.rememberHaptics
+import dev.ytlisten.ui.common.shareLink
+import dev.ytlisten.ui.components.Artwork
+import dev.ytlisten.ui.components.Avatar
+import dev.ytlisten.ui.components.PillStyle
+import dev.ytlisten.ui.components.ConfirmDialog
+import dev.ytlisten.ui.components.EmptyState
+import dev.ytlisten.ui.components.ErrorState
+import dev.ytlisten.ui.components.Hairline
+import dev.ytlisten.ui.components.InlineError
+import dev.ytlisten.ui.components.Overline
+import dev.ytlisten.ui.components.SectionHeader
+import dev.ytlisten.ui.components.SkeletonBlock
+import dev.ytlisten.ui.components.SkeletonKind
+import dev.ytlisten.ui.components.SkeletonRows
+import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.CircleIconButton
+import dev.ytlisten.ui.components.SlateToggle
+import dev.ytlisten.ui.components.VideoActionsSheet
+import dev.ytlisten.ui.components.VideoRow
+import dev.ytlisten.ui.components.tappable
+import dev.ytlisten.ui.dither.DitherEdge
+import dev.ytlisten.ui.dither.Illustration
+import dev.ytlisten.ui.dither.ditherEdge
+import dev.ytlisten.ui.dither.ditherTexture
+import dev.ytlisten.ui.dither.rememberShimmerPhase
+import dev.ytlisten.ui.theme.LocalDither
+import dev.ytlisten.ui.theme.Motion
+import dev.ytlisten.ui.theme.Slate
+
+private val BannerHeight = 124.dp
+
+@Composable
+fun ChannelScreen(channelId: String) {
+    val model = depsViewModel(key = "channel:$channelId") { deps, app -> ChannelViewModel(channelId, deps, app) }
+    val saved by model.saved.collectAsStateWithLifecycle()
+    val app = LocalApp.current
+    val nav = LocalNav.current
+    val context = LocalContext.current
+    val haptics = rememberHaptics()
+    val colors = Slate.colors
+    val state = rememberLazyListState()
+    val bottom = LocalBottomInset.current
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var menu by remember { mutableStateOf<VideoItem?>(null) }
+    var confirmAll by rememberSaveable { mutableStateOf(false) }
+    val details = model.details
+    val density = LocalDensity.current
+    val threshold = with(density) { (BannerHeight + 40.dp).roundToPx() }
+    val scrolled by remember(state) {
+        derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > threshold }
+    }
+
+    BackHandler(model.selecting) { model.stopSelecting() }
+    OnNearEnd(state, model.videos.size) { if (model.videos.isNotEmpty()) model.loadMore() }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state,
+            PaddingValues(bottom = bottom + if (model.selecting) 76.dp else 8.dp),
+        ) {
+            if (details == null) {
+                item(key = "pending") {
+                    if (model.error != null) {
+                        ErrorState(model.error!!, model::load, Modifier.padding(top = status + 96.dp), "Couldn't open this channel")
+                    } else {
+                        ChannelSkeleton(status)
+                    }
+                }
+            } else {
+                item(key = "header") {
+                    ChannelHeader(
+                        details = details,
+                        saved = saved,
+                        status = status,
+                        onToggleSave = {
+                            haptics.toggle(saved == null)
+                            model.toggleSaved()
+                        },
+                        onAutoAdd = {
+                            haptics.toggle(it)
+                            model.setAutoAdd(it)
+                        },
+                        onShare = { shareLink(context, details.channel.name, details.channel.url) },
+                    )
+                }
+                item(key = "videosHeader") {
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SectionHeader(
+                            "Videos",
+                            Modifier.weight(1f),
+                            count = if (model.videos.isEmpty()) null else "${model.videos.size}${if (model.nextPage != null) "+" else ""}",
+                        )
+                        if (model.videos.isNotEmpty()) {
+                            CircleIconButton(
+                                if (model.selecting) Icons.Rounded.Close else Icons.Rounded.Checklist,
+                                if (model.selecting) "Stop selecting" else "Select videos",
+                                { if (model.selecting) model.stopSelecting() else model.startSelecting() },
+                                tint = colors.textSecondary,
+                            )
+                            PillButton("Add all", { confirmAll = true }, Modifier.padding(start = 4.dp, end = 14.dp), PillStyle.Secondary, Icons.Rounded.Add, compact = true)
+                        }
+                    }
+                }
+                if (model.videos.isEmpty()) {
+                    item(key = "noVideos") { EmptyState(Illustration.Wave, "No videos", "This channel hasn't published anything we can play.") }
+                }
+                items(model.videos, key = { it.id }) { video ->
+                    VideoRow(
+                        video,
+                        onClick = {
+                            if (model.selecting) {
+                                haptics.tick()
+                                model.toggle(video.id)
+                            } else app.playNow(video.withChannel(details))
+                        },
+                        onLongClick = {
+                            if (model.selecting) model.toggle(video.id) else menu = video.withChannel(details)
+                        },
+                        modifier = Modifier.animateItem(),
+                        showChannel = false,
+                        selectionMode = model.selecting,
+                        selected = video.id in model.selection,
+                    )
+                }
+                if (model.loadingMore) item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                model.moreError?.let { message ->
+                    item(key = "moreError") { InlineError(message, { model.loadMore(retry = true) }) }
+                }
+            }
+        }
+
+        ChannelTopBar(details?.channel?.name.orEmpty(), scrolled, status, nav::back)
+
+        if (model.selecting) {
+            DisposableEffect(Unit) {
+                val undock = app.dockBar()
+                onDispose { undock() }
+            }
+        }
+        AnimatedVisibility(
+            model.selecting,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = (bottom - Dock.Clearance + Dock.Gap).coerceAtLeast(0.dp)),
+            enter = slideInVertically(Motion.snappy()) { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+        ) {
+            DockedBar {
+                Text("${model.selection.size} selected", Modifier.weight(1f).padding(start = 12.dp), style = Slate.type.bodyStrong, maxLines = 1)
+                PillButton(
+                    if (model.selection.size == model.videos.size) "None" else "All",
+                    model::toggleAll,
+                    style = PillStyle.Ghost,
+                )
+                PillButton("Add ${model.selection.size}", model::addSelected, icon = Icons.Rounded.Add, enabled = model.selection.isNotEmpty())
+            }
+        }
+    }
+
+    menu?.let { VideoActionsSheet(it, onDismiss = { menu = null }, showChannelAction = false) }
+    if (confirmAll && details != null) {
+        ConfirmDialog(
+            title = "Add ${plural(model.videos.size, "video")}?",
+            body = "Every video listed so far from ${details.channel.name} will be added and its audio downloaded." +
+                if (model.nextPage != null) " Scroll further to include older uploads." else "",
+            confirmLabel = "Add all",
+            onConfirm = { app.addAll(model.videos.map { it.withChannel(details) }) },
+            onDismiss = { confirmAll = false },
+        )
+    }
+}
+
+/** Channel listings often omit the channel on each entry; fill it back in before saving. */
+private fun VideoItem.withChannel(details: ChannelDetails): VideoItem = copy(
+    channelName = channelName.ifBlank { details.channel.name },
+    channelId = channelId ?: details.channel.id,
+)
+
+@Composable
+private fun ChannelTopBar(name: String, solid: Boolean, status: Dp, onBack: () -> Unit) {
+    val colors = Slate.colors
+    val alpha = animateFloatAsState(if (solid) 1f else 0f, label = "bar")
+    Box(Modifier.fillMaxWidth().height(status + 60.dp)) {
+        Column(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }.background(colors.bg)) {
+            Spacer(Modifier.weight(1f))
+            Hairline()
+        }
+        Row(Modifier.statusBarsPadding().height(60.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircleIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, style = CircleStyle.Tonal)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                name,
+                Modifier.weight(1f).graphicsLayer { this.alpha = alpha.value },
+                style = Slate.type.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelHeader(
+    details: ChannelDetails,
+    saved: SavedChannel?,
+    status: Dp,
+    onToggleSave: () -> Unit,
+    onAutoAdd: (Boolean) -> Unit,
+    onShare: () -> Unit,
+) {
+    val colors = Slate.colors
+    val channel = details.channel
+    val intensity = LocalDither.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(status + BannerHeight)
+                .ditherEdge(DitherEdge.Bottom, colors.bg, 56.dp, intensity),
+        ) {
+            if (details.bannerUrl != null) {
+                Artwork(details.bannerUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp), trimLetterbox = false)
+            } else {
+                Box(Modifier.fillMaxSize().background(colors.surface).ditherTexture(colors.hairline, 0.3f))
+            }
+        }
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            Avatar(
+                channel.avatarUrl,
+                Modifier
+                    .offset(y = (-28).dp)
+                    .size(80.dp)
+                    .border(3.dp, colors.bg, CircleShape),
+                contentDescription = "${channel.name} avatar",
+            )
+            Column(Modifier.offset(y = (-20).dp)) {
+                Text(channel.name, Modifier.semantics { heading() }, style = Slate.type.display, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val stats = buildList {
+                    if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")
+                    if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
+                }.joinToString("  ·  ")
+                if (stats.isNotEmpty()) Overline(stats, Modifier.padding(top = 6.dp))
+                val description = channel.description?.trim()
+                if (!description.isNullOrEmpty()) {
+                    Text(
+                        description,
+                        Modifier
+                            .padding(top = 12.dp)
+                            .animateContentSize(Motion.gentle())
+                            .tappable({ expanded = !expanded }, scale = 1f, onClickLabel = if (expanded) "Show less" else "Show more"),
+                        style = Slate.type.small,
+                        color = colors.textSecondary,
+                        maxLines = if (expanded) 40 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PillButton(
+                        if (saved == null) "Save channel" else "Saved",
+                        onToggleSave,
+                        Modifier.weight(1f),
+                        if (saved == null) PillStyle.Primary else PillStyle.Secondary,
+                        if (saved == null) Icons.Rounded.Add else Icons.Rounded.Check,
+                        haptic = false,
+                    )
+                    CircleIconButton(Icons.Rounded.Share, "Share channel", onShare, style = CircleStyle.Outline)
+                }
+                AnimatedVisibility(saved != null, enter = expandVertically(Motion.gentle()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                    val enabled = saved?.autoDownload == true
+                    val shape = RoundedCornerShape(Dock.CardRadius)
+                    Row(
+                        Modifier
+                            .padding(top = 10.dp)
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .clip(shape)
+                            .background(colors.surface)
+                            .border(Dp.Hairline, colors.hairline, shape)
+                            .tappable({ onAutoAdd(!enabled) }, scale = 0.99f, role = Role.Switch)
+                            .semantics { toggleableState = ToggleableState(enabled) }
+                            .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Auto-add new uploads", style = Slate.type.bodyStrong)
+                            Text("New videos are downloaded when you refresh.", style = Slate.type.small, color = colors.textTertiary)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        SlateToggle(enabled, null)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelSkeleton(status: Dp) {
+    val phase = rememberShimmerPhase()
+    Column {
+        SkeletonBlock(phase, Modifier.fillMaxWidth().height(status + BannerHeight), 0.dp)
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            SkeletonBlock(phase, Modifier.size(80.dp), 40.dp)
+            SkeletonBlock(phase, Modifier.fillMaxWidth(0.6f).height(28.dp))
+            SkeletonBlock(phase, Modifier.fillMaxWidth(0.4f).height(11.dp))
+            SkeletonBlock(phase, Modifier.fillMaxWidth().height(44.dp), 22.dp)
+        }
+        SkeletonRows(SkeletonKind.Video, 4)
+    }
+}

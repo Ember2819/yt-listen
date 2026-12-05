@@ -1,0 +1,308 @@
+package dev.ytlisten.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionToken
+import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.PlayerController
+import dev.ytlisten.core.PlayerState
+import dev.ytlisten.core.RepeatMode
+import dev.ytlisten.core.Track
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * [PlayerController] backed by a Media3 [MediaController] connected to [PlaybackService].
+ * Connects lazily; commands issued before the connection completes are queued and replayed in order.
+ * All methods may be called from any thread (they hop to the main thread).
+ */
+class MediaControllerPlayer(context: Context, private val library: LibraryRepository) : PlayerController {
+    private val app = context.applicationContext
+    private val scope = MainScope()
+    private val main = Handler(Looper.getMainLooper())
+
+    private val _state = MutableStateFlow(PlayerState())
+    override val state: StateFlow<PlayerState> = _state.asStateFlow()
+
+    private var controller: MediaController? = null
+    private var connectJob: Job? = null
+    private var tickerJob: Job? = null
+    private val pending = ArrayList<(MediaController) -> Unit>()
+
+    private var libraryById: Map<String, Track> = emptyMap()
+    /** Tracks handed to us directly (covers items not (yet) in the library flow). */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Track>()
+
+    init {
+        scope.launch {
+            library.tracks().collect { list ->
+                libraryById = list.associateBy { it.id }
+                publish()
+            }
+        }
+        main.post { connect() }
+    }
+
+    // ---- connection ----
+
+    private fun connect() {
+        if (controller?.isConnected == true || connectJob?.isActive == true) return
+        connectJob = scope.launch {
+            var attempt = 0
+            while (isActive) {
+                try {
+                    val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+                    val c = MediaController.Builder(app, token).setListener(controllerListener).buildAsync().await()
+                    controller = c
+                    c.addListener(playerListener)
+                    publish()
+                    updateTicker()
+                    val queued = pending.toList()
+                    pending.clear()
+                    queued.forEach { cmd -> runCatching { cmd(c) }.onFailure { Log.w(TAG, "Queued command failed", it) } }
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    attempt++
+                    Log.w(TAG, "MediaController connection failed (attempt $attempt)", e)
+                    if (attempt >= 5) return@launch
+                    delay(500L * attempt)
+                }
+            }
+        }
+    }
+
+    private val controllerListener = object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) {
+            if (this@MediaControllerPlayer.controller === controller) {
+                this@MediaControllerPlayer.controller = null
+                controller.removeListener(playerListener)
+                _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+                tickerJob?.cancel()
+            }
+        }
+
+        override fun onExtrasChanged(controller: MediaController, extras: Bundle) = publish()
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            publish()
+            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) updateTicker()
+        }
+    }
+
+    /** Runs [block] on the main thread against a connected controller, queueing it until connected. */
+    private fun exec(block: (MediaController) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { exec(block) }
+            return
+        }
+        val c = controller
+        if (c != null && c.isConnected) {
+            try { block(c) } catch (e: Throwable) { Log.w(TAG, "Player command failed", e) }
+        } else {
+            pending += block
+            connect()
+        }
+    }
+
+    // ---- state ----
+
+    private fun trackFor(item: MediaItem): Track {
+        libraryById[item.mediaId]?.let { return it }
+        known[item.mediaId]?.let { return it }
+        val md = item.mediaMetadata
+        return Track(
+            id = item.mediaId,
+            title = md.title?.toString() ?: "",
+            channelName = md.artist?.toString() ?: "",
+            channelId = null,
+            durationSec = (md.durationMs ?: 0L) / 1000,
+            thumbnailUrl = md.artworkUri?.toString(),
+            addedAt = 0,
+            downloadState = if (md.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true) DownloadState.DONE else DownloadState.QUEUED,
+            progress = 0f,
+            localPath = null,
+            fileSizeBytes = 0,
+            errorMessage = null,
+            lastPlayedAt = null,
+            playCount = 0,
+            lastPositionMs = 0,
+            favorite = false,
+            sourceUsed = null,
+        )
+    }
+
+    private fun publish() {
+        val c = controller ?: return
+        if (!c.isConnected) return
+        val queue = (0 until c.mediaItemCount).map { trackFor(c.getMediaItemAt(it)) }
+        val index = if (queue.isEmpty()) -1 else c.currentMediaItemIndex.coerceIn(0, queue.size - 1)
+        val current = queue.getOrNull(index)
+        val extras = c.sessionExtras
+        val sleepAt = extras.getLong(Commands.EXTRA_SLEEP_ENDS_AT, 0L).takeIf { it > System.currentTimeMillis() }
+        val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: ((current?.durationSec ?: 0L) * 1000)
+        _state.value = PlayerState(
+            current = current,
+            queue = queue,
+            currentIndex = index,
+            isPlaying = c.isPlaying,
+            isBuffering = c.playbackState == Player.STATE_BUFFERING && c.playWhenReady,
+            positionMs = c.currentPosition.coerceAtLeast(0),
+            durationMs = duration,
+            bufferedMs = c.bufferedPosition.coerceAtLeast(0),
+            shuffle = c.shuffleModeEnabled,
+            repeat = when (c.repeatMode) { Player.REPEAT_MODE_ALL -> RepeatMode.ALL; Player.REPEAT_MODE_ONE -> RepeatMode.ONE; else -> RepeatMode.OFF },
+            speed = c.playbackParameters.speed,
+            sleepTimerEndsAt = sleepAt,
+            sleepAtEndOfTrack = extras.getBoolean(Commands.EXTRA_SLEEP_END_OF_TRACK, false),
+        )
+    }
+
+    private fun updateTicker() {
+        val c = controller
+        if (c != null && c.isPlaying) {
+            if (tickerJob?.isActive == true) return
+            tickerJob = scope.launch {
+                while (isActive) {
+                    delay(250)
+                    val cc = controller ?: break
+                    if (!cc.isConnected) break
+                    val s = _state.value
+                    val sleepAt = s.sleepTimerEndsAt?.takeIf { it > System.currentTimeMillis() }
+                    _state.value = s.copy(
+                        positionMs = cc.currentPosition.coerceAtLeast(0),
+                        bufferedMs = cc.bufferedPosition.coerceAtLeast(0),
+                        durationMs = cc.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: s.durationMs,
+                        sleepTimerEndsAt = sleepAt,
+                    )
+                }
+            }
+        } else {
+            tickerJob?.cancel()
+            tickerJob = null
+        }
+    }
+
+    // ---- commands ----
+
+    private fun remember(tracks: List<Track>) {
+        tracks.forEach { known[it.id] = it }
+    }
+
+    override fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
+        if (tracks.isEmpty()) return
+        remember(tracks)
+        val start = if (shuffle && startIndex == 0) tracks.indices.random() else startIndex.coerceIn(0, tracks.size - 1)
+        val items = tracks.map(MediaItems::forController)
+        exec { c ->
+            c.setMediaItems(items, start, C.TIME_UNSET)
+            c.shuffleModeEnabled = shuffle
+            c.prepare()
+            c.play()
+        }
+    }
+
+    override fun playPause() = exec { c ->
+        // playWhenReady (not isPlaying) so tapping pause while buffering actually pauses.
+        if (c.playWhenReady && c.playbackState != Player.STATE_ENDED && c.playbackState != Player.STATE_IDLE) {
+            c.pause()
+        } else {
+            if (c.mediaItemCount == 0) return@exec
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            if (c.playbackState == Player.STATE_ENDED) c.seekToDefaultPosition(0)
+            c.play()
+        }
+    }
+
+    override fun next() = exec { it.seekToNext() }
+    override fun previous() = exec { it.seekToPrevious() }
+    override fun seekTo(positionMs: Long) = exec {
+        it.seekTo(positionMs.coerceAtLeast(0))
+        publish()
+    }
+
+    override fun skipToQueueIndex(index: Int) = exec { c ->
+        if (index !in 0 until c.mediaItemCount) return@exec
+        c.seekToDefaultPosition(index)
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
+    }
+
+    override fun playNext(track: Track) {
+        remember(listOf(track))
+        exec { c ->
+            val item = MediaItems.forController(track)
+            if (c.mediaItemCount == 0) {
+                c.setMediaItem(item); c.prepare(); c.play()
+            } else {
+                c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount), item)
+            }
+        }
+    }
+
+    override fun addToQueue(track: Track) {
+        remember(listOf(track))
+        exec { c ->
+            val item = MediaItems.forController(track)
+            if (c.mediaItemCount == 0) {
+                c.setMediaItem(item); c.prepare(); c.play()
+            } else {
+                c.addMediaItem(item)
+            }
+        }
+    }
+
+    override fun removeFromQueue(index: Int) = exec { c ->
+        if (index in 0 until c.mediaItemCount) c.removeMediaItem(index)
+    }
+
+    override fun moveInQueue(from: Int, to: Int) = exec { c ->
+        val n = c.mediaItemCount
+        if (from in 0 until n && to in 0 until n && from != to) c.moveMediaItem(from, to)
+    }
+
+    override fun setShuffle(enabled: Boolean) = exec { it.shuffleModeEnabled = enabled }
+
+    override fun setRepeat(mode: RepeatMode) = exec {
+        it.repeatMode = when (mode) {
+            RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        }
+    }
+
+    override fun setSpeed(speed: Float) = exec { it.setPlaybackSpeed(speed.coerceIn(0.25f, 3f)) }
+
+    override fun setSleepTimer(minutes: Int) = exec { c ->
+        c.sendCustomCommand(SessionCommand(Commands.SET_SLEEP_TIMER, Bundle.EMPTY), Bundle().apply { putInt(Commands.ARG_MINUTES, minutes) })
+    }
+
+    override fun setSleepAtEndOfTrack(enabled: Boolean) = exec { c ->
+        c.sendCustomCommand(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY), Bundle().apply { putBoolean(Commands.ARG_ENABLED, enabled) })
+    }
+
+    companion object {
+        private const val TAG = "PlayerController"
+    }
+}

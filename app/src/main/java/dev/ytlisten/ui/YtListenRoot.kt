@@ -1,0 +1,388 @@
+package dev.ytlisten.ui
+
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.BoxScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import dev.ytlisten.ui.theme.LocalReduceMotion
+import dev.ytlisten.ui.components.ToastState
+import dev.ytlisten.ui.components.ToastHost
+import dev.ytlisten.ui.components.OverlayScaffold
+import dev.ytlisten.ui.components.FloatingNav
+import dev.ytlisten.ui.components.DockScrollState
+import dev.ytlisten.ui.components.DockBackdrop
+import dev.ytlisten.ui.components.Dock
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.animateFloatAsState
+import android.view.accessibility.AccessibilityManager
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import dev.ytlisten.core.AppContainer
+import dev.ytlisten.core.Settings
+import dev.ytlisten.ui.common.AppViewModel
+import dev.ytlisten.ui.common.LocalApp
+import dev.ytlisten.ui.common.LocalBottomInset
+import dev.ytlisten.ui.common.LocalDeps
+import dev.ytlisten.ui.common.LocalNav
+import dev.ytlisten.ui.common.NavActions
+import dev.ytlisten.ui.common.NotificationPermission
+import dev.ytlisten.ui.common.UiDeps
+import dev.ytlisten.ui.common.toUiDeps
+import dev.ytlisten.ui.components.PillStyle
+import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.SlateSheet
+import dev.ytlisten.ui.dither.DitherIllustration
+import dev.ytlisten.ui.dither.Illustration
+import dev.ytlisten.ui.player.MiniPlayerHeight
+import dev.ytlisten.ui.player.PlayerHost
+import dev.ytlisten.ui.player.PlayerSheetState
+import dev.ytlisten.ui.player.rememberPlayerSheetState
+import dev.ytlisten.ui.share.SharedLinkSheet
+import dev.ytlisten.ui.theme.Motion
+import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.ui.theme.SlateTheme
+import kotlinx.coroutines.flow.map
+
+/** Entry composable. */
+@Composable
+fun YtListenRoot(
+    container: AppContainer,
+    sharedText: String? = null,
+    onSharedTextConsumed: () -> Unit = {},
+    openSettings: Boolean = false,
+    onOpenSettingsConsumed: () -> Unit = {},
+) {
+    val deps = remember(container) { container.toUiDeps() }
+    ListenApp(deps, sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed)
+}
+
+/** The whole app over any [UiDeps], real or fake. */
+@Composable
+fun ListenApp(
+    deps: UiDeps,
+    sharedText: String? = null,
+    onSharedTextConsumed: () -> Unit = {},
+    openSettings: Boolean = false,
+    onOpenSettingsConsumed: () -> Unit = {},
+) {
+    val settings by remember(deps) { deps.settings.settings }.collectAsStateWithLifecycle(Settings())
+    SlateTheme(ditherIntensity = settings.ditherIntensity) {
+        val app: AppViewModel = viewModel(factory = viewModelFactory { initializer { AppViewModel(deps) } })
+        CompositionLocalProvider(LocalDeps provides deps, LocalApp provides app) {
+            Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed)
+        }
+    }
+}
+
+@Composable
+private fun Shell(
+    sharedText: String?,
+    onSharedTextConsumed: () -> Unit,
+    openSettings: Boolean,
+    onOpenSettingsConsumed: () -> Unit,
+) {
+    val deps = LocalDeps.current
+    val app = LocalApp.current
+    val controller = rememberNavController()
+    val sheet = rememberPlayerSheetState()
+    val focus = LocalFocusManager.current
+    val colors = Slate.colors
+
+    val nav = remember(controller, sheet, app) {
+        object : NavActions {
+            override fun openChannel(channelId: String) {
+                sheet.collapse()
+                focus.clearFocus()
+                val top = controller.currentBackStackEntry
+                val showing = top != null && top.destination.hasRoute<ChannelRoute>() && top.toRoute<ChannelRoute>().id == channelId
+                if (!showing) controller.navigate(ChannelRoute(channelId))
+            }
+
+            override fun openPlaylist(id: Long) = controller.navigate(PlaylistRoute(id))
+
+            override fun openSettings() {
+                controller.switchTab(3)
+            }
+
+            override fun openSearch() {
+                controller.switchTab(1)
+                app.searchFocus.value += 1
+            }
+
+            override fun openLibrary(tab: Int) {
+                app.libraryTab.value = tab
+                controller.switchTab(2)
+            }
+
+            override fun back() {
+                controller.popBackStack()
+            }
+        }
+    }
+
+    // Which tab is lit: the last tab root visited, so pushed screens keep their parent lit.
+    val entry by controller.currentBackStackEntryAsState()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val rootTab = entry?.destination?.let(::tabIndexOf)
+    LaunchedEffect(rootTab) { if (rootTab != null) tab = rootTab }
+
+    // Tapping the "update available" notification lands on Settings → Updates.
+    val graphReady = entry != null
+    LaunchedEffect(openSettings, graphReady) {
+        if (openSettings && graphReady) {
+            sheet.collapse()
+            nav.openSettings()
+            onOpenSettingsConsumed()
+        }
+    }
+
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) {
+            sheet.collapse()
+            app.openLink(sharedText)
+            onSharedTextConsumed()
+        }
+    }
+
+    val hasPlayer by remember(deps) { deps.player.state.map { it.current != null } }
+        .collectAsStateWithLifecycle(deps.player.state.value.current != null)
+
+    // With nothing to play there is no sheet to be open (the tab bar must not stay tucked away).
+    LaunchedEffect(hasPlayer) { if (!hasPlayer && sheet.expanded) sheet.collapse() }
+
+    val density = LocalDensity.current
+    val reduceMotion = LocalReduceMotion.current
+    val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val ime = WindowInsets.ime
+    val imeOpen by remember(ime, density) { derivedStateOf { ime.getBottom(density) > 0 } }
+    val docked = app.dockedBars > 0
+
+    // The dock, from the screen edge up: system bar, gap, nav, gap, mini player.
+    val navBottom = navigationInset + Dock.BottomGap
+    val navTravel = Dock.NavHeight + Dock.Gap
+    val miniBottom = navBottom + navTravel
+    val bottomInset by animateDpAsState(
+        navBottom + Dock.NavHeight + Dock.Clearance + if (hasPlayer) Dock.Gap + MiniPlayerHeight else 0.dp,
+        Motion.gentle(),
+        label = "bottomInset",
+    )
+
+    val dock = remember(density) { DockScrollState(with(density) { 32.dp.toPx() }) }
+    LaunchedEffect(entry?.id) { dock.show() }
+    // Someone exploring by touch should not have controls move away under them.
+    val exploring = rememberTouchExploration()
+    val navWanted = !imeOpen && (!dock.hidden || docked || exploring)
+    val navShown = animateFloatAsState(
+        if (navWanted) 1f else 0f,
+        if (reduceMotion) snap() else Motion.gentle(),
+        label = "navShown",
+    )
+    val restingMiniBottomPx = with(density) { miniBottom.toPx() }
+    val navBottomPx = with(density) { navBottom.toPx() }
+    val navTravelPx = with(density) { navTravel.toPx() }
+    // The nav has to clear the screen edge, not just move down by its own height.
+    val navHidePx = navBottomPx + with(density) { (Dock.NavHeight + 4.dp).toPx() }
+
+    val toasts = remember { ToastState() }
+    LaunchedEffect(app) {
+        // A newer message replaces the one showing and restarts the clock.
+        app.messages.collectLatest { message ->
+            val toast = toasts.show(message)
+            delay(message.durationMs)
+            toasts.dismiss(toast)
+        }
+    }
+
+    CompositionLocalProvider(LocalNav provides nav) {
+        Box(Modifier.fillMaxSize().background(colors.bg)) {
+            OverlayScaffold(
+                // Above sheets and modals, so a message is never hidden by what caused it.
+                foreground = { blocked ->
+                    Toasts(toasts, sheet, miniBottom, navTravel, hasPlayer, blocked) { navShown.value }
+                },
+            ) {
+                CompositionLocalProvider(LocalBottomInset provides bottomInset) {
+                    ListenNavHost(controller, Modifier.fillMaxSize().nestedScroll(dock.connection))
+                }
+                // Solid up to just above the topmost floating control (the mini player, or the nav).
+                // An action bar sits one gap higher still and carries the dissolve itself.
+                DockBackdrop(
+                    height = bottomInset - Dock.Clearance + Dock.Lip,
+                    ramp = if (docked) 0.dp else Dock.Ramp,
+                    Modifier.align(Alignment.BottomCenter).graphicsLayer {
+                        translationY = (1f - navShown.value) * navTravelPx
+                    },
+                )
+                PlayerHost(
+                    sheet,
+                    dockBottom = { navBottomPx + navShown.value * navTravelPx },
+                    restingDockBottom = restingMiniBottomPx,
+                )
+                FloatingNav(
+                    selected = tab,
+                    onSelect = { index ->
+                        focus.clearFocus()
+                        dock.show()
+                        if (index == tab) {
+                            // Back to the tab's root first; a tap there goes to the top.
+                            if (!controller.popToTab(index)) app.reselected.tryEmit(index)
+                        } else {
+                            tab = index
+                            controller.switchTab(index)
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = navBottom)
+                        .graphicsLayer {
+                            val opening = if (hasPlayer) (sheet.progress * 1.6f).coerceAtMost(1f) else 0f
+                            translationY = maxOf(1f - navShown.value, opening) * navHidePx
+                        }
+                        .then(if (sheet.expanded || imeOpen) Modifier.clearAndSetSemantics {} else Modifier),
+                )
+                SharedLinkSheet()
+                NotificationPrompt()
+            }
+        }
+    }
+}
+
+/** Where messages appear: above the dock, or at the top while a sheet or modal owns the bottom. */
+@Composable
+private fun BoxScope.Toasts(
+    state: ToastState,
+    sheet: PlayerSheetState,
+    miniBottom: Dp,
+    navTravel: Dp,
+    hasPlayer: Boolean,
+    blocked: Boolean,
+    navShown: () -> Float,
+) {
+    if (blocked) {
+        ToastHost(state, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
+        return
+    }
+    val app = LocalApp.current
+    val ime = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val above = (if (hasPlayer) MiniPlayerHeight + Dock.Gap else 0.dp) + if (app.dockedBars > 0) 72.dp else 0.dp
+    val resting = if (sheet.expanded) navigation + 112.dp else miniBottom + above
+    val raised = ime > 0.dp && ime + 10.dp > resting
+    val bottom by animateDpAsState(if (raised) ime + 10.dp else resting, Motion.gentle(), label = "toastBottom")
+    ToastHost(
+        state,
+        Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = bottom.coerceAtLeast(0.dp))
+            // Follows the dock down when the nav tucks itself away.
+            .graphicsLayer { translationY = if (sheet.expanded || raised) 0f else (1f - navShown()) * navTravel.toPx() },
+    )
+}
+
+@Composable
+private fun rememberTouchExploration(): Boolean {
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var exploring by remember { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { exploring = it }
+        manager?.addTouchExplorationStateChangeListener(listener)
+        onDispose { manager?.removeTouchExplorationStateChangeListener(listener) }
+    }
+    return exploring
+}
+
+/** Explains why notifications matter the first time something is added or played. */
+@Composable
+private fun NotificationPrompt() {
+    val app = LocalApp.current
+    val context = LocalContext.current
+    val wanted by app.wantsNotifications.collectAsStateWithLifecycle()
+    var visible by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    LaunchedEffect(wanted) {
+        if (!wanted) return@LaunchedEffect
+        if (NotificationPermission.relevant && !NotificationPermission.granted(context) && !NotificationPermission.asked(context)) {
+            visible = true
+        }
+        app.notificationsHandled()
+    }
+    if (!visible) return
+
+    fun done() {
+        NotificationPermission.markAsked(context)
+        visible = false
+    }
+    SlateSheet(::done) { close ->
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            DitherIllustration(Illustration.Wave, size = 104.dp)
+            Spacer(Modifier.height(18.dp))
+            Text("Controls where you need them", style = Slate.type.headline, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Allow notifications to pause and skip from the lock screen and to follow downloads while the app is closed.",
+                style = Slate.type.body,
+                color = Slate.colors.textSecondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Spacer(Modifier.height(22.dp))
+            PillButton("Allow notifications", {
+                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                NotificationPermission.markAsked(context)
+                close { done() }
+            }, Modifier.fillMaxWidth())
+            PillButton("Not now", { close { done() } }, Modifier.fillMaxWidth().padding(top = 6.dp), PillStyle.Ghost)
+        }
+    }
+}

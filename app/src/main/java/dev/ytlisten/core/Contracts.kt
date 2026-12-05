@@ -1,0 +1,126 @@
+package dev.ytlisten.core
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+
+/** Online discovery. Implementations must never require API keys and must fall back across backends. */
+interface SearchRepository {
+    suspend fun search(query: String, filter: SearchFilter, page: Any? = null): Page<SearchItem>
+    suspend fun suggestions(query: String): List<String>
+    suspend fun channel(channelIdOrUrl: String): ChannelDetails
+    suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem>
+    /** Accepts a pasted youtube / youtu.be / music.youtube / shorts link. Returns null if not a recognised link. */
+    suspend fun resolveLink(text: String): SearchItem?
+}
+
+/** Local library (Room-backed). Adding a video enqueues its audio download automatically. */
+interface LibraryRepository {
+    fun tracks(sort: SortOrder = SortOrder.RECENTLY_ADDED): Flow<List<Track>>
+    fun track(id: String): Flow<Track?>
+    fun channels(): Flow<List<SavedChannel>>
+    fun playlists(): Flow<List<Playlist>>
+    fun isInLibrary(videoId: String): Flow<Boolean>
+    fun recentSearches(): Flow<List<String>>
+    /** Total bytes used by downloaded audio. */
+    fun storageUsed(): Flow<Long>
+
+    suspend fun addVideo(video: VideoItem)
+    suspend fun addVideos(videos: List<VideoItem>)
+    suspend fun removeTrack(id: String)          // also deletes the audio file
+    suspend fun retryDownload(id: String)
+    suspend fun cancelDownload(id: String)
+    /** Deletes the downloaded audio but keeps the track in the library (state PAUSED; it can be re-downloaded or streamed). */
+    suspend fun clearDownload(id: String)
+    suspend fun setFavorite(id: String, favorite: Boolean)
+
+    suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean = false)
+    suspend fun removeChannel(id: String)
+    suspend fun setChannelAutoDownload(id: String, enabled: Boolean)
+    /** Checks saved channels with autoDownload for new uploads; returns number added. */
+    suspend fun refreshChannels(): Int
+
+    suspend fun createPlaylist(name: String): Long
+    suspend fun deletePlaylist(id: Long)
+    suspend fun renamePlaylist(id: Long, name: String)
+    suspend fun addToPlaylist(playlistId: Long, trackId: String)
+    suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
+
+    suspend fun addRecentSearch(query: String)
+    suspend fun clearRecentSearches()
+}
+
+/** Thin facade over the Media3 MediaController. Safe to call from the main thread. */
+interface PlayerController {
+    val state: StateFlow<PlayerState>
+    fun playQueue(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false)
+    fun playPause()
+    fun next()
+    fun previous()
+    fun seekTo(positionMs: Long)
+    fun skipToQueueIndex(index: Int)
+    fun playNext(track: Track)
+    fun addToQueue(track: Track)
+    fun removeFromQueue(index: Int)
+    fun moveInQueue(from: Int, to: Int)
+    fun setShuffle(enabled: Boolean)
+    fun setRepeat(mode: RepeatMode)
+    fun setSpeed(speed: Float)
+    /** minutes <= 0 cancels. */
+    fun setSleepTimer(minutes: Int)
+    fun setSleepAtEndOfTrack(enabled: Boolean)
+}
+
+/** User preferences (DataStore). */
+data class Settings(
+    val downloadOnWifiOnly: Boolean = false,
+    val audioQuality: AudioQuality = AudioQuality.BEST,
+    val ditherIntensity: Float = 1f,     // 0 = off
+    val skipSilence: Boolean = false,
+    val normalizeVolume: Boolean = false,
+    val enableYtDlpFallback: Boolean = true,
+    val pipedInstance: String? = null,   // custom override; null = automatic
+    /** Public GitHub repo to pull app updates from, e.g. "https://github.com/owner/repo" or "owner/repo". */
+    val updateRepo: String? = null,
+    val autoCheckUpdates: Boolean = true,
+    val includePrereleases: Boolean = false,
+)
+enum class AudioQuality { BEST, BALANCED, DATA_SAVER }
+
+interface SettingsRepository {
+    val settings: Flow<Settings>
+    suspend fun update(transform: (Settings) -> Settings)
+}
+
+/** A release found on the configured GitHub repo. */
+data class AppUpdate(
+    val versionName: String,     // tag without leading "v"
+    val title: String,
+    val notes: String,           // release body (markdown)
+    val publishedAt: Long,
+    val apkUrl: String,          // asset matching this device's ABI (or a universal APK)
+    val apkSizeBytes: Long,
+    val htmlUrl: String,
+)
+
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data class UpToDate(val checkedAt: Long) : UpdateState
+    data class Available(val update: AppUpdate) : UpdateState
+    data class Downloading(val update: AppUpdate, val progress: Float) : UpdateState
+    /** APK downloaded; installer prompt shown (or needs "install unknown apps" permission). */
+    data class ReadyToInstall(val update: AppUpdate, val needsPermission: Boolean) : UpdateState
+    data class Failed(val message: String) : UpdateState
+}
+
+/** Self-updater backed by GitHub Releases of a public repo (no API key; unauthenticated API). */
+interface UpdateManager {
+    val state: kotlinx.coroutines.flow.StateFlow<UpdateState>
+    val currentVersion: String
+    /** Validates "owner/repo" or a github.com URL; returns normalised "owner/repo" or null. */
+    fun parseRepo(input: String): String?
+    suspend fun check(userInitiated: Boolean = true)
+    /** Downloads the APK for [update] and launches the system installer. */
+    suspend fun downloadAndInstall(update: AppUpdate)
+    fun dismiss()
+}
