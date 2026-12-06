@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/Ember2819/yt-listen/releases/latest"><img src="https://img.shields.io/github/v/release/Ember2819/yt-listen?style=flat-square&color=333d4b" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-333d4b?style=flat-square" alt="Android 8.0+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-333d4b?style=flat-square" alt="MIT license"></a>
 </p>
 
 ---
@@ -43,3 +44,7 @@ The debug build installs as a separate app (`dev.ytlisten.debug`) next to a rele
 ## Disclaimer
 
 Listen is not affiliated with or endorsed by YouTube or Google. Use it only for content you have the right to download.
+
+## License
+
+[MIT](LICENSE)
