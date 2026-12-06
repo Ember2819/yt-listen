@@ -19,10 +19,10 @@ android {
         targetSdk = 36
         // Release checklist: bump both, then run scripts/release.sh <versionName>. versionCode must always grow;
         // each ABI APK gets versionCode * 10 + ABI index (see androidComponents below).
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         // Read by the in-app updater (no key needed for public repos). Empty = user sets it in Settings.
-        buildConfigField("String", "DEFAULT_UPDATE_REPO", "\"\"")
+        buildConfigField("String", "DEFAULT_UPDATE_REPO", "\"Ember2819/yt-listen\"")
     }
 
     // youtubedl-android bundles Python per ABI (~13 MB each): build one APK per ABI instead of a fat universal one.
