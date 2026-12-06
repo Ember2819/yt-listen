@@ -2,8 +2,6 @@
 
 # yt-listen
 
-Created in [T3 Code](https://t3.codes).
-
 ## Releasing and in-app updates
 
 Listen updates itself from the GitHub Releases of a **public** repo (unauthenticated API, no key).
