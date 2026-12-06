@@ -3,7 +3,7 @@
 
     python3 scripts/gen_icon.py [--preview out.svg]
 
-Writes app/src/main/res/drawable/ic_launcher_fg.xml (108x108 adaptive-icon viewport; the launcher
+Writes app/src/main/res/drawable/ic_launcher_fg.xml and assets/icon.svg (108x108 adaptive-icon viewport; the launcher
 shows roughly the central 72x72, so everything stays inside a radius of ~33).
 """
 import math
@@ -70,6 +70,11 @@ def main():
 </vector>
 """
     (root / "app/src/main/res/drawable/ic_launcher_fg.xml").write_text(xml)
+    # Same artwork as a rounded-square SVG for the README.
+    (root / "assets/icon.svg").write_text(f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
+<rect x="18" y="18" width="72" height="72" rx="16" fill="#11151B"/>
+<path fill="{DOT}" d="{dot_path}"/><path fill="{PLAY}" d="{tri_path}"/></svg>
+""")
     if "--preview" in sys.argv:
         out = Path(sys.argv[sys.argv.index("--preview") + 1])
         out.write_text(f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="432" height="432">
