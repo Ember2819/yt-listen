@@ -163,6 +163,9 @@ interface TrackDao {
     @Query("UPDATE tracks SET favorite = :fav WHERE id = :id")
     suspend fun setFavorite(id: String, fav: Boolean)
 
+    @Query("UPDATE tracks SET title = :title WHERE id = :id")
+    suspend fun setTitle(id: String, title: String)
+
     @Query("UPDATE tracks SET downloadState = 'PAUSED', progress = 0, localPath = NULL, fileSizeBytes = 0, errorMessage = NULL WHERE id = :id")
     suspend fun clearLocal(id: String)
 

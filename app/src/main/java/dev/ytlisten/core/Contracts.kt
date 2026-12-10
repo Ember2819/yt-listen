@@ -32,6 +32,8 @@ interface LibraryRepository {
     /** Deletes the downloaded audio but keeps the track in the library (state PAUSED; it can be re-downloaded or streamed). */
     suspend fun clearDownload(id: String)
     suspend fun setFavorite(id: String, favorite: Boolean)
+    /** Sets a user-chosen display title for a track (blank is ignored). */
+    suspend fun renameTrack(id: String, title: String)
 
     suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean = false)
     suspend fun removeChannel(id: String)

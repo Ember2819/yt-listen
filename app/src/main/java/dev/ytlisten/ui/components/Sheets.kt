@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
@@ -177,7 +179,21 @@ fun TrackActionsSheet(
     val current = live ?: track
     var picking by rememberSaveable { mutableStateOf(false) }
     var details by rememberSaveable { mutableStateOf(false) }
+    var renaming by rememberSaveable { mutableStateOf(false) }
 
+    if (renaming) {
+        NameDialog(
+            title = "Rename track",
+            confirmLabel = "Rename",
+            onConfirm = { name ->
+                app.perform("Couldn't rename the track") { library.renameTrack(current.id, name) }
+            },
+            onDismiss = onDismiss,
+            initial = current.title,
+            placeholder = "Title",
+        )
+        return
+    }
     if (picking) {
         PlaylistPickerSheet(listOf(current), onDismiss)
         return
@@ -214,6 +230,9 @@ fun TrackActionsSheet(
                 }
             })
             SheetAction(Icons.Rounded.Share, "Share", { close { shareLink(context, current.title, current.url) } })
+            if (saved && current.downloadState == DownloadState.DONE) {
+                SheetAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { renaming = true })
+            }
             SheetAction(Icons.Rounded.Info, "Details", { details = true })
             if (onSelect != null) SheetAction(Icons.Rounded.CheckCircle, "Select", { close(onSelect) })
             if (onRemoveFromPlaylist != null) {
