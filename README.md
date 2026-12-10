@@ -1,44 +1,50 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/icon.svg" width="96" height="96" alt="Listen icon">
+</p>
 
-# yt-listen
+<h1 align="center">Listen</h1>
 
-## Releasing and in-app updates
+<p align="center">
+  Save YouTube videos as audio and listen offline. No account, no API keys.
+</p>
 
-Listen updates itself from the GitHub Releases of a **public** repo (unauthenticated API, no key).
-Release APKs are split per ABI; the updater downloads the one matching the device, checks that it is
-signed with the **same key** as the installed app (and has a higher versionCode), then hands it to the
-system installer.
+<p align="center">
+  <a href="https://github.com/Ember2819/yt-listen/releases/latest"><img src="https://img.shields.io/github/v/release/Ember2819/yt-listen?style=flat-square&color=333d4b" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B-333d4b?style=flat-square" alt="Android 8.0+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-333d4b?style=flat-square" alt="MIT license"></a>
+</p>
 
-1. **Bump the version** in `app/build.gradle.kts`: increase `versionCode` (integer, always grows) and set
-   `versionName` (semver, e.g. `1.1.0` or `1.2.0-beta.1`). Each ABI APK gets `versionCode * 10 + abi`
-   (armeabi-v7a 1, arm64-v8a 2, x86_64 4), so never lower `versionCode`.
-2. **Build (and publish)**: `scripts/release.sh 1.1.0 owner/repo`
-   - Needs `keystore.properties` at the repo root (gitignored) pointing at the release keystore. Every
-     release must use the same key, or installed apps will refuse the update.
-   - Writes `dist/listen-<version>-<abi>.apk` + `SHA256SUMS`; with `owner/repo` and an authenticated
-     [`gh`](https://cli.github.com) it creates release `v<version>` with the APKs attached
-     (`--notes-file notes.md`, `--prerelease`, `--draft` are supported). Without `gh`, upload the files by hand
-     to a release whose tag is `v<version>`.
-3. **Point the app at the repo**: Settings → Updates → GitHub repository (`owner/repo` or a github.com link).
-   To ship a default, set `DEFAULT_UPDATE_REPO` in `app/build.gradle.kts`.
+---
 
-The app checks daily (Wi-Fi or mobile data) while "Check automatically" is on and notifies once per new
-version; "Include pre-releases" also offers releases marked pre-release or tagged `-beta`/`-rc`.
-Debug builds (`dev.ytlisten.debug`) can check, but release APKs install as a separate app, so they never
-install over a debug build.
+## Features
 
-### Database and settings across updates
+- Search YouTube videos and channels, and follow channels in your library
+- Downloads audio to your device for offline playback
+- Background playback with lock-screen and notification controls
+- Queue, shuffle, repeat, playlists and a sleep timer
+- Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp
+- Built-in updates from GitHub Releases
 
-The Room schema is versioned in `app/schemas/` and there is no destructive fallback, so an update can't
-wipe the library. To change the schema, follow the steps in `app/src/main/java/dev/ytlisten/data/Migrations.kt`;
-`./gradlew :app:testDebugUnitTest` fails if a step has no migration or the shipped v1 schema changed.
+## Install
 
-### Verifying a release build (R8)
+Download the APK for your device from the [latest release](https://github.com/Ember2819/yt-listen/releases/latest). Most phones need `arm64-v8a`.
 
-Release builds are shrunk with R8 (`app/proguard-rules.pro`). `./gradlew :app:assembleProbe` builds the same
-shrunk code plus the adb engine probe as `dev.ytlisten.probe`, to exercise search, downloads, yt-dlp and
-playback on a device without the UI:
+The app checks for updates on its own after that. Go to **Settings → Updates** to check manually.
 
-    adb install -r app/build/outputs/apk/probe/app-x86_64-probe.apk
-    adb shell am broadcast -n dev.ytlisten.probe/dev.ytlisten.debug.EngineProbeReceiver -a dev.ytlisten.debug.PROBE --es cmd search --es arg "lofi"
-    adb logcat -s EngineProbe
+## Build
+
+Requires JDK 17 and the Android SDK.
+
+```sh
+./gradlew :app:assembleDebug
+```
+
+The debug build installs as a separate app (`dev.ytlisten.debug`) next to a release build. See [docs/RELEASING.md](docs/RELEASING.md) for signed release builds, and [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organized.
+
+## Disclaimer
+
+Listen is not affiliated with or endorsed by YouTube or Google. Use it only for content you have the right to download.
+
+## License
+
+[MIT](LICENSE)

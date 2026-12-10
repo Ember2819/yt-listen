@@ -187,6 +187,7 @@ class FakeLibraryRepository(
     override suspend fun cancelDownload(id: String) = edit(id) { it.copy(downloadState = DownloadState.PAUSED) }
     override suspend fun clearDownload(id: String) = edit(id) { it.copy(downloadState = DownloadState.PAUSED, localPath = null, fileSizeBytes = 0, progress = 0f) }
     override suspend fun setFavorite(id: String, favorite: Boolean) = edit(id) { it.copy(favorite = favorite) }
+    override suspend fun renameTrack(id: String, title: String) = edit(id) { it.copy(title = title.trim().ifEmpty { it.title }) }
 
     override suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean) = channelState.update { list ->
         list.filterNot { it.id == channel.id } + SavedChannel(channel.id, channel.name, channel.avatarUrl, System.currentTimeMillis(), autoDownload)

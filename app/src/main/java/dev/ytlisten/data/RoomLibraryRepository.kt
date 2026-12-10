@@ -140,6 +140,10 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     override suspend fun setFavorite(id: String, favorite: Boolean) = tracks.setFavorite(id, favorite)
 
+    override suspend fun renameTrack(id: String, title: String) {
+        title.trim().takeIf { it.isNotEmpty() }?.let { tracks.setTitle(id, it) }
+    }
+
     // ---- channels ----
 
     override suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean) {
