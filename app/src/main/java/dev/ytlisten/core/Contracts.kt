@@ -79,6 +79,8 @@ data class Settings(
     val ditherIntensity: Float = 1f,     // 0 = off
     val skipSilence: Boolean = false,
     val normalizeVolume: Boolean = false,
+    /** When the queue runs out (and repeat is off), start again from its first track. */
+    val loopQueue: Boolean = false,
     val enableYtDlpFallback: Boolean = true,
     val pipedInstance: String? = null,   // custom override; null = automatic
     /** Public GitHub repo to pull app updates from, e.g. "https://github.com/owner/repo" or "owner/repo". */

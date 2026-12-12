@@ -70,6 +70,8 @@ class PlaybackService : MediaLibraryService() {
     private var sleepJob: Job? = null
     private var sleepEndsAt: Long? = null
     private var sleepAtEndOfTrack = false
+    /** "Loop playlists": with repeat off, a finished queue starts over from its first track. */
+    private var loopQueue = false
 
     private var countedCurrent = false
     private var errorRetries = 0
@@ -153,6 +155,9 @@ class PlaybackService : MediaLibraryService() {
                 normalize = norm
                 applyLoudness()
             }
+        }
+        scope.launch {
+            engine.settings.settings.map { it.loopQueue }.distinctUntilChanged().collect { loopQueue = it }
         }
     }
 
@@ -277,6 +282,11 @@ class PlaybackService : MediaLibraryService() {
             if (playbackState == Player.STATE_ENDED) {
                 exo.currentMediaItem?.mediaId?.let { id -> engine.scope.launch { engine.library.savePosition(id, 0) } }
                 if (sleepAtEndOfTrack) setSleepAtEndOfTrack(false)
+                // playWhenReady is false when a sleep timer paused at the end, which must not loop.
+                else if (wrapsQueue() && exo.playWhenReady) {
+                    exo.seekToDefaultPosition(0)
+                    exo.play()
+                }
             }
         }
 
@@ -306,11 +316,11 @@ class PlaybackService : MediaLibraryService() {
                 }
                 // No connectivity: stay on this track (the user can press play again) instead of burning through the queue.
                 offline -> trackResolver.clearExclusions(id)
-                exo.hasNextMediaItem() && consecutiveSkips < exo.mediaItemCount -> {
+                (exo.hasNextMediaItem() || wrapsQueue()) && consecutiveSkips < exo.mediaItemCount -> {
                     consecutiveSkips++
                     errorRetries = 0
                     trackResolver.clearExclusions(id)
-                    exo.seekToNextMediaItem()
+                    if (exo.hasNextMediaItem()) exo.seekToNextMediaItem() else exo.seekToDefaultPosition(0)
                     exo.prepare()
                     if (wasPlaying) exo.play()
                 }
@@ -318,6 +328,8 @@ class PlaybackService : MediaLibraryService() {
             }
         }
     }
+
+    private fun wrapsQueue() = loopQueue && exo.repeatMode == Player.REPEAT_MODE_OFF && exo.mediaItemCount > 1
 
     private fun countPlay() {
         if (countedCurrent) return

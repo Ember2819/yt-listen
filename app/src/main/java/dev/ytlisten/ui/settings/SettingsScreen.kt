@@ -130,6 +130,9 @@ fun SettingsScreen() {
                 ToggleRow("Normalize volume", "Evens out loud and quiet tracks.", current.normalizeVolume) { on ->
                     set { it.copy(normalizeVolume = on) }
                 }
+                ToggleRow("Loop playlists", "Starts again from the first track when the queue ends.", current.loopQueue) { on ->
+                    set { it.copy(loopQueue = on) }
+                }
             }
             Group("Appearance") {
                 DitherSetting(current.ditherIntensity) { value -> set { it.copy(ditherIntensity = value) } }
