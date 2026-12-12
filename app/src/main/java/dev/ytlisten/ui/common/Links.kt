@@ -7,6 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.view.textclassifier.TextClassifier
+import androidx.core.content.FileProvider
+import dev.ytlisten.core.Track
+import dev.ytlisten.extract.YouTubeLinks
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val youtubeUrl = Regex(
     """(?:https?://)?(?:(?:www|m|music)\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/[^\s<>"']+""",
@@ -74,4 +80,68 @@ fun shareLink(context: Context, title: String, url: String) {
         putExtra(Intent.EXTRA_TEXT, url)
     }
     context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/**
+ * Shares a playlist as its name followed by `watch_videos` links: YouTube opens each as a playlist,
+ * and Listen offers to save the whole thing back as a playlist (see [YouTubeLinks.collection]).
+ */
+fun sharePlaylist(context: Context, name: String, tracks: List<Track>) {
+    if (tracks.isEmpty()) return
+    val length = tracks.sumOf { it.durationSec.coerceAtLeast(0) }
+    val text = buildString {
+        appendLine(name)
+        appendLine(plural(tracks.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "")
+        tracks.map { it.id }.distinct().chunked(YouTubeLinks.WATCH_VIDEOS_MAX).forEach { appendLine(YouTubeLinks.watchVideosUrl(it)) }
+    }.trimEnd()
+    shareLink(context, name, text)
+}
+
+/** Shares one track as its link, or several as a list of titles and links. */
+fun shareTracks(context: Context, tracks: List<Track>) {
+    when (tracks.size) {
+        0 -> return
+        1 -> shareLink(context, tracks[0].title, tracks[0].url)
+        else -> shareLink(
+            context,
+            plural(tracks.size, "track"),
+            tracks.joinToString("\n\n") { "${it.title}\n${YouTubeLinks.shortVideoUrl(it.id)}" },
+        )
+    }
+}
+
+/**
+ * Sends a downloaded track's audio to another app. The file is copied under its title first, so the
+ * receiver sees "Title.m4a" rather than the video id. Returns false when there is no audio on the device.
+ */
+suspend fun shareAudioFile(context: Context, track: Track): Boolean {
+    val source = track.localPath?.let(::File)?.takeIf { it.isFile } ?: return false
+    val ext = source.extension.ifEmpty { "m4a" }
+    val shared = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, SHARED_DIR)
+        dir.deleteRecursively() // only ever keep the file being shared
+        dir.mkdirs()
+        val safe = track.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex("\\s+"), " ").trim().take(80)
+        source.copyTo(File(dir, "${safe.ifEmpty { track.id }}.$ext"), overwrite = true)
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", shared)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = audioMimeType(ext)
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_TITLE, track.title)
+        clipData = ClipData.newRawUri(track.title, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return true
+}
+
+private const val SHARED_DIR = "shared"
+
+private fun audioMimeType(ext: String) = when (ext.lowercase()) {
+    "m4a", "mp4", "aac" -> "audio/mp4"
+    "webm", "weba" -> "audio/webm"
+    "opus", "ogg" -> "audio/ogg"
+    "mp3" -> "audio/mpeg"
+    else -> "audio/*"
 }

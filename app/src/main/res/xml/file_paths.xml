@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paths shareable through the FileProvider ("${applicationId}.files"): only the
+     temporary copies made when a listener shares a downloaded track's audio. -->
+<paths>
+    <cache-path name="shared" path="shared/" />
+</paths>

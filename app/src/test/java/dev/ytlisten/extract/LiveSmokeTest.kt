@@ -49,6 +49,38 @@ class YouTubeLinksTest {
         assertNull(YouTubeLinks.parse("https://example.com/watch?v=dQw4w9WgXcQ"))
         assertNull(YouTubeLinks.parse("https://www.youtube.com/results?search_query=x"))
     }
+
+    private val a = "dQw4w9WgXcQ"
+    private val b = "9bZkp7q19f0"
+    private val c = "kJQP7kiw5Fk"
+
+    @Test fun sharedPlaylistKeepsNameAndOrder() {
+        val text = "Road trip\n3 tracks\n${YouTubeLinks.watchVideosUrl(listOf(b, a, c))}"
+        assertEquals(YouTubeLinks.Collection("Road trip", listOf(b, a, c)), YouTubeLinks.collection(text))
+    }
+
+    @Test fun longPlaylistSpansSeveralLinks() {
+        val text = "Mix\n${YouTubeLinks.watchVideosUrl(listOf(a, b))}\n${YouTubeLinks.watchVideosUrl(listOf(c, a))}"
+        assertEquals(listOf(a, b, c), YouTubeLinks.collection(text)?.ids)
+    }
+
+    @Test fun bareWatchVideosLinkHasNoName() {
+        assertEquals(YouTubeLinks.Collection(null, listOf(a, b)), YouTubeLinks.collection("https://www.youtube.com/watch_videos?video_ids=$a,$b"))
+    }
+
+    @Test fun severalVideoLinksFormACollection() {
+        val text = "First\n${YouTubeLinks.shortVideoUrl(a)}\n\nSecond\nhttps://www.youtube.com/watch?v=$b&t=4"
+        assertEquals(YouTubeLinks.Collection(null, listOf(a, b)), YouTubeLinks.collection(text))
+    }
+
+    @Test fun singleVideoIsNotACollection() {
+        assertNull(YouTubeLinks.collection("https://youtu.be/$a?si=xyz"))
+        assertEquals(YouTubeLinks.Parsed.Video(a), YouTubeLinks.parse("https://youtu.be/$a?si=xyz"))
+    }
+
+    @Test fun watchVideosIsNotMistakenForAChannel() {
+        assertNull(YouTubeLinks.parse("https://www.youtube.com/watch_videos?video_ids=$a,$b"))
+    }
 }
 
 /**

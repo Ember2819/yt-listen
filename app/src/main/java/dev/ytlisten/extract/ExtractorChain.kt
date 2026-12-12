@@ -11,7 +11,12 @@ import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
 
@@ -196,6 +201,25 @@ class ChainSearchRepository(
             thumbnailUrl = YouTubeLinks.videoThumbnail(id),
             isLive = s.isLive,
         )
+    }
+
+    /** Resolves several videos concurrently (a few at a time) so a shared playlist opens fast. */
+    override suspend fun resolveVideos(ids: List<String>): List<VideoItem> = coroutineScope {
+        val gate = Semaphore(4)
+        ids.map { id ->
+            async {
+                gate.withPermit {
+                    try {
+                        videoInfo(id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.i("ExtractorChain", "Skipping unresolvable video $id: $e")
+                        null
+                    }
+                }
+            }
+        }.awaitAll().filterNotNull()
     }
 
     private fun toRef(s: String): ChannelRef? {

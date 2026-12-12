@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -98,6 +99,8 @@ import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.playbackMarker
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
+import dev.ytlisten.ui.common.sharePlaylist
+import dev.ytlisten.ui.common.shareTracks
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ChannelRow
 import dev.ytlisten.ui.components.ConfirmDialog
@@ -145,6 +148,7 @@ fun LibraryScreen() {
     val nav = LocalNav.current
     val haptics = rememberHaptics()
     val focus = LocalFocusManager.current
+    val context = LocalContext.current
     val tab by app.libraryTab.collectAsStateWithLifecycle()
     val tracks by model.tracks.collectAsStateWithLifecycle()
     val storage by model.storage.collectAsStateWithLifecycle()
@@ -233,6 +237,10 @@ fun LibraryScreen() {
                     model.clearSelection()
                 }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow)
                 PillButton("Playlist", { picking = model.selectedTracks() }, Modifier.weight(1f), PillStyle.Secondary, Icons.AutoMirrored.Rounded.PlaylistAdd)
+                CircleIconButton(Icons.Rounded.Share, "Share selected", {
+                    shareTracks(context, model.selectedTracks())
+                    model.clearSelection()
+                })
                 CircleIconButton(
                     Icons.Rounded.DeleteOutline,
                     "Delete selected",
@@ -479,6 +487,7 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
 private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: Dp) {
     val playlists by model.playlists.collectAsStateWithLifecycle()
     val nav = LocalNav.current
+    val context = LocalContext.current
     val byId = remember(tracks) { tracks.associateBy { it.id } }
     var creating by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf<Playlist?>(null) }
@@ -534,6 +543,9 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
         SlateSheet({ menu = null }) { close ->
             Column(Modifier.padding(bottom = 10.dp)) {
                 SectionHeader(playlist.name)
+                SheetAction(Icons.Rounded.Share, "Share playlist", {
+                    close { sharePlaylist(context, playlist.name, playlist.trackIds.mapNotNull { byId[it] }) }
+                })
                 SheetAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { close { renaming = playlist } })
                 SheetAction(Icons.Rounded.DeleteOutline, "Delete playlist", { close { deleting = playlist } }, danger = true)
             }

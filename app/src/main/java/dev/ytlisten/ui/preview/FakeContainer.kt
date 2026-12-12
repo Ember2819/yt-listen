@@ -118,6 +118,11 @@ class FakeSearchRepository(
         if (findYouTubeLink(text) == null) return null
         return if ("/channel/" in text || "/@" in text) SearchItem.Channel(channels.first()) else SearchItem.Video(videos[2])
     }
+
+    override suspend fun resolveVideos(ids: List<String>): List<VideoItem> {
+        delay(latency)
+        return ids.mapIndexed { i, id -> videos[i % videos.size].copy(id = id) }
+    }
 }
 
 class FakeLibraryRepository(

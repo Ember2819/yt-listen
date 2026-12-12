@@ -11,6 +11,8 @@ interface SearchRepository {
     suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem>
     /** Accepts a pasted youtube / youtu.be / music.youtube / shorts link. Returns null if not a recognised link. */
     suspend fun resolveLink(text: String): SearchItem?
+    /** Metadata for several videos, in order; ids that fail to resolve are skipped. */
+    suspend fun resolveVideos(ids: List<String>): List<VideoItem>
 }
 
 /** Local library (Room-backed). Adding a video enqueues its audio download automatically. */

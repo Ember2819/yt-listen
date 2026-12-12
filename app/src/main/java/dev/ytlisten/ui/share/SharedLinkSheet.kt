@@ -46,8 +46,11 @@ import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.LinkState
+import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.common.formatCount
 import dev.ytlisten.ui.common.formatDuration
+import dev.ytlisten.ui.common.formatTotal
+import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.Avatar
 import dev.ytlisten.ui.components.PillStyle
@@ -61,6 +64,7 @@ import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.rememberInLibrary
 import dev.ytlisten.ui.components.videoMeta
 import dev.ytlisten.ui.dither.rememberShimmerPhase
+import dev.ytlisten.ui.library.PlaylistArt
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
@@ -91,6 +95,7 @@ fun SharedLinkSheet() {
                         is SearchItem.Video -> FoundVideo(item.video, close)
                         is SearchItem.Channel -> FoundChannel(item.channel, close)
                     }
+                    is LinkState.FoundCollection -> FoundCollection(shown.name, shown.items, close)
                 }
             }
         }
@@ -140,6 +145,29 @@ private fun FoundVideo(video: VideoItem, close: (() -> Unit) -> Unit) {
                 PillButton("Channel", { close { nav.openChannel(channelId) } }, Modifier.weight(1f), PillStyle.Secondary)
             }
         }
+    }
+}
+
+@Composable
+private fun FoundCollection(name: String?, items: List<VideoItem>, close: (() -> Unit) -> Unit) {
+    val app = LocalApp.current
+    val nav = LocalNav.current
+    val tracks = remember(items) { items.map { it.asStreamTrack() } }
+    Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        PlaylistArt(tracks, Modifier.size(120.dp), Radius.l)
+        Spacer(Modifier.height(14.dp))
+        Text(name ?: "Shared playlist", style = Slate.type.headline, textAlign = TextAlign.Center)
+        val length = items.sumOf { it.durationSec.coerceAtLeast(0) }
+        Overline(plural(items.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "", Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(18.dp))
+        PillButton(
+            "Save as playlist",
+            { close { app.saveCollection(name, items) { id -> nav.openPlaylist(id) } } },
+            Modifier.fillMaxWidth(),
+            PillStyle.Primary,
+            Icons.Rounded.Add,
+        )
+        PillButton("Play now", { close { app.playAll(tracks) } }, Modifier.fillMaxWidth().padding(top = 8.dp), PillStyle.Secondary, Icons.Rounded.PlayArrow)
     }
 }
 

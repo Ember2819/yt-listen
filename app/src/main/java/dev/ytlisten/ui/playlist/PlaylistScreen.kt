@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,7 @@ import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.playbackMarker
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
+import dev.ytlisten.ui.common.sharePlaylist
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ConfirmDialog
@@ -81,6 +84,7 @@ fun PlaylistScreen(playlistId: Long) {
     val state by model.state.collectAsStateWithLifecycle()
     val app = LocalApp.current
     val nav = LocalNav.current
+    val context = LocalContext.current
     val player = LocalDeps.current.player
     val playing by remember(player) { playbackMarker(player.state) }.collectAsStateWithLifecycle(PlaybackMarker())
     val listState = rememberLazyListState()
@@ -97,6 +101,7 @@ fun PlaylistScreen(playlistId: Long) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("", onBack = nav::back) {
             if (playlist != null) {
+                CircleIconButton(Icons.Rounded.Share, "Share playlist", { sharePlaylist(context, playlist.name, state?.tracks.orEmpty()) }, tint = Slate.colors.textSecondary)
                 CircleIconButton(Icons.Rounded.DriveFileRenameOutline, "Rename playlist", { renaming = true }, tint = Slate.colors.textSecondary)
                 CircleIconButton(Icons.Rounded.DeleteOutline, "Delete playlist", { deleting = true }, tint = Slate.colors.textSecondary)
             }

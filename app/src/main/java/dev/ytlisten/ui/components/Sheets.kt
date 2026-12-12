@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -44,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,12 +69,14 @@ import dev.ytlisten.ui.common.asVideo
 import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.formatDuration
 import dev.ytlisten.ui.common.plural
+import dev.ytlisten.ui.common.shareAudioFile
 import dev.ytlisten.ui.common.shareLink
 import dev.ytlisten.ui.common.url
 import dev.ytlisten.ui.theme.Slate
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @Composable
 fun SheetAction(
@@ -174,6 +178,7 @@ fun TrackActionsSheet(
     val nav = LocalNav.current
     val library = LocalDeps.current.library
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val saved = rememberInLibrary(track.id)
     val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(track)
     val current = live ?: track
@@ -229,7 +234,12 @@ fun TrackActionsSheet(
                     app.message("Link copied")
                 }
             })
-            SheetAction(Icons.Rounded.Share, "Share", { close { shareLink(context, current.title, current.url) } })
+            SheetAction(Icons.Rounded.Share, "Share link", { close { shareLink(context, current.title, current.url) } })
+            if (current.downloadState == DownloadState.DONE) {
+                SheetAction(Icons.Rounded.MusicNote, "Share audio file", {
+                    close { scope.launch { shareAudioFile(context, current) } }
+                })
+            }
             if (saved && current.downloadState == DownloadState.DONE) {
                 SheetAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { renaming = true })
             }

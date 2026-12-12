@@ -10,6 +10,7 @@ import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.extract.YouTubeLinks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +35,8 @@ sealed interface LinkState {
     data object Idle : LinkState
     data class Resolving(val text: String) : LinkState
     data class Found(val item: SearchItem) : LinkState
+    /** Several videos shared together (a playlist or a batch of tracks), in order. */
+    data class FoundCollection(val name: String?, val items: List<VideoItem>) : LinkState
     data class Failed(val text: String, val message: String, val canRetry: Boolean) : LinkState
 }
 
@@ -219,23 +222,48 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     private var linkJob: Job? = null
 
     fun openLink(text: String) {
-        val target = findYouTubeLink(text) ?: text.trim()
         linkJob?.cancel()
-        link.value = LinkState.Resolving(target)
         linkJob = viewModelScope.launch {
-            attempt { deps.search.resolveLink(target) }.fold(
-                onSuccess = { item ->
-                    link.value = if (item != null) LinkState.Found(item)
-                    else LinkState.Failed(target, "That doesn't look like a YouTube video or channel link.", false)
-                },
-                onFailure = { link.value = LinkState.Failed(target, friendlyError(it), true) },
-            )
+            val collection = YouTubeLinks.collection(text)
+            if (collection != null) {
+                link.value = LinkState.Resolving(plural(collection.ids.size, "track"))
+                attempt { deps.search.resolveVideos(collection.ids) }.fold(
+                    onSuccess = { items ->
+                        link.value = if (items.isNotEmpty()) LinkState.FoundCollection(collection.name, items)
+                        else LinkState.Failed(text, "Those videos couldn't be loaded.", true)
+                    },
+                    onFailure = { link.value = LinkState.Failed(text, friendlyError(it), true) },
+                )
+            } else {
+                val target = findYouTubeLink(text) ?: text.trim()
+                link.value = LinkState.Resolving(target)
+                attempt { deps.search.resolveLink(target) }.fold(
+                    onSuccess = { item ->
+                        link.value = if (item != null) LinkState.Found(item)
+                        else LinkState.Failed(target, "That doesn't look like a YouTube video or channel link.", false)
+                    },
+                    onFailure = { link.value = LinkState.Failed(target, friendlyError(it), true) },
+                )
+            }
         }
     }
 
     fun dismissLink() {
         linkJob?.cancel()
         link.value = LinkState.Idle
+    }
+
+    /** Saves a shared collection of videos as a new playlist and reports its id. */
+    fun saveCollection(name: String?, items: List<VideoItem>, then: (Long) -> Unit) {
+        if (items.isEmpty()) return
+        notificationWish.value = true
+        perform("Couldn't save that playlist") {
+            val id = library.createPlaylist(name?.trim().takeIf { it?.isNotEmpty() == true } ?: "Shared playlist")
+            library.addVideos(items)
+            items.forEach { library.addToPlaylist(id, it.id) }
+            message("Playlist saved")
+            then(id)
+        }
     }
 
     // endregion
