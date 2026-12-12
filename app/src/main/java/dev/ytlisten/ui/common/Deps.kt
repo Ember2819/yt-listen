@@ -43,6 +43,7 @@ interface NavActions {
     fun openChannel(channelId: String)
     fun openPlaylist(id: Long)
     fun openSettings()
+    fun openStats()
     fun openSearch()
     fun openLibrary(tab: Int)
     fun back()

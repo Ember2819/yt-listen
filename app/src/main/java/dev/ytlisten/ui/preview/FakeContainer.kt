@@ -8,6 +8,8 @@ import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.ListenRecord
+import dev.ytlisten.core.ListeningStats
 import dev.ytlisten.core.Page
 import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.PlayerState
@@ -216,6 +218,23 @@ class FakeLibraryRepository(
 
     override suspend fun addRecentSearch(query: String) = recentState.update { (listOf(query) + (it - query)).take(12) }
     override suspend fun clearRecentSearches() = recentState.update { emptyList() }
+
+    private val listenState = MutableStateFlow(
+        if (tracks.isEmpty()) emptyList() else {
+            val today = java.time.LocalDate.now().toEpochDay()
+            val random = java.util.Random(7)
+            (0L until 40L).filter { it < 9 || random.nextInt(3) > 0 }.flatMap { ago ->
+                tracks.shuffled(random).take(1 + random.nextInt(4)).map { t ->
+                    ListenRecord(today - ago, t.id, t.title, t.channelName, (2 + random.nextInt(40)) * 60_000L, 1 + random.nextInt(3))
+                }
+            }
+        },
+    )
+
+    override fun listeningStats(): Flow<ListeningStats> =
+        listenState.map { ListeningStats.from(it, java.time.LocalDate.now().toEpochDay()) }
+
+    override suspend fun clearListeningStats() = listenState.update { emptyList() }
 }
 
 class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerController {

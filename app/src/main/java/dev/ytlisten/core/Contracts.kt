@@ -49,6 +49,10 @@ interface LibraryRepository {
 
     suspend fun addRecentSearch(query: String)
     suspend fun clearRecentSearches()
+
+    /** Listening time and plays, recorded by the player from the day this was installed. */
+    fun listeningStats(): Flow<ListeningStats>
+    suspend fun clearListeningStats()
 }
 
 /** Thin facade over the Media3 MediaController. Safe to call from the main thread. */

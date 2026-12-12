@@ -44,6 +44,7 @@ private object NoNavigation : NavActions {
     override fun openChannel(channelId: String) = Unit
     override fun openPlaylist(id: Long) = Unit
     override fun openSettings() = Unit
+    override fun openStats() = Unit
     override fun openSearch() = Unit
     override fun openLibrary(tab: Int) = Unit
     override fun back() = Unit

@@ -1,6 +1,7 @@
 package dev.ytlisten.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -103,6 +104,45 @@ data class RecentSearchEntity(
     @PrimaryKey val query: String,
     @ColumnInfo(name = "at") val at: Long,
 )
+
+/**
+ * Listening time per local day and track. Title and channel are copied in so stats survive the track
+ * being removed from the library (and cover tracks streamed without saving).
+ */
+@Entity(tableName = "listening", primaryKeys = ["day", "trackId"], indices = [Index("trackId")])
+data class ListenEntity(
+    val day: Long,
+    val trackId: String,
+    val title: String,
+    val channelName: String,
+    val listenedMs: Long,
+    val plays: Int,
+)
+
+@Dao
+interface ListenDao {
+    @Query("SELECT * FROM listening")
+    fun observeAll(): Flow<List<ListenEntity>>
+
+    @Query(
+        """UPDATE listening SET listenedMs = listenedMs + :ms, plays = plays + :plays,
+           title = CASE WHEN :title != '' THEN :title ELSE title END,
+           channelName = CASE WHEN :channelName != '' THEN :channelName ELSE channelName END
+           WHERE day = :day AND trackId = :trackId""",
+    )
+    suspend fun add(day: Long, trackId: String, title: String, channelName: String, ms: Long, plays: Int): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(e: ListenEntity): Long
+
+    @Transaction
+    suspend fun record(day: Long, trackId: String, title: String, channelName: String, ms: Long, plays: Int) {
+        if (add(day, trackId, title, channelName, ms, plays) == 0) insert(ListenEntity(day, trackId, title, channelName, ms, plays))
+    }
+
+    @Query("DELETE FROM listening")
+    suspend fun clear()
+}
 
 @Dao
 interface TrackDao {
@@ -289,16 +329,17 @@ interface RecentSearchDao {
 }
 
 @Database(
-    entities = [TrackEntity::class, ChannelEntity::class, PlaylistEntity::class, PlaylistTrackRef::class, RecentSearchEntity::class],
+    entities = [TrackEntity::class, ChannelEntity::class, PlaylistEntity::class, PlaylistTrackRef::class, RecentSearchEntity::class, ListenEntity::class],
     version = DB_VERSION,
     exportSchema = true,
-    // autoMigrations = [AutoMigration(from = 1, to = 2)], // see Migrations.kt
+    autoMigrations = [AutoMigration(from = 1, to = 2)], // see Migrations.kt
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun tracks(): TrackDao
     abstract fun channels(): ChannelDao
     abstract fun playlists(): PlaylistDao
     abstract fun recentSearches(): RecentSearchDao
+    abstract fun listening(): ListenDao
 
     companion object {
         fun build(context: Context): AppDatabase =

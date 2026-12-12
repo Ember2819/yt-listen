@@ -22,6 +22,7 @@ import dev.ytlisten.ui.library.LibraryScreen
 import dev.ytlisten.ui.playlist.PlaylistScreen
 import dev.ytlisten.ui.search.SearchScreen
 import dev.ytlisten.ui.settings.SettingsScreen
+import dev.ytlisten.ui.stats.StatsScreen
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 import kotlinx.serialization.Serializable
@@ -37,6 +38,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class ChannelRoute(val id: String)
 
 @Serializable data class PlaylistRoute(val id: Long)
+
+@Serializable data object StatsRoute
 
 private val tabRoutes = listOf<Any>(HomeRoute, SearchRoute, LibraryRoute, SettingsRoute)
 
@@ -92,5 +95,6 @@ fun ListenNavHost(controller: NavHostController, modifier: Modifier = Modifier) 
         composable<SettingsRoute> { Page { SettingsScreen() } }
         composable<ChannelRoute> { entry -> Page { ChannelScreen(entry.toRoute<ChannelRoute>().id) } }
         composable<PlaylistRoute> { entry -> Page { PlaylistScreen(entry.toRoute<PlaylistRoute>().id) } }
+        composable<StatsRoute> { Page { StatsScreen() } }
     }
 }

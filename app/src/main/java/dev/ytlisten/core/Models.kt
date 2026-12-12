@@ -100,3 +100,83 @@ data class PlayerState(
 )
 
 enum class SortOrder { RECENTLY_ADDED, RECENTLY_PLAYED, TITLE, CHANNEL, DURATION, MOST_PLAYED }
+
+/** One day's listening to one track, as recorded by the player. [day] is a local epoch day. */
+data class ListenRecord(
+    val day: Long,
+    val trackId: String,
+    val title: String,
+    val channelName: String,
+    val listenedMs: Long,
+    val plays: Int,
+)
+
+data class TopItem(val id: String, val title: String, val subtitle: String, val listenedMs: Long, val plays: Int)
+
+/** Listening totals derived from the records. Counting starts the day the stats feature was installed. */
+data class ListeningStats(
+    val totalMs: Long = 0,
+    val todayMs: Long = 0,
+    val weekMs: Long = 0,          // last 7 days, today included
+    val monthMs: Long = 0,         // last 30 days, today included
+    val plays: Int = 0,
+    val distinctTracks: Int = 0,
+    val activeDays: Int = 0,
+    val currentStreak: Int = 0,    // consecutive days with listening, ending today (or yesterday)
+    val longestStreak: Int = 0,
+    val firstDay: Long? = null,    // epoch day of the earliest record
+    /** Minutes for each of the last 14 days, oldest first; the last entry is today. */
+    val lastDays: List<Long> = List(14) { 0L },
+    val topTracks: List<TopItem> = emptyList(),
+    val topChannels: List<TopItem> = emptyList(),
+) {
+    val isEmpty: Boolean get() = totalMs <= 0 && plays == 0
+
+    companion object {
+        /** A listening day needs at least this much playback to count toward a streak. */
+        const val STREAK_MIN_MS = 60_000L
+
+        fun from(records: List<ListenRecord>, today: Long, top: Int = 5): ListeningStats {
+            if (records.isEmpty()) return ListeningStats()
+            val byDay = records.groupBy { it.day }.mapValues { (_, r) -> r.sumOf { it.listenedMs } }
+            fun since(days: Int) = byDay.filterKeys { it > today - days && it <= today }.values.sum()
+            val active = byDay.filterValues { it >= STREAK_MIN_MS }.keys.sorted()
+            var longest = 0
+            var run = 0
+            var prev: Long? = null
+            for (d in active) {
+                run = if (prev != null && d == prev + 1) run + 1 else 1
+                longest = maxOf(longest, run)
+                prev = d
+            }
+            val activeSet = active.toHashSet()
+            var streakEnd = if (today in activeSet) today else today - 1
+            var streak = 0
+            while (streakEnd in activeSet) { streak++; streakEnd-- }
+            val tracks = records.groupBy { it.trackId }.map { (id, r) ->
+                val latest = r.maxBy { it.day }
+                TopItem(id, latest.title.ifBlank { id }, latest.channelName, r.sumOf { it.listenedMs }, r.sumOf { it.plays })
+            }
+            val channels = records.filter { it.channelName.isNotBlank() }.groupBy { it.channelName }.map { (name, r) ->
+                TopItem(name, name, "", r.sumOf { it.listenedMs }, r.sumOf { it.plays })
+            }
+            fun List<TopItem>.best() = filter { it.listenedMs > 0 }
+                .sortedWith(compareByDescending<TopItem> { it.listenedMs }.thenByDescending { it.plays }).take(top)
+            return ListeningStats(
+                totalMs = byDay.values.sum(),
+                todayMs = byDay[today] ?: 0,
+                weekMs = since(7),
+                monthMs = since(30),
+                plays = records.sumOf { it.plays },
+                distinctTracks = tracks.count { it.listenedMs > 0 || it.plays > 0 },
+                activeDays = byDay.count { it.value > 0 },
+                currentStreak = streak,
+                longestStreak = longest,
+                firstDay = byDay.keys.min(),
+                lastDays = (13 downTo 0).map { byDay[today - it] ?: 0L },
+                topTracks = tracks.best(),
+                topChannels = channels.best(),
+            )
+        }
+    }
+}

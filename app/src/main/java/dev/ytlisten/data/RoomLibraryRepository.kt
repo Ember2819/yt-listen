@@ -5,6 +5,8 @@ import androidx.room.withTransaction
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.ListenRecord
+import dev.ytlisten.core.ListeningStats
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SortOrder
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     private val db get() = engine.db
@@ -251,6 +254,23 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     }
     suspend fun savePosition(id: String, positionMs: Long) = tracks.setPosition(id, positionMs)
     suspend fun markPlayed(id: String) = tracks.markPlayed(id, System.currentTimeMillis())
+
+    /** Adds listening time and/or a play to today's record for a track. */
+    suspend fun recordListening(id: String, title: String, channelName: String, ms: Long, plays: Int) {
+        if (ms <= 0 && plays <= 0) return
+        db.listening().record(LocalDate.now().toEpochDay(), id, title, channelName, ms.coerceAtLeast(0), plays)
+    }
+
+    // ---- listening stats ----
+
+    override fun listeningStats(): Flow<ListeningStats> = db.listening().observeAll().map { rows ->
+        ListeningStats.from(
+            rows.map { ListenRecord(it.day, it.trackId, it.title, it.channelName, it.listenedMs, it.plays) },
+            LocalDate.now().toEpochDay(),
+        )
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    override suspend fun clearListeningStats() = db.listening().clear()
 
     companion object {
         private const val TAG = "Library"

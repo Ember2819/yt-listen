@@ -21,10 +21,12 @@ import androidx.room.migration.Migration
  *
  * Version 1 is the first shipped schema (baseline); never edit 1.json.
  */
-const val DB_VERSION = 1
+const val DB_VERSION = 2
 
 /** Hand-written migrations, registered with `addMigrations`. */
 val MIGRATIONS: Array<Migration> = arrayOf()
 
 /** Steps covered by `@Database(autoMigrations = ...)`; listed here so the coverage test can see them. */
-val AUTO_MIGRATIONS: List<Pair<Int, Int>> = emptyList()
+val AUTO_MIGRATIONS: List<Pair<Int, Int>> = listOf(
+    1 to 2, // listening table (listening stats)
+)

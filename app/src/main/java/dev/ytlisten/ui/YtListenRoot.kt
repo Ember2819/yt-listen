@@ -151,6 +151,10 @@ private fun Shell(
                 controller.switchTab(3)
             }
 
+            override fun openStats() {
+                controller.navigate(StatsRoute) { launchSingleTop = true }
+            }
+
             override fun openSearch() {
                 controller.switchTab(1)
                 app.searchFocus.value += 1

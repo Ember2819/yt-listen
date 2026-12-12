@@ -8,13 +8,17 @@ system installer.
 1. **Bump the version** in `app/build.gradle.kts`: increase `versionCode` (integer, always grows) and set
    `versionName` (semver, e.g. `1.1.0` or `1.2.0-beta.1`). Each ABI APK gets `versionCode * 10 + abi`
    (armeabi-v7a 1, arm64-v8a 2, x86_64 4), so never lower `versionCode`.
-2. **Build (and publish)**: `scripts/release.sh 1.1.0 Ember2819/yt-listen`
-   - Needs `keystore.properties` at the repo root (gitignored) pointing at the release keystore. Every
-     release must use the same key, or installed apps will refuse the update.
-   - Writes `dist/listen-<version>-<abi>.apk` + `SHA256SUMS`; with `owner/repo` and an authenticated
-     [`gh`](https://cli.github.com) it creates release `v<version>` with the APKs attached
-     (`--notes-file notes.md`, `--prerelease`, `--draft` are supported). Without `gh`, upload the files by hand
-     to a release whose tag is `v<version>`.
+2. **Build and publish on GitHub Actions** (preferred): add notes as `docs/release-notes/v<version>.md`
+   (optional), commit, then push a tag: `git tag v1.1.0 && git push origin v1.1.0`.
+   `.github/workflows/release.yml` checks the tag matches `versionName`, runs the tests, builds the signed
+   APKs and creates release `v<version>`. Versions with a `-` (`1.2.0-beta.1`) become pre-releases.
+   It signs with the repo secrets `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`
+   and `RELEASE_KEY_PASSWORD`; every release must use the same key, or installed apps refuse the update.
+   A failed run can be retried from the Actions tab (Run workflow, with the tag).
+   - **Locally instead**: `scripts/release.sh 1.1.0 Ember2819/yt-listen` needs `keystore.properties` at the
+     repo root (gitignored) pointing at the release keystore. It writes `dist/listen-<version>-<abi>.apk` +
+     `SHA256SUMS` and, with an authenticated [`gh`](https://cli.github.com), creates the release
+     (`--notes-file notes.md`, `--prerelease`, `--draft` are supported).
 3. **Point the app at the repo**: Settings → Updates → GitHub repository (`owner/repo` or a github.com link).
    To ship a default, set `DEFAULT_UPDATE_REPO` in `app/build.gradle.kts`.
 

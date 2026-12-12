@@ -50,6 +50,7 @@ import dev.ytlisten.R
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.Settings
 import dev.ytlisten.ui.common.LocalBottomInset
+import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.NotificationPermission
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.formatBytes
@@ -90,6 +91,7 @@ fun SettingsScreen() {
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     var license by rememberSaveable { mutableStateOf(false) }
     val bottom = LocalBottomInset.current
+    val nav = LocalNav.current
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Settings", large = true)
@@ -124,6 +126,9 @@ fun SettingsScreen() {
                         set { it.copy(audioQuality = AudioQuality.entries[index]) }
                     }
                 }
+            }
+            Group("Listening") {
+                ValueRow("Listening stats", "Minutes listened, streaks and your top tracks.", nav::openStats, trailing = "›")
             }
             Group("Playback") {
                 ToggleRow("Skip silence", "Jumps over quiet gaps.", current.skipSilence) { on -> set { it.copy(skipSilence = on) } }

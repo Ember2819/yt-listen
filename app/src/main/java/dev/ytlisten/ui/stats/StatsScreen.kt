@@ -1,0 +1,276 @@
+package dev.ytlisten.ui.stats
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.core.ListeningStats
+import dev.ytlisten.core.TopItem
+import dev.ytlisten.ui.common.LocalBottomInset
+import dev.ytlisten.ui.common.LocalNav
+import dev.ytlisten.ui.common.depsViewModel
+import dev.ytlisten.ui.common.plural
+import dev.ytlisten.ui.components.CircleIconButton
+import dev.ytlisten.ui.components.ConfirmDialog
+import dev.ytlisten.ui.components.EmptyState
+import dev.ytlisten.ui.components.Overline
+import dev.ytlisten.ui.components.ScreenHeader
+import dev.ytlisten.ui.components.SectionHeader
+import dev.ytlisten.ui.dither.Illustration
+import dev.ytlisten.ui.dither.ditherTexture
+import dev.ytlisten.ui.theme.LocalReduceMotion
+import dev.ytlisten.ui.theme.Motion
+import dev.ytlisten.ui.theme.Radius
+import dev.ytlisten.ui.theme.Slate
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+@Composable
+fun StatsScreen() {
+    val model = depsViewModel { deps, app -> StatsViewModel(deps, app) }
+    val stats by model.stats.collectAsStateWithLifecycle()
+    val nav = LocalNav.current
+    val bottom = LocalBottomInset.current
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Listening stats", onBack = nav::back) {
+            if (stats?.isEmpty == false) {
+                CircleIconButton(Icons.Rounded.RestartAlt, "Reset stats", { confirmReset = true }, tint = Slate.colors.textSecondary)
+            }
+        }
+        val s = stats ?: return@Column
+        if (s.isEmpty) {
+            EmptyState(
+                Illustration.Wave,
+                "Nothing counted yet",
+                "Play something and your listening time shows up here. Counting starts from this version on.",
+            )
+            return@Column
+        }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottom + 16.dp)) {
+            Hero(s)
+            TileGrid(
+                listOf(
+                    "Today" to minutes(s.todayMs),
+                    "Last 7 days" to minutes(s.weekMs),
+                    "Last 30 days" to minutes(s.monthMs),
+                    "Daily average" to minutes(if (s.activeDays > 0) s.totalMs / s.activeDays else 0),
+                ),
+                unit = "min",
+            )
+            Spacer(Modifier.height(10.dp))
+            TileGrid(
+                listOf(
+                    "Plays" to count(s.plays.toLong()),
+                    "Tracks" to count(s.distinctTracks.toLong()),
+                    "Current streak" to count(s.currentStreak.toLong()),
+                    "Longest streak" to count(s.longestStreak.toLong()),
+                ),
+                unit = null,
+                units = listOf(null, null, if (s.currentStreak == 1) "day" else "days", if (s.longestStreak == 1) "day" else "days"),
+            )
+            SectionHeader("Last 14 days", Modifier.padding(top = 18.dp))
+            DayBars(s.lastDays)
+            if (s.topTracks.isNotEmpty()) {
+                SectionHeader("Top tracks", Modifier.padding(top = 14.dp))
+                s.topTracks.forEachIndexed { i, t -> TopRow(i + 1, t, t.subtitle) }
+            }
+            if (s.topChannels.isNotEmpty()) {
+                SectionHeader("Top channels", Modifier.padding(top = 14.dp))
+                s.topChannels.forEachIndexed { i, c -> TopRow(i + 1, c, plural(c.plays, "play")) }
+            }
+        }
+    }
+
+    if (confirmReset) {
+        ConfirmDialog(
+            "Reset listening stats?",
+            "This clears every minute and play counted so far. Your library and play counts on tracks stay as they are.",
+            "Reset",
+            model::reset,
+            { confirmReset = false },
+            danger = true,
+        )
+    }
+}
+
+private fun minutes(ms: Long): String = when {
+    ms <= 0 -> "0"
+    ms < 60_000 -> "<1"
+    else -> count(ms / 60_000)
+}
+
+private fun count(n: Long): String = NumberFormat.getIntegerInstance().format(n)
+
+@Composable
+private fun Hero(s: ListeningStats) {
+    val since = s.firstDay?.let { LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("MMM d, yyyy")) }
+    val hours = s.totalMs / 3_600_000.0
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Overline("Minutes listened")
+        Text(minutes(s.totalMs), style = Slate.type.monoLarge)
+        Text(
+            buildString {
+                if (hours >= 1) append(String.format(Locale.getDefault(), "%.1f hours", hours)).append(" · ")
+                append(plural(s.activeDays, "day"))
+                if (since != null) append(" since ").append(since)
+            },
+            style = Slate.type.small,
+            color = Slate.colors.textTertiary,
+        )
+    }
+}
+
+@Composable
+private fun TileGrid(items: List<Pair<String, String>>, unit: String?, units: List<String?> = List(items.size) { unit }) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items.chunked(2).forEachIndexed { row, pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEachIndexed { col, (label, value) ->
+                    Tile(label, value, units[row * 2 + col], Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(label: String, value: String, unit: String?, modifier: Modifier) {
+    val shape = RoundedCornerShape(Radius.l)
+    Column(
+        modifier
+            .clip(shape)
+            .background(Slate.colors.surface)
+            .border(1.dp, Slate.colors.hairline, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .semantics(mergeDescendants = true) {},
+    ) {
+        Overline(label)
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, style = Slate.type.headline, maxLines = 1)
+            if (unit != null) {
+                Spacer(Modifier.width(4.dp))
+                Text(unit, style = Slate.type.mono, color = Slate.colors.textTertiary, modifier = Modifier.padding(bottom = 3.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DayBars(days: List<Long>) {
+    val today = LocalDate.now()
+    val max = days.maxOrNull()?.takeIf { it > 0 } ?: 1L
+    val reduceMotion = LocalReduceMotion.current
+    val summary = "Last 14 days: " + days.mapIndexed { i, ms ->
+        val d = today.minusDays((days.lastIndex - i).toLong())
+        "${d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault())} ${d.dayOfMonth}, ${minutes(ms)} min"
+    }.joinToString("; ")
+    Column(Modifier.padding(horizontal = 16.dp).clearAndSetSemantics { contentDescription = summary }) {
+        Row(
+            Modifier.fillMaxWidth().height(120.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            days.forEachIndexed { i, ms ->
+                val isToday = i == days.lastIndex
+                val target = if (ms <= 0) 0f else (ms.toFloat() / max).coerceIn(0.04f, 1f)
+                val fraction by animateFloatAsState(target, if (reduceMotion) snap() else Motion.gentle(), label = "bar")
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
+                    // A hairline floor so empty days still read as days.
+                    Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(Slate.colors.hairline))
+                    if (fraction > 0f) {
+                        val shape = RoundedCornerShape(topStart = Radius.xs, topEnd = Radius.xs, bottomStart = 2.dp, bottomEnd = 2.dp)
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight(fraction)
+                                .clip(shape)
+                                .then(
+                                    if (isToday) Modifier.background(Slate.colors.accent)
+                                    else Modifier.background(Slate.colors.raised).ditherTexture(Slate.colors.accent, 0.55f),
+                                ),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            days.indices.forEach { i ->
+                val d = today.minusDays((days.lastIndex - i).toLong())
+                Text(
+                    d.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                    Modifier.weight(1f),
+                    style = Slate.type.monoSmall,
+                    color = if (i == days.lastIndex) Slate.colors.text else Slate.colors.textTertiary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopRow(rank: Int, item: TopItem, detail: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(rank.toString().padStart(2, '0'), style = Slate.type.mono, color = Slate.colors.textTertiary, modifier = Modifier.width(28.dp))
+        Column(Modifier.weight(1f)) {
+            Text(item.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotBlank()) {
+                Text(detail, style = Slate.type.small, color = Slate.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Text("${minutes(item.listenedMs)} min", style = Slate.type.mono, color = Slate.colors.textSecondary)
+    }
+}

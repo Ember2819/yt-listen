@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -141,6 +142,7 @@ class PlaybackService : MediaLibraryService() {
             release()
             session = null
         }
+        stopListening()
         exo.removeListener(listener)
         exo.release()
         super.onDestroy()
@@ -213,7 +215,10 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             while (isActive) {
                 delay(10_000)
-                if (exo.isPlaying) saveState()
+                if (exo.isPlaying) {
+                    flushListening()
+                    saveState()
+                }
             }
         }
     }
@@ -247,6 +252,9 @@ class PlaybackService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             countedCurrent = false
             errorRetries = 0
+            // Credit the time so far to the track that just ended, then start timing the new one.
+            stopListening()
+            if (exo.isPlaying) startListening()
             val id = mediaItem?.mediaId ?: return
             trackResolver.retainOnly(setOf(id))
             updateWakeMode(mediaItem)
@@ -267,7 +275,9 @@ class PlaybackService : MediaLibraryService() {
             if (isPlaying) {
                 consecutiveSkips = 0
                 countPlay()
+                startListening()
             } else {
+                stopListening()
                 saveState()
             }
         }
@@ -335,7 +345,50 @@ class PlaybackService : MediaLibraryService() {
         if (countedCurrent) return
         val id = exo.currentMediaItem?.mediaId ?: return
         countedCurrent = true
-        engine.scope.launch { engine.library.markPlayed(id) }
+        val meta = exo.currentMediaItem?.mediaMetadata
+        val title = meta?.title?.toString().orEmpty()
+        val channel = meta?.artist?.toString().orEmpty()
+        engine.scope.launch {
+            engine.library.markPlayed(id)
+            runCatching { engine.library.recordListening(id, title, channel, ms = 0, plays = 1) }
+                .onFailure { Log.w(TAG, "Couldn't record a play", it) }
+        }
+    }
+
+    // ---- listening stats: wall-clock time spent actually playing, credited per track and day ----
+
+    private var listenId: String? = null
+    private var listenTitle = ""
+    private var listenChannel = ""
+    private var listenSince = 0L // elapsedRealtime of the last flush
+
+    private fun startListening() {
+        if (listenId != null) return
+        val item = exo.currentMediaItem ?: return
+        listenId = item.mediaId
+        listenTitle = item.mediaMetadata.title?.toString().orEmpty()
+        listenChannel = item.mediaMetadata.artist?.toString().orEmpty()
+        listenSince = SystemClock.elapsedRealtime()
+    }
+
+    /** Records the time since the last flush; keeps timing. Called often so a killed process loses little. */
+    private fun flushListening() {
+        val id = listenId ?: return
+        val now = SystemClock.elapsedRealtime()
+        val ms = now - listenSince
+        listenSince = now
+        if (ms <= 0) return
+        val title = listenTitle
+        val channel = listenChannel
+        engine.scope.launch {
+            runCatching { engine.library.recordListening(id, title, channel, ms, plays = 0) }
+                .onFailure { Log.w(TAG, "Couldn't record listening time", it) }
+        }
+    }
+
+    private fun stopListening() {
+        flushListening()
+        listenId = null
     }
 
     private fun updateWakeMode(item: MediaItem) {
