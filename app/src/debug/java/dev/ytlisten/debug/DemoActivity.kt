@@ -34,7 +34,6 @@ class DemoActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        AudioSpectrum.simulated = true
         val screen = intent.getStringExtra("screen") ?: "home"
         val theme = when (intent.getStringExtra("theme")) {
             "light" -> ThemeMode.LIGHT
@@ -56,8 +55,14 @@ class DemoActivity : ComponentActivity() {
         setContent { ListenApp(deps, startRoute = route, startExpanded = screen == "player") }
     }
 
-    override fun onDestroy() {
+    // Only while this screen is showing, so the real app in the same process hears real audio.
+    override fun onStart() {
+        super.onStart()
+        AudioSpectrum.simulated = true
+    }
+
+    override fun onStop() {
         AudioSpectrum.simulated = false
-        super.onDestroy()
+        super.onStop()
     }
 }

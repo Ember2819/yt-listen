@@ -1,5 +1,7 @@
 package dev.ytlisten.ui.search
 
+import dev.ytlisten.ui.components.rememberAppearance
+import dev.ytlisten.ui.components.appear
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -324,6 +326,8 @@ private fun Suggestions(model: SearchViewModel, bottom: Dp, onPick: (String) -> 
 @Composable
 private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> Unit) {
     val results = model.results
+    // A fresh set of results cascades in.
+    val appearance = rememberAppearance(model.submitted to results.loading)
     val state = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val haptics = rememberHaptics()
@@ -353,6 +357,7 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
             }
             else -> {
                 items(results.items, key = { it.key }, contentType = { it is SearchItem.Video }) { item ->
+                    val enter = Modifier.animateItem().appear(appearance, item.key)
                     when (item) {
                         is SearchItem.Video -> {
                             val app = LocalApp.current
@@ -360,10 +365,10 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
                                 item.video,
                                 onClick = { app.playNow(item.video) },
                                 onLongClick = { onMenu(item.video) },
-                                modifier = Modifier.animateItem(),
+                                modifier = enter,
                             )
                         }
-                        is SearchItem.Channel -> ChannelResult(item.channel, item.channel.id in savedIds, Modifier.animateItem())
+                        is SearchItem.Channel -> ChannelResult(item.channel, item.channel.id in savedIds, enter)
                     }
                 }
                 if (results.loadingMore) item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }

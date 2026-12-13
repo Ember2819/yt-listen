@@ -11,6 +11,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import dev.ytlisten.core.AudioSpectrum
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlin.math.exp
 
 /**
@@ -64,12 +67,15 @@ class VisualizerLevels {
 }
 
 /**
- * Levels that follow the music while [running]; once stopped they settle to silence and the frame
+ * Levels that follow the music while [wanted] and the app is in the foreground; once stopped they settle to silence and the frame
  * loop ends. Tells the analyser to work only while someone is watching.
  */
 @Composable
-fun rememberVisualizer(running: Boolean): VisualizerLevels {
+fun rememberVisualizer(wanted: Boolean): VisualizerLevels {
     val levels = remember { VisualizerLevels() }
+    // Backgrounded with music playing, the screen stays composed: stop analysing anyway.
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val running = wanted && lifecycle.isAtLeast(Lifecycle.State.STARTED)
     DisposableEffect(running) {
         AudioSpectrum.listening = running
         onDispose { AudioSpectrum.listening = false }

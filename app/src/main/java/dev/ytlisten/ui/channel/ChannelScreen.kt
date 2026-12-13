@@ -1,5 +1,9 @@
 package dev.ytlisten.ui.channel
 
+import androidx.compose.material.icons.rounded.Person
+import dev.ytlisten.ui.components.SpinningOutline
+import dev.ytlisten.ui.shapes.Shapes
+import dev.ytlisten.ui.shapes.PolygonShape
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import dev.ytlisten.ui.components.Dock
@@ -307,15 +311,20 @@ private fun ChannelHeader(
             }
         }
         Column(Modifier.padding(horizontal = 20.dp)) {
-            Avatar(
-                channel.avatarUrl,
-                Modifier
-                    .offset(y = (-28).dp)
-                    .size(80.dp)
-                    .border(3.dp, colors.bg, CircleShape),
-                contentDescription = "${channel.name} avatar",
-            )
-            Column(Modifier.offset(y = (-20).dp)) {
+            // The avatar is cut as a scalloped disc, with an outline of the same shape turning round it.
+            Box(Modifier.offset(x = (-6).dp, y = (-34).dp).size(96.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(88.dp).background(colors.bg, PolygonShape(Shapes.Cookie12)))
+                SpinningOutline(Shapes.Cookie12, Modifier.fillMaxSize(), color = colors.accent.copy(alpha = 0.55f), periodMs = 36_000)
+                Artwork(
+                    channel.avatarUrl,
+                    Modifier.size(80.dp),
+                    PolygonShape(Shapes.Cookie12),
+                    contentDescription = "${channel.name} avatar",
+                    fallback = Icons.Rounded.Person,
+                    trimLetterbox = false,
+                )
+            }
+            Column(Modifier.offset(y = (-24).dp)) {
                 Text(channel.name, Modifier.semantics { heading() }, style = Slate.type.display, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val stats = buildList {
                     if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")

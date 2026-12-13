@@ -407,10 +407,9 @@ private fun PaletteTile(
             // The chosen palette is marked by a turning, popping shape in its own accent.
             val pop by animateFloatAsState(if (active) 1f else 0f, Motion.springy(), label = "palettePop")
             if (pop > 0.01f) {
-                val turn = rememberSpin(active, 40f)
                 val path = remember { androidx.compose.ui.graphics.Path() }
-                Canvas(Modifier.size(18.dp).graphicsLayer { scaleX = pop; scaleY = pop }) {
-                    drawPolygon(Shapes.Sunny, swatch.accent, path, turn.floatValue)
+                Canvas(Modifier.size(18.dp).graphicsLayer { scaleX = pop; scaleY = pop; rotationZ = (1f - pop) * -120f }) {
+                    drawPolygon(Shapes.Sunny, swatch.accent, path)
                 }
             }
         }

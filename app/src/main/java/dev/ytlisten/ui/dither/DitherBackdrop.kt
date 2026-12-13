@@ -99,20 +99,22 @@ private const val BACKDROP_SHADER = """
         // treble at the bottom, mirrored left and right, so it reads as a shape that sings.
         float2 rel = p - artBox.xy;
         float outside = roundBox(rel, artBox.zw, artRadius);
-        if (artBox.z > 0.0 && outside > 0.0) {
+        // Silence leaves no trace: the halo fades in with the music rather than sitting there.
+        float presence = clamp(energy * 10.0, 0.0, 1.0);
+        if (artBox.z > 0.0 && outside > 0.0 && presence + pulse > 0.0) {
             float u = abs(atan(rel.x, -rel.y)) / 3.14159265;
             float f = u * 11.0;
             float level = 0.0;
             for (int i = 0; i < 12; i++) {
                 level += bands[i] * max(0.0, 1.0 - abs(f - float(i)));
             }
-            float edge = reach * (0.18 + 0.82 * level);
+            float edge = reach * (0.12 + 0.88 * level);
             float halo = 1.0 - smoothstep(0.0, edge, outside);
-            v += halo * (0.55 + energy * 1.1) * (0.6 + 0.4 * fall);
+            v += halo * (0.7 + energy * 1.6) * (0.65 + 0.35 * fall) * presence;
             // Each beat sends a ring out from the artwork.
-            float radius = beatAge * reach * 5.5;
-            float ring = 1.0 - smoothstep(0.0, reach * 0.22, abs(outside - radius));
-            v += ring * pulse * 1.3;
+            float radius = beatAge * reach * 5.0;
+            float ring = 1.0 - smoothstep(0.0, reach * 0.26, abs(outside - radius));
+            v += ring * pulse * 1.9;
         }
         float tone = floor(v + bayer8(q));
         half4 col = tone < 0.5 ? tone0 : (tone < 1.5 ? tone1 : tone2);
@@ -133,7 +135,7 @@ fun DitherBackdrop(
     modifier: Modifier = Modifier,
     levels: VisualizerLevels? = null,
     art: () -> Rect = { Rect.Zero },
-    artRadius: Float = 0f,
+    artRadius: () -> Float = { 0f },
 ) {
     val colors = Slate.colors
     val intensity = LocalDither.current
@@ -171,14 +173,14 @@ private fun rememberDriftClock(running: Boolean): State<Float> {
     return time
 }
 
-private class Visual(val levels: VisualizerLevels?, val art: () -> Rect, val radius: Float)
+private class Visual(val levels: VisualizerLevels?, val art: () -> Rect, val radius: () -> Float)
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
 private fun ShaderBackdrop(sample: ArtSample, tones: Tones, intensity: Float, time: State<Float>, visual: Visual) {
     val density = LocalDensity.current
     val cell = with(density) { 2.5.dp.toPx() }.roundToInt().coerceAtLeast(2).toFloat()
-    val reach = with(density) { 64.dp.toPx() }
+    val reach = with(density) { 84.dp.toPx() }
     val shader = remember(sample) {
         RuntimeShader(BACKDROP_SHADER).apply {
             val art = BitmapShader(sample.bitmap, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
@@ -196,7 +198,6 @@ private fun ShaderBackdrop(sample: ArtSample, tones: Tones, intensity: Float, ti
             shader.setColorUniform("tone1", tones.mid.toArgb())
             shader.setColorUniform("tone2", tones.tint.toArgb())
             shader.setFloatUniform("reach", reach)
-            shader.setFloatUniform("artRadius", visual.radius)
             val brush = ShaderBrush(shader)
             onDrawBehind {
                 shader.setFloatUniform("time", time.value)
@@ -210,7 +211,9 @@ private fun ShaderBackdrop(sample: ArtSample, tones: Tones, intensity: Float, ti
                     shader.setFloatUniform("pulse", levels.pulse)
                     shader.setFloatUniform("beatAge", levels.beatAge.coerceAtMost(10f))
                     shader.setFloatUniform("artBox", box.center.x, box.center.y, box.width / 2f, box.height / 2f)
+                    shader.setFloatUniform("artRadius", visual.radius())
                 } else {
+                    shader.setFloatUniform("artRadius", 0f)
                     shader.setFloatUniform("bands", silence)
                     shader.setFloatUniform("bass", 0f)
                     shader.setFloatUniform("energy", 0f)

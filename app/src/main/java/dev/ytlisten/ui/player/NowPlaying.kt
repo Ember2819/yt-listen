@@ -406,10 +406,13 @@ private fun SeekSection(state: PlayerState, clock: PlaybackClock, levels: Visual
             onScrub = { scrub = it },
             description = "Playback position",
             enabled = duration > 0,
-            wave = {
-                levels.frame
-                calm.value * (0.55f + 0.45f * (levels.bass * 1.6f + levels.pulse * 0.6f).coerceAtMost(1f))
-            },
+            // No wave at all once it has flattened, so nothing animates while paused.
+            wave = if (calm.value > 0.01f) {
+                {
+                    levels.frame
+                    calm.value * (0.55f + 0.45f * (levels.bass * 1.6f + levels.pulse * 0.6f).coerceAtMost(1f))
+                }
+            } else null,
         )
         val elapsed by remember(clock) {
             derivedStateOf { formatMs(scrub?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs) }

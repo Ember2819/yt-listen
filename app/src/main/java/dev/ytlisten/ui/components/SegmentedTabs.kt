@@ -55,7 +55,7 @@ fun SegmentedTabs(
     val still = LocalReduceMotion.current
     // Longer labels get proportionally more room, so none of them has to shrink.
     val weights = labels.map { it.length + 5f }
-    val height = 44.dp
+    val height = MinTouch
     val full = height / 2
     val join = 8.dp
     Row(

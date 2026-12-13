@@ -21,12 +21,21 @@ adb shell am broadcast -a com.android.systemui.demo -e command notifications -e 
 
 open_screen() {
   adb shell am force-stop "$PKG"
+  adb logcat -c || true
   adb shell am start -W -n "$ACTIVITY" "$@" >/dev/null
 }
 
 shot() {
   adb exec-out screencap -p > "$OUT/$1.png"
   echo "captured $1"
+  # Keep any crash (and the app's errors) next to the screenshot that shows it.
+  local crash
+  crash="$(adb logcat -d -b crash 2>/dev/null)"
+  if [[ -n "$crash" ]]; then
+    echo "!! crash while capturing $1"
+    { echo "=== $1"; echo "$crash"; } >> "$OUT/crashes.txt"
+  fi
+  { echo "=== $1"; adb logcat -d '*:E' 2>/dev/null | grep -v -E 'chatty|GoogleApiManager|Finsky|gms' | tail -n 80; } >> "$OUT/errors.txt"
 }
 
 capture() {
@@ -37,13 +46,13 @@ capture() {
 }
 
 capture 01-home 6 --es screen home
-capture 02-now-playing 7 --es screen player
+capture 02-now-playing 10 --es screen player
 sleep 0.35; shot 03-now-playing-beat
-capture 04-library 5 --es screen library
-capture 05-settings 5 --es screen settings
-capture 06-stats 5 --es screen stats
-capture 07-channel 6 --es screen channel
-capture 08-playlist 5 --es screen playlist
+capture 04-library 8 --es screen library
+capture 05-settings 8 --es screen settings
+capture 06-stats 8 --es screen stats
+capture 07-channel 9 --es screen channel
+capture 08-playlist 8 --es screen playlist
 capture 09-empty 5 --es screen empty
 
 # Search: the field takes focus on open; type a query and submit.
@@ -55,8 +64,8 @@ sleep 4
 shot 10-search
 
 capture 11-home-light 6 --es screen home --es theme light --es palette MOSS
-capture 12-now-playing-light 7 --es screen player --es theme light --es palette DUNE
-capture 13-settings-plum 5 --es screen settings --es palette PLUM
+capture 12-now-playing-light 10 --es screen player --es theme light --es palette DUNE
+capture 13-settings-plum 8 --es screen settings --es palette PLUM
 
 # A few seconds of the visualizer moving.
 open_screen --es screen player

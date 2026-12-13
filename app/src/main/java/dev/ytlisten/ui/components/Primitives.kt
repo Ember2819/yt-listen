@@ -81,7 +81,7 @@ fun SectionHeader(
     onAction: () -> Unit = {},
 ) {
     val colors = Slate.colors
-    val shape = remember(label) { Shapes.pick(label) }
+    val shape = remember(label) { Shapes.mark(label) }
     val path = remember { androidx.compose.ui.graphics.Path() }
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 20.dp, end = 8.dp),

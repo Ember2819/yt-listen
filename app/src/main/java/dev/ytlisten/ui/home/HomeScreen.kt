@@ -2,6 +2,8 @@
 
 package dev.ytlisten.ui.home
 
+import dev.ytlisten.ui.components.rememberAppearance
+import dev.ytlisten.ui.components.appear
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -112,6 +114,7 @@ fun HomeScreen() {
     val playing by remember(player) { playbackMarker(player.state) }.collectAsStateWithLifecycle(PlaybackMarker())
     var menu by remember { mutableStateOf<Track?>(null) }
     val listState = rememberLazyListState()
+    val appearance = rememberAppearance()
     val pull = rememberPullToRefreshState()
     val bottom = LocalBottomInset.current
     OnReselect(0) { listState.animateScrollToItem(0) }
@@ -231,7 +234,7 @@ fun HomeScreen() {
                             TrackRow(
                                 track,
                                 onClick = { app.play(home.recent, home.recent.indexOf(track)) },
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier.animateItem().appear(appearance, track.id),
                                 onLongClick = { menu = track },
                                 onMore = { menu = track },
                                 isCurrent = playing.id == track.id,

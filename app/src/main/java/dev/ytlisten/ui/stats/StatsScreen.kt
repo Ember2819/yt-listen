@@ -1,5 +1,15 @@
 package dev.ytlisten.ui.stats
 
+import kotlinx.coroutines.delay
+import dev.ytlisten.ui.shapes.Shapes
+import dev.ytlisten.ui.components.drawPolygon
+import dev.ytlisten.ui.components.SpinningOutline
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
@@ -143,13 +153,31 @@ private fun count(n: Long): String = NumberFormat.getIntegerInstance().format(n)
 private fun Hero(s: ListeningStats) {
     val since = s.firstDay?.let { LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("MMM d, yyyy")) }
     val hours = s.totalMs / 3_600_000.0
-    Column(
+    val shape = RoundedCornerShape(Radius.xl)
+    Box(
         Modifier
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .clip(shape)
+            .background(Slate.colors.accentWash)
             .semantics(mergeDescendants = true) {},
     ) {
-        Overline("Minutes listened")
+        // Two outlined shapes turn slowly in the corner of the card.
+        SpinningOutline(
+            Shapes.Sunny,
+            Modifier.align(Alignment.CenterEnd).offset(x = 48.dp).size(180.dp),
+            color = Slate.colors.accent.copy(alpha = 0.35f),
+            periodMs = 40_000,
+        )
+        SpinningOutline(
+            Shapes.Cookie9,
+            Modifier.align(Alignment.CenterEnd).offset(x = 20.dp).size(120.dp),
+            color = Slate.colors.accent.copy(alpha = 0.25f),
+            periodMs = 28_000,
+            reverse = true,
+        )
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+        Overline("Minutes listened", color = Slate.colors.accent)
         Text(minutes(s.totalMs), style = Slate.type.monoLarge)
         Text(
             buildString {
@@ -158,8 +186,9 @@ private fun Hero(s: ListeningStats) {
                 if (since != null) append(" since ").append(since)
             },
             style = Slate.type.small,
-            color = Slate.colors.textTertiary,
+            color = Slate.colors.textSecondary,
         )
+        }
     }
 }
 
@@ -216,13 +245,21 @@ private fun DayBars(days: List<Long>) {
         ) {
             days.forEachIndexed { i, ms ->
                 val isToday = i == days.lastIndex
-                val target = if (ms <= 0) 0f else (ms.toFloat() / max).coerceIn(0.04f, 1f)
-                val fraction by animateFloatAsState(target, if (reduceMotion) snap() else Motion.gentle(), label = "bar")
+                val target = if (ms <= 0) 0f else (ms.toFloat() / max).coerceIn(0.06f, 1f)
+                // Bars spring up one after another when the screen opens.
+                val grown = remember { Animatable(if (reduceMotion) 1f else 0f) }
+                LaunchedEffect(Unit) {
+                    if (reduceMotion) return@LaunchedEffect
+                    delay(120L + i * 35L)
+                    grown.animateTo(1f, Motion.springy())
+                }
+                val settled by animateFloatAsState(target, if (reduceMotion) snap() else Motion.gentle(), label = "bar")
+                val fraction = (settled * grown.value).coerceIn(0f, 1f)
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
                     // A hairline floor so empty days still read as days.
                     Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(Slate.colors.hairline))
                     if (fraction > 0f) {
-                        val shape = RoundedCornerShape(topStart = Radius.xs, topEnd = Radius.xs, bottomStart = 2.dp, bottomEnd = 2.dp)
+                        val shape = RoundedCornerShape(50)
                         Box(
                             Modifier
                                 .fillMaxWidth()
@@ -263,7 +300,24 @@ private fun TopRow(rank: Int, item: TopItem, detail: String) {
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(rank.toString().padStart(2, '0'), style = Slate.type.mono, color = Slate.colors.textTertiary, modifier = Modifier.width(28.dp))
+        // The podium sits in shapes; the rest of the ranks are plain numerals.
+        val podium = when (rank) {
+            1 -> Shapes.Cookie9
+            2 -> Shapes.Clover4
+            3 -> Shapes.Sunny
+            else -> null
+        }
+        Box(Modifier.width(44.dp), contentAlignment = Alignment.CenterStart) {
+            if (podium != null) {
+                val path = remember { androidx.compose.ui.graphics.Path() }
+                val fill = if (rank == 1) Slate.colors.accent else Slate.colors.accentWash
+                Box(Modifier.size(34.dp).drawBehind { drawPolygon(podium, fill, path) }, contentAlignment = Alignment.Center) {
+                    Text(rank.toString(), style = Slate.type.mono, color = if (rank == 1) Slate.colors.onAccent else Slate.colors.accent)
+                }
+            } else {
+                Text(rank.toString().padStart(2, '0'), style = Slate.type.mono, color = Slate.colors.textTertiary, modifier = Modifier.padding(start = 6.dp))
+            }
+        }
         Column(Modifier.weight(1f)) {
             Text(item.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (detail.isNotBlank()) {

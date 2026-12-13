@@ -18,12 +18,17 @@ import kotlin.math.sqrt
 
 /**
  * Listens to decoded PCM on its way to the audio sink (inside a [TeeAudioProcessor], on the
- * playback thread) and publishes [AudioSpectrum] levels.
+ * playback thread, after silence skipping and before the speed change) and publishes
+ * [AudioSpectrum] levels.
  *
  * Audio reaches this point ahead of the speaker by however much the sink has buffered, so each
- * analysis frame is stamped on a virtual clock that advances by the audio's own duration (scaled
- * by playback speed) and never falls behind the wall clock. That clock is what makes the visuals
- * land on the beat instead of a quarter second early.
+ * analysis frame is stamped with when it will be heard:
+ *  - while playing, on a virtual clock that advances by the audio's own duration (scaled by
+ *    playback speed) and never falls behind the wall clock, which absorbs the burst that fills
+ *    the buffer;
+ *  - while not playing (preroll after a seek or track change, or audio queued at a pause), frames
+ *    are held with their offset into the queue and stamped from the moment playback starts.
+ * The clock is owned under [lock]; the main thread only reports play/pause.
  */
 @OptIn(UnstableApi::class)
 class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
@@ -49,36 +54,57 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
     private var filled = 0
 
     private var lowAverage = 0f
-    private var lastBeatAt = 0L
 
-    /** When the next analysed frame will be heard. */
-    @Volatile private var heardAt = 0L
+    /** Audio time analysed since the last flush; spaces beats regardless of when they are heard. */
+    private var audioNs = 0L
+    private var lastBeatAudioNs = Long.MIN_VALUE / 2
+
+    private val lock = Any()
+    private var playing = false
+
+    /** While playing: when the next frame will be heard. */
+    private var heardAt = 0L
+
+    /** While not playing: how long after playback starts the next frame will be heard. */
+    private var lead = 0L
+
+    /** Frames analysed while not playing, waiting for a start time. */
+    private val pending = ArrayDeque<Held>()
+
+    private class Held(val bands: FloatArray, val beat: Boolean, val offset: Long)
 
     /** Playback speed, set from the player thread. */
     @Volatile var speed: Float = 1f
 
-    /** Lead the clock had when playback paused, restored on resume (the buffer survives a pause). */
-    private var pausedLead = 0L
-
-    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) = synchronized(lock) {
         sampleRate = sampleRateHz
         channels = channelCount
         this.encoding = encoding
         filled = 0
         heardAt = 0L
+        lead = 0L
+        pending.clear()
         lowAverage = 0f
+        audioNs = 0L
+        lastBeatAudioNs = Long.MIN_VALUE / 2
         edges = bandEdges(sampleRateHz)
         AudioSpectrum.clear()
     }
 
-    /** Called by the service when playback pauses or resumes. */
-    fun onPlayingChanged(playing: Boolean) {
+    /** Called by the service (main thread) when playback starts or stops. */
+    fun onPlayingChanged(isPlaying: Boolean) = synchronized(lock) {
         val now = System.nanoTime()
-        if (playing) {
-            if (pausedLead > 0) heardAt = now + pausedLead
-            pausedLead = 0
+        if (isPlaying == playing) return@synchronized
+        playing = isPlaying
+        if (isPlaying) {
+            // Everything queued while stopped plays out from now, in order.
+            for (held in pending) AudioSpectrum.publish(held.bands, held.beat, now + held.offset)
+            pending.clear()
+            heardAt = now + lead
+            lead = 0L
         } else {
-            pausedLead = (heardAt - now).coerceIn(0L, 1_000_000_000L)
+            // What is still buffered is heard after the next start.
+            lead = (heardAt - now).coerceIn(0L, 1_000_000_000L)
         }
     }
 
@@ -109,13 +135,24 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
         }
     }
 
-    private fun frame(analyse: Boolean) {
-        val now = System.nanoTime()
-        val duration = (n * 1_000_000_000L / sampleRate / speed.coerceIn(0.25f, 4f)).toLong()
-        if (heardAt < now) heardAt = now
-        val stamp = heardAt
-        heardAt += duration
-        if (!analyse) return
+    private fun frame(analyse: Boolean) = synchronized(lock) {
+        val duration = (n * 1_000_000_000L / sampleRate / speed.coerceIn(0.1f, 8f)).toLong()
+        val stamp: Long
+        val offset: Long
+        if (playing) {
+            val now = System.nanoTime()
+            if (heardAt < now) heardAt = now
+            stamp = heardAt
+            offset = 0L
+            heardAt += duration
+        } else {
+            stamp = 0L
+            offset = lead
+            lead += duration
+        }
+        val at = audioNs
+        audioNs += n * 1_000_000_000L / sampleRate
+        if (!analyse) return@synchronized
 
         for (i in 0 until n) {
             val j = reversed[i]
@@ -144,9 +181,19 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
 
         // An onset in the low end, well above its recent average, at a plausible tempo.
         lowAverage = if (lowAverage == 0f) low else lowAverage * 0.96f + low * 0.04f
-        val beat = low > lowAverage * 1.6f && low * scale * scale > 1e-5f && stamp - lastBeatAt > 280_000_000L
-        if (beat) lastBeatAt = stamp
-        AudioSpectrum.publish(bands, beat, stamp)
+        val beat = low > lowAverage * 1.6f && low * scale * scale > 1e-5f && at - lastBeatAudioNs > 280_000_000L
+        if (beat) lastBeatAudioNs = at
+        if (playing) {
+            AudioSpectrum.publish(bands, beat, stamp)
+        } else {
+            if (pending.size >= MAX_HELD) pending.removeFirst()
+            pending.addLast(Held(bands.copyOf(), beat, offset))
+        }
+    }
+
+    private companion object {
+        /** About three seconds of frames: more than any sink buffers. */
+        const val MAX_HELD = 140
     }
 
     private fun bandEdges(rate: Int): IntArray {
@@ -184,4 +231,25 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
             size *= 2
         }
     }
+}
+
+/**
+ * The sink's processing chain with the spectrum tap placed after silence skipping (so trimmed
+ * gaps never reach the clock) and before Sonic (so the clock divides by speed itself).
+ * Float output and offload bypass processors entirely, which would leave the visualizer silent;
+ * the app uses neither.
+ */
+@OptIn(UnstableApi::class)
+class TappedProcessorChain(tap: TeeAudioProcessor) : androidx.media3.common.audio.AudioProcessorChain {
+    private val silence = androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor()
+    private val sonic = androidx.media3.common.audio.SonicAudioProcessor()
+    private val base = androidx.media3.exoplayer.audio.DefaultAudioSink.DefaultAudioProcessorChain(emptyArray(), silence, sonic)
+    private val processors = arrayOf<androidx.media3.common.audio.AudioProcessor>(silence, tap, sonic)
+
+    override fun getAudioProcessors(): Array<androidx.media3.common.audio.AudioProcessor> = processors
+    override fun applyPlaybackParameters(playbackParameters: androidx.media3.common.PlaybackParameters) =
+        base.applyPlaybackParameters(playbackParameters)
+    override fun applySkipSilenceEnabled(skipSilenceEnabled: Boolean) = base.applySkipSilenceEnabled(skipSilenceEnabled)
+    override fun getMediaDuration(playoutDuration: Long) = base.getMediaDuration(playoutDuration)
+    override fun getSkippedOutputFrameCount() = base.getSkippedOutputFrameCount()
 }

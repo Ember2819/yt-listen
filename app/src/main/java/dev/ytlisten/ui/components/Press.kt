@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.components
 
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.combinedClickable
@@ -73,5 +74,6 @@ fun rememberMorphShape(
         else -> restPercent
     }
     val percent by animateFloatAsState(target, if (pressed) Motion.press() else Motion.springy(), label = "morph")
-    return RoundedCornerShape(CornerSize(percent.coerceIn(0f, 50f)))
+    // CornerSize(Int) is a percentage of the short side; CornerSize(Float) would be pixels.
+    return RoundedCornerShape(CornerSize(percent.coerceIn(0f, 50f).roundToInt()))
 }

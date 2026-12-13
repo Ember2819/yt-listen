@@ -256,7 +256,7 @@ fun PlayerHost(
                         val inset = (slot.width - side) / 2f
                         Rect(slot.left + inset + swipe.offset, slot.top + inset, slot.left + inset + side + swipe.offset, slot.top + inset + side)
                     },
-                    artRadius = slot.width * paused.value * TILE_CORNER,
+                    artRadius = { slot.width * paused.value * TILE_CORNER },
                 )
             }
 

@@ -109,7 +109,7 @@ class PlaybackService : MediaLibraryService() {
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(TeeAudioProcessor(spectrum)))
+                    .setAudioProcessorChain(TappedProcessorChain(TeeAudioProcessor(spectrum)))
                     .build()
         }
         exo = ExoPlayer.Builder(this, renderers)

@@ -48,7 +48,12 @@ object Shapes {
     /** A varied set for decorating collections: picked by a stable hash so an item keeps its shape. */
     val Assorted: List<RoundedPolygon> = listOf(Cookie9, Clover4, Square, Sunny, Circle, Cookie4, Flower, Gem)
 
+    /** Only the unmistakably shapely ones, for small marks and icon backings. */
+    val Marks: List<RoundedPolygon> = listOf(Cookie9, Clover4, Sunny, Flower, Gem, Cookie4, Pentagon, SoftBurst, Clover8)
+
     fun pick(key: Any): RoundedPolygon = Assorted[Math.floorMod(key.hashCode(), Assorted.size)]
+
+    fun mark(key: Any): RoundedPolygon = Marks[Math.floorMod(key.hashCode(), Marks.size)]
 
     private fun star(points: Int, inner: Float, round: Float, innerRound: Float = round, rotate: Float = -90f): RoundedPolygon {
         val polygon = RoundedPolygon.star(
@@ -96,7 +101,8 @@ fun polygonPath(polygon: RoundedPolygon, size: Size, degrees: Float = 0f, into: 
 /** Writes [morph] at [progress] (0 = start shape, 1 = end shape) into [into]. */
 fun morphPath(morph: Morph, progress: Float, size: Size, degrees: Float = 0f, into: Path = Path()): Path {
     into.reset()
-    into.appendCubics(morph.asCubics(progress), size.width, size.height)
+    // Outside 0..1 a morph's shape is undefined; springs that overshoot are clamped here.
+    into.appendCubics(morph.asCubics(progress.coerceIn(0f, 1f)), size.width, size.height)
     into.spin(size, degrees)
     return into
 }

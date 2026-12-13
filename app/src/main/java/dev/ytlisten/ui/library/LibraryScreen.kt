@@ -1,5 +1,7 @@
 package dev.ytlisten.ui.library
 
+import dev.ytlisten.ui.components.rememberAppearance
+import dev.ytlisten.ui.components.appear
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
@@ -279,6 +281,7 @@ private fun TabList(bottom: Dp, content: LazyListScope.() -> Unit) {
 
 @Composable
 private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, selecting: Boolean, onMenu: (Track) -> Unit) {
+    val appearance = rememberAppearance()
     val app = LocalApp.current
     val nav = LocalNav.current
     val player = LocalDeps.current.player
@@ -363,7 +366,7 @@ private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, sel
         items(list.visible, key = { it.id }) { track ->
             SwipeToRemove(
                 onRemove = { app.removeTracks(listOf(track)) },
-                modifier = Modifier.animateItem(),
+                modifier = Modifier.animateItem().appear(appearance, track.id),
                 enabled = !selecting,
             ) {
                 TrackRow(
