@@ -18,6 +18,17 @@ adb shell am broadcast -a com.android.systemui.demo -e command enter >/dev/null 
 adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0941 >/dev/null || true
 adb shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false >/dev/null || true
 adb shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false >/dev/null || true
+# A slow CI emulator often reports the launcher as not responding; keep those dialogs out of shots.
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell settings put secure anr_show_background 0 || true
+
+dismiss_dialogs() {
+  adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+  # An ANR dialog that is still up has focus: "Wait" keeps the launcher running.
+  if adb shell dumpsys window 2>/dev/null | grep -q "mCurrentFocus=.*Application Not Responding"; then
+    adb shell input keyevent KEYCODE_BACK || true
+  fi
+}
 
 open_screen() {
   adb shell am force-stop "$PKG"
@@ -26,6 +37,7 @@ open_screen() {
 }
 
 shot() {
+  dismiss_dialogs
   adb exec-out screencap -p > "$OUT/$1.png"
   echo "captured $1"
   # Keep any crash (and the app's errors) next to the screenshot that shows it.
