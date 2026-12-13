@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.R
 import dev.ytlisten.core.AudioQuality
+import dev.ytlisten.core.ColorPalette
+import dev.ytlisten.core.ThemeMode
 import dev.ytlisten.core.Settings
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalNav
@@ -76,6 +78,12 @@ import dev.ytlisten.ui.dither.rememberArtSample
 import dev.ytlisten.ui.theme.LocalDither
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.ui.theme.blackened
+import dev.ytlisten.ui.theme.label
+import dev.ytlisten.ui.theme.variant
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.contentDescription
 import kotlin.math.roundToInt
 
 @Composable
@@ -140,6 +148,28 @@ fun SettingsScreen() {
                 }
             }
             Group("Appearance") {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                    Text("Theme", style = Slate.type.bodyStrong)
+                    Text(
+                        when (current.themeMode) {
+                            ThemeMode.SYSTEM -> "Follows the system's light or dark setting."
+                            ThemeMode.LIGHT -> "Always light."
+                            ThemeMode.DARK -> "Always dark."
+                            ThemeMode.BLACK -> "Dark on true black, easy on OLED screens."
+                        },
+                        style = Slate.type.small,
+                        color = Slate.colors.textTertiary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Segments(listOf("System", "Light", "Dark", "Black"), current.themeMode.ordinal) { index ->
+                        haptics.tick()
+                        set { it.copy(themeMode = ThemeMode.entries[index]) }
+                    }
+                }
+                PalettePicker(current.palette, current.themeMode) { palette ->
+                    haptics.tick()
+                    set { it.copy(palette = palette) }
+                }
                 DitherSetting(current.ditherIntensity) { value -> set { it.copy(ditherIntensity = value) } }
             }
             Group("Sources") {
@@ -323,6 +353,66 @@ private fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
                 Text(label, style = Slate.type.button, color = if (active) colors.text else colors.textTertiary, maxLines = 1)
             }
         }
+    }
+}
+
+@Composable
+private fun PalettePicker(selected: ColorPalette, mode: ThemeMode, onSelect: (ColorPalette) -> Unit) {
+    val colors = Slate.colors
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Text("Palette", style = Slate.type.bodyStrong)
+        Text("Colors for the whole app, in light and dark.", style = Slate.type.small, color = colors.textTertiary)
+        Spacer(Modifier.height(10.dp))
+        ColorPalette.entries.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { palette ->
+                    val swatch = palette.variant(colors.isDark).let { if (mode == ThemeMode.BLACK) it.blackened() else it }
+                    PaletteTile(palette.label, swatch, palette == selected, Modifier.weight(1f)) { onSelect(palette) }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaletteTile(
+    label: String,
+    swatch: dev.ytlisten.ui.theme.SlateColors,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = Slate.colors
+    val shape = RoundedCornerShape(Radius.l)
+    val edge by animateColorAsState(if (active) colors.accent else colors.hairline, label = "paletteEdge")
+    Column(
+        modifier
+            .clip(shape)
+            .background(swatch.surface)
+            .border(if (active) 1.5.dp else Dp.Hairline, edge, shape)
+            .tappable(onClick, role = Role.RadioButton)
+            .semantics {
+                this.selected = active
+                contentDescription = "$label palette"
+            }
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            listOf(swatch.bg, swatch.high, swatch.accent).forEachIndexed { i, c ->
+                Box(
+                    Modifier
+                        .offset(x = (-6 * i).dp)
+                        .size(20.dp)
+                        .background(c, CircleShape)
+                        .border(Dp.Hairline, swatch.hairlineStrong, CircleShape),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (active) Box(Modifier.size(6.dp).background(swatch.accent, CircleShape))
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(label, style = Slate.type.button, color = swatch.text, maxLines = 1)
     }
 }
 

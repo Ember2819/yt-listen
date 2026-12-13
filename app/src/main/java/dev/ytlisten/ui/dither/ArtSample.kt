@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 class ArtSample(val bitmap: Bitmap, val hue: Int?) {
     /** The artwork hue flattened to a quiet tone that sits well in the slate palette. */
     fun tone(colors: SlateColors): Color {
-        val base = hue ?: return if (colors.isDark) Color(0xFF2A3644) else Color(0xFFC3CFDB)
+        val base = hue ?: return colors.hairlineStrong
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(base, hsl)
         hsl[1] = (hsl[1] * 0.55f).coerceAtMost(0.26f)

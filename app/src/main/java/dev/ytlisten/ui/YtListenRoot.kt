@@ -113,7 +113,7 @@ fun ListenApp(
     onOpenSettingsConsumed: () -> Unit = {},
 ) {
     val settings by remember(deps) { deps.settings.settings }.collectAsStateWithLifecycle(Settings())
-    SlateTheme(ditherIntensity = settings.ditherIntensity) {
+    SlateTheme(mode = settings.themeMode, palette = settings.palette, ditherIntensity = settings.ditherIntensity) {
         val app: AppViewModel = viewModel(factory = viewModelFactory { initializer { AppViewModel(deps) } })
         CompositionLocalProvider(LocalDeps provides deps, LocalApp provides app) {
             Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed)

@@ -14,6 +14,8 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.ytlisten.core.AudioQuality
+import dev.ytlisten.core.ColorPalette
+import dev.ytlisten.core.ThemeMode
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.SettingsRepository
@@ -55,6 +57,8 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
         val wifiOnly = booleanPreferencesKey("download_wifi_only")
         val quality = stringPreferencesKey("audio_quality")
         val dither = floatPreferencesKey("dither_intensity")
+        val themeMode = stringPreferencesKey("theme_mode")
+        val palette = stringPreferencesKey("color_palette")
         val skipSilence = booleanPreferencesKey("skip_silence")
         val normalize = booleanPreferencesKey("normalize_volume")
         val loopQueue = booleanPreferencesKey("loop_queue")
@@ -71,6 +75,8 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             downloadOnWifiOnly = p.safe(K.wifiOnly) ?: d.downloadOnWifiOnly,
             audioQuality = p.safe(K.quality)?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() } ?: d.audioQuality,
             ditherIntensity = p.safe(K.dither)?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: d.ditherIntensity,
+            themeMode = p.safe(K.themeMode)?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.themeMode,
+            palette = p.safe(K.palette)?.let { runCatching { ColorPalette.valueOf(it) }.getOrNull() } ?: d.palette,
             skipSilence = p.safe(K.skipSilence) ?: d.skipSilence,
             normalizeVolume = p.safe(K.normalize) ?: d.normalizeVolume,
             loopQueue = p.safe(K.loopQueue) ?: d.loopQueue,
@@ -93,6 +99,8 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             p[K.wifiOnly] = n.downloadOnWifiOnly
             p[K.quality] = n.audioQuality.name
             p[K.dither] = n.ditherIntensity
+            p[K.themeMode] = n.themeMode.name
+            p[K.palette] = n.palette.name
             p[K.skipSilence] = n.skipSilence
             p[K.normalize] = n.normalizeVolume
             p[K.loopQueue] = n.loopQueue

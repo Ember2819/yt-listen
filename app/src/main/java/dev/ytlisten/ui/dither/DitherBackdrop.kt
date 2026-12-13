@@ -50,7 +50,7 @@ private data class Tones(val base: Color, val mid: Color, val tint: Color)
 
 private fun tonesFor(sample: ArtSample, colors: SlateColors): Tones {
     val tint = sample.tone(colors)
-    val slate = if (colors.isDark) Color(0xFF151B23) else Color(0xFFE3E8EE)
+    val slate = if (colors.isDark) lerp(colors.surface, colors.raised, 0.6f) else colors.high
     return Tones(colors.bg, lerp(slate, tint, 0.35f), tint)
 }
 

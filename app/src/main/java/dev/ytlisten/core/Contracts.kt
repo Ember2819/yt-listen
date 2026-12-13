@@ -83,6 +83,8 @@ data class Settings(
     val downloadOnWifiOnly: Boolean = false,
     val audioQuality: AudioQuality = AudioQuality.BEST,
     val ditherIntensity: Float = 1f,     // 0 = off
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val palette: ColorPalette = ColorPalette.SLATE,
     val skipSilence: Boolean = false,
     val normalizeVolume: Boolean = false,
     /** When the queue runs out (and repeat is off), start again from its first track. */
@@ -95,6 +97,12 @@ data class Settings(
     val includePrereleases: Boolean = false,
 )
 enum class AudioQuality { BEST, BALANCED, DATA_SAVER }
+
+/** Light or dark. BLACK is dark with true-black backgrounds, for OLED screens. Names are persisted. */
+enum class ThemeMode { SYSTEM, LIGHT, DARK, BLACK }
+
+/** The app's color palette; each has a light and a dark variant. Names are persisted. */
+enum class ColorPalette { SLATE, GRAPHITE, MOSS, DUNE, PLUM, HARBOR }
 
 interface SettingsRepository {
     val settings: Flow<Settings>

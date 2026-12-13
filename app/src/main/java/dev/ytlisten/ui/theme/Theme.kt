@@ -28,10 +28,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import dev.ytlisten.core.ColorPalette
+import dev.ytlisten.core.ThemeMode
 
 val LocalSlateColors = staticCompositionLocalOf { DarkSlate }
 private val LocalSlateType = staticCompositionLocalOf { SlateType() }
@@ -67,11 +70,14 @@ object Motion {
 
 @Composable
 fun SlateTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    mode: ThemeMode = ThemeMode.SYSTEM,
+    palette: ColorPalette = ColorPalette.SLATE,
     ditherIntensity: Float = 1f,
     content: @Composable () -> Unit,
 ) {
-    val colors = if (darkTheme) DarkSlate else LightSlate
+    val systemDark = isSystemInDarkTheme()
+    val colors = remember(palette, mode, systemDark) { slateColors(palette, mode, systemDark) }
+    val darkTheme = colors.isDark
     val type = remember { SlateType() }
     val reduceMotion = rememberReduceMotion()
 
@@ -92,8 +98,9 @@ fun SlateTheme(
         LocalDither provides ditherIntensity.coerceIn(0f, 1f),
         LocalReduceMotion provides reduceMotion,
     ) {
+        val scheme = remember(colors) { colors.toMaterial() }
         MaterialTheme(
-            colorScheme = colors.toMaterial(),
+            colorScheme = scheme,
             typography = type.toMaterial(),
             shapes = Shapes(
                 extraSmall = RoundedCornerShape(Radius.xs),
@@ -141,12 +148,12 @@ private fun SlateColors.toMaterial() =
         surfaceContainerHighest = high,
         inverseSurface = text,
         inverseOnSurface = bg,
-        inversePrimary = if (isDark) LightSlate.accent else DarkSlate.accent,
+        inversePrimary = accent,
         outline = hairlineStrong,
         outlineVariant = hairline,
         error = danger,
         onError = bg,
-        scrim = DarkSlate.bg,
+        scrim = Color.Black,
     )
 
 private fun SlateType.toMaterial() = Typography(
