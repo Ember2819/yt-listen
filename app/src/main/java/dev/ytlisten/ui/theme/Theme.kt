@@ -52,12 +52,13 @@ object Slate {
         @Composable get() = LocalSlateType.current
 }
 
+/** Generous, expressive corners: small things are soft, big surfaces are very round. */
 object Radius {
-    val xs = 6.dp
-    val s = 8.dp
-    val m = 10.dp
-    val l = 12.dp
-    val xl = 14.dp
+    val xs = 8.dp
+    val s = 12.dp
+    val m = 16.dp
+    val l = 22.dp
+    val xl = 28.dp
 }
 
 object Motion {
@@ -66,6 +67,12 @@ object Motion {
     fun <T> gentle() = spring<T>(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)
     fun <T> sheet() = spring<T>(dampingRatio = 0.86f, stiffness = 340f)
     fun <T> bouncy() = spring<T>(dampingRatio = 0.6f, stiffness = 600f)
+
+    /** Expressive spatial spring: overshoots visibly, for shapes that morph and things that pop. */
+    fun <T> springy() = spring<T>(dampingRatio = 0.55f, stiffness = 420f)
+
+    /** Fast expressive spring for press feedback. */
+    fun <T> press() = spring<T>(dampingRatio = 0.5f, stiffness = 1100f)
 }
 
 @Composable

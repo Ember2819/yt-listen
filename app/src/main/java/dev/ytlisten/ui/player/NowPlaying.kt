@@ -87,6 +87,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.PlayerState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.semantics.Role
+import androidx.graphics.shapes.Morph
+import dev.ytlisten.ui.components.drawPolygon
+import dev.ytlisten.ui.components.pressScale
+import dev.ytlisten.ui.dither.VisualizerLevels
+import dev.ytlisten.ui.shapes.PolygonShape
+import dev.ytlisten.ui.shapes.Shapes
+import dev.ytlisten.ui.shapes.morphPath
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalApp
@@ -124,6 +141,7 @@ internal fun NowPlaying(
     onCollapse: () -> Unit,
     overlay: PlayerOverlay,
     onOverlay: (PlayerOverlay) -> Unit,
+    levels: VisualizerLevels,
     modifier: Modifier = Modifier,
 ) {
     var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -142,9 +160,9 @@ internal fun NowPlaying(
             val controls: @Composable ColumnScope.() -> Unit = {
                 TitleBlock(track, onCollapse)
                 Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
-                SeekSection(state, clock)
+                SeekSection(state, clock, levels)
                 Spacer(Modifier.height(if (compact) 2.dp else 10.dp))
-                Transport(state, compact)
+                Transport(state, compact, levels)
                 Spacer(Modifier.height(if (compact) 4.dp else 16.dp))
                 BottomActions(state, overlay, compact, onOverlay)
             }
@@ -226,7 +244,7 @@ private fun ArtSlot(
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val side = min(maxWidth, maxHeight)
-        val shape = RoundedCornerShape(Radius.xl)
+        val shape = remember { PolygonShape(Shapes.Tile) }
         Box(
             Modifier
                 .size(side)
@@ -370,9 +388,11 @@ private fun TitleBlock(track: Track, onCollapse: () -> Unit) {
 }
 
 @Composable
-private fun SeekSection(state: PlayerState, clock: PlaybackClock) {
+private fun SeekSection(state: PlayerState, clock: PlaybackClock, levels: VisualizerLevels) {
     val player = LocalDeps.current.player
     var scrub by remember { mutableStateOf<Float?>(null) }
+    // The played line waves while music plays, and swells with the bass.
+    val calm = animateFloatAsState(if (state.isPlaying) 1f else 0f, Motion.gentle(), label = "seekWave")
     val duration by remember(clock) { derivedStateOf { clock.durationMs } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
         SeekBar(
@@ -386,6 +406,10 @@ private fun SeekSection(state: PlayerState, clock: PlaybackClock) {
             onScrub = { scrub = it },
             description = "Playback position",
             enabled = duration > 0,
+            wave = {
+                levels.frame
+                calm.value * (0.55f + 0.45f * (levels.bass * 1.6f + levels.pulse * 0.6f).coerceAtMost(1f))
+            },
         )
         val elapsed by remember(clock) {
             derivedStateOf { formatMs(scrub?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs) }
@@ -405,7 +429,7 @@ private fun SeekSection(state: PlayerState, clock: PlaybackClock) {
 }
 
 @Composable
-private fun Transport(state: PlayerState, compact: Boolean) {
+private fun Transport(state: PlayerState, compact: Boolean, levels: VisualizerLevels) {
     val player = LocalDeps.current.player
     val haptics = rememberHaptics()
     Row(
@@ -417,12 +441,12 @@ private fun Transport(state: PlayerState, compact: Boolean) {
             haptics.toggle(!state.shuffle)
             player.setShuffle(!state.shuffle)
         }
-        CircleIconButton(Icons.Rounded.SkipPrevious, "Previous", player::previous, size = CircleSize.L, style = CircleStyle.Outline)
-        PlayButton(state, if (compact) 66.dp else 78.dp) {
+        SkipButton(Icons.Rounded.SkipPrevious, "Previous", -1, player::previous)
+        PlayButton(state, if (compact) 70.dp else 84.dp, levels) {
             haptics.confirm()
             player.playPause()
         }
-        CircleIconButton(Icons.Rounded.SkipNext, "Next", player::next, size = CircleSize.L, style = CircleStyle.Outline)
+        SkipButton(Icons.Rounded.SkipNext, "Next", 1, player::next)
         ModeToggle(
             if (state.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
             "Repeat",
@@ -439,6 +463,34 @@ private fun Transport(state: PlayerState, compact: Boolean) {
     }
 }
 
+/** Previous or next: the glyph darts the way it skips and springs back. */
+@Composable
+private fun SkipButton(icon: ImageVector, description: String, direction: Int, onClick: () -> Unit) {
+    val nudge = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val still = LocalReduceMotion.current
+    CircleButtonFrame(
+        description,
+        {
+            onClick()
+            if (!still) scope.launch {
+                nudge.snapTo(0f)
+                nudge.animateTo(1f, tween(90))
+                nudge.animateTo(0f, Motion.springy())
+            }
+        },
+        CircleSize.L.diameter,
+        style = CircleStyle.Tonal,
+    ) { tint ->
+        Icon(
+            icon,
+            null,
+            Modifier.size(CircleSize.L.icon).graphicsLayer { translationX = nudge.value * direction * 7.dp.toPx() },
+            tint = tint,
+        )
+    }
+}
+
 @Composable
 private fun ModeToggle(icon: ImageVector, label: String, value: String, active: Boolean, onClick: () -> Unit) {
     CircleToggle(active, label, onClick, stateText = value, haptic = false) { tint ->
@@ -446,37 +498,63 @@ private fun ModeToggle(icon: ImageVector, label: String, value: String, active: 
     }
 }
 
+private val playMorph by lazy { Morph(Shapes.Square, Shapes.Cookie12) }
+
+/**
+ * The play button: a rounded square while stopped that blooms into a scalloped disc, turning
+ * slowly and kicking with the beat, while music plays. An outlined burst turns the other way
+ * behind it; buffering speeds both up.
+ */
 @Composable
-private fun PlayButton(state: PlayerState, size: Dp, onClick: () -> Unit) {
+private fun PlayButton(state: PlayerState, size: Dp, levels: VisualizerLevels, onClick: () -> Unit) {
     val colors = Slate.colors
-    val spin = if (state.isBuffering && !LocalReduceMotion.current) {
-        rememberInfiniteTransition(label = "buffer").animateFloat(
-            0f,
-            360f,
-            infiniteRepeatable(tween(2400, easing = LinearEasing), TweenRepeat.Restart),
-            label = "angle",
-        )
-    } else null
-    Box(Modifier.size(size + 12.dp), contentAlignment = Alignment.Center) {
-        if (state.isBuffering) {
-            Canvas(Modifier.fillMaxSize().graphicsLayer { rotationZ = spin?.value ?: 0f }) {
-                val stroke = 2.dp.toPx()
-                drawCircle(
-                    colors.accent,
-                    radius = this.size.minDimension / 2 - stroke,
-                    style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 5.dp.toPx()))),
-                )
-            }
+    val still = LocalReduceMotion.current
+    // A rebuffer (after a seek, say) is still playing as far as the listener is concerned.
+    val going = state.isPlaying || state.isBuffering
+    val bloom = animateFloatAsState(if (going) 1f else 0f, Motion.springy(), label = "playBloom")
+    val angle = remember { mutableFloatStateOf(0f) }
+    val speed = if (state.isBuffering) 150f else if (state.isPlaying) 26f else 0f
+    LaunchedEffect(speed, still) {
+        if (speed == 0f || still) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            angle.floatValue = (angle.floatValue + (now - last) / 1e9f * speed) % 360f
+            last = now
         }
-        // A rebuffer (after a seek, say) is still playing as far as the listener is concerned.
-        val going = state.isPlaying || state.isBuffering
-        CircleButtonFrame(
-            if (going) "Pause" else "Play",
-            onClick,
-            size,
-            style = CircleStyle.Filled,
-            haptic = false,
-        ) { tint -> PlayPauseIcon(going, tint, size = 38.dp) }
+    }
+    val source = remember { MutableInteractionSource() }
+    val fill = remember { Path() }
+    val ring = remember { Path() }
+    Box(
+        Modifier
+            .size(size + 22.dp)
+            .clickable(source, indication = null, role = Role.Button) { onClick() }
+            .semantics { contentDescription = if (going) "Pause" else "Play" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val outline = if (state.isBuffering) colors.accent else colors.hairlineStrong
+            drawPolygon(Shapes.Sunny, outline, ring, -angle.floatValue * 0.7f, Stroke(1.5.dp.toPx()), alpha = 0.4f + 0.6f * bloom.value.coerceIn(0f, 1f))
+        }
+        Box(
+            Modifier
+                .size(size)
+                .pressScale(source, 0.88f)
+                .graphicsLayer {
+                    levels.frame
+                    val kick = 1f + levels.pulse * 0.07f * bloom.value.coerceIn(0f, 1f)
+                    scaleX = kick
+                    scaleY = kick
+                }
+                .drawBehind {
+                    val p = bloom.value.coerceIn(0f, 1f)
+                    morphPath(playMorph, p, this.size, angle.floatValue * p, fill)
+                    drawPath(fill, colors.accent)
+                }
+                .indication(source, LocalIndication.current),
+            contentAlignment = Alignment.Center,
+        ) { PlayPauseIcon(going, colors.onAccent, size = 38.dp) }
     }
 }
 

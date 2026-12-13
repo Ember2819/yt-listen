@@ -139,6 +139,7 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.palette.ktx)
     implementation(libs.reorderable)
+    implementation(libs.graphics.shapes)
 
     implementation(libs.newpipe.extractor)
     implementation(libs.okhttp)

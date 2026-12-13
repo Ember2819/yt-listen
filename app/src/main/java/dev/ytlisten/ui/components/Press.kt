@@ -12,6 +12,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Shape
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
 
@@ -46,4 +50,28 @@ fun Modifier.tappable(
         onLongClick = onLongClick,
         onClick = onClick,
     )
+}
+
+/**
+ * The expressive press: a round control squares off under the finger and springs back round on
+ * release. [restPercent] and [pressedPercent] are corner sizes as a percentage of the short side
+ * (50 is fully round). [selected] holds it at [selectedPercent], the way a toggled button reads.
+ */
+@Composable
+fun rememberMorphShape(
+    source: InteractionSource,
+    restPercent: Float = 50f,
+    pressedPercent: Float = 30f,
+    selected: Boolean = false,
+    selectedPercent: Float = 32f,
+): Shape {
+    val pressed by source.collectIsPressedAsState()
+    val still = LocalReduceMotion.current
+    val target = when {
+        pressed && !still -> pressedPercent
+        selected -> selectedPercent
+        else -> restPercent
+    }
+    val percent by animateFloatAsState(target, if (pressed) Motion.press() else Motion.springy(), label = "morph")
+    return RoundedCornerShape(CornerSize(percent.coerceIn(0f, 50f)))
 }

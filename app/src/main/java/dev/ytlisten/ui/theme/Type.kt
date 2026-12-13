@@ -24,8 +24,11 @@ private fun variable(res: Int, weight: Int) = Font(
 val Geist = FontFamily(
     variable(R.font.geist, 400),
     variable(R.font.geist, 500),
+    variable(R.font.geist, 550),
     variable(R.font.geist, 600),
+    variable(R.font.geist, 650),
     variable(R.font.geist, 700),
+    variable(R.font.geist, 800),
 )
 
 /** Geist Mono for durations, counters and small caps labels. */
@@ -57,13 +60,13 @@ private fun mono(size: Int, line: Int, weight: Int, tracking: Float = 0f) = Text
 
 @Immutable
 data class SlateType(
-    val display: TextStyle = sans(32, 38, 600, -0.03f),
-    val headline: TextStyle = sans(22, 28, 600, -0.02f),
-    val title: TextStyle = sans(17, 23, 500, -0.01f),
+    val display: TextStyle = sans(36, 42, 700, -0.04f),
+    val headline: TextStyle = sans(23, 29, 650, -0.025f),
+    val title: TextStyle = sans(18, 24, 600, -0.015f),
     val body: TextStyle = sans(15, 21, 400),
-    val bodyStrong: TextStyle = sans(15, 20, 500, -0.005f),
+    val bodyStrong: TextStyle = sans(15, 20, 550, -0.01f),
     val small: TextStyle = sans(13, 18, 400),
-    val button: TextStyle = sans(14, 18, 500),
+    val button: TextStyle = sans(14, 18, 600, 0.005f),
     /** Section labels. Always rendered upper-case. */
     val overline: TextStyle = mono(11, 14, 500, 0.12f),
     val mono: TextStyle = mono(12, 16, 400),

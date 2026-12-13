@@ -1,5 +1,8 @@
 package dev.ytlisten.ui
 
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -76,16 +79,25 @@ fun ListenNavHost(controller: NavHostController, modifier: Modifier = Modifier) 
         controller,
         startDestination = HomeRoute,
         modifier = modifier,
-        // Tabs cross-fade; pushed screens slide a short way over what they cover.
+        // Tabs rise and settle into place; pushed screens slide in over what they cover, which
+        // recedes a little, and slide back out on the way back.
         enterTransition = {
-            if (pushed(targetState.destination)) fadeIn(tween(220)) + slideInHorizontally(Motion.gentle()) { it / 6 }
-            else fadeIn(tween(200, delayMillis = 40))
+            if (pushed(targetState.destination)) {
+                fadeIn(tween(200)) + slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 380f)) { it / 3 }
+            } else {
+                fadeIn(tween(220, delayMillis = 40)) +
+                    scaleIn(spring(dampingRatio = 0.75f, stiffness = 420f), initialScale = 0.94f) +
+                    slideInVertically(spring(dampingRatio = 0.8f, stiffness = 420f)) { it / 24 }
+            }
         },
-        exitTransition = { fadeOut(tween(if (pushed(targetState.destination)) 180 else 110)) },
-        popEnterTransition = { fadeIn(tween(220)) },
+        exitTransition = {
+            if (pushed(targetState.destination)) fadeOut(tween(200)) + scaleOut(tween(260), targetScale = 0.94f)
+            else fadeOut(tween(110)) + scaleOut(tween(160), targetScale = 1.02f)
+        },
+        popEnterTransition = { fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 380f), initialScale = 0.94f) },
         popExitTransition = {
             if (pushed(initialState.destination)) {
-                fadeOut(tween(200)) + slideOutHorizontally(tween(240)) { it / 6 } + scaleOut(tween(240), targetScale = 0.97f)
+                fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { it / 3 } + scaleOut(tween(260), targetScale = 0.96f)
             } else fadeOut(tween(110))
         },
     ) {

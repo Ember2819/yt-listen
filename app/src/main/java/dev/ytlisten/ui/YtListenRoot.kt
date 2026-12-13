@@ -111,12 +111,15 @@ fun ListenApp(
     onSharedTextConsumed: () -> Unit = {},
     openSettings: Boolean = false,
     onOpenSettingsConsumed: () -> Unit = {},
+    /** Debug/demo only: a route to open first, and whether to open the player over it. */
+    startRoute: Any? = null,
+    startExpanded: Boolean = false,
 ) {
     val settings by remember(deps) { deps.settings.settings }.collectAsStateWithLifecycle(Settings())
     SlateTheme(mode = settings.themeMode, palette = settings.palette, ditherIntensity = settings.ditherIntensity) {
         val app: AppViewModel = viewModel(factory = viewModelFactory { initializer { AppViewModel(deps) } })
         CompositionLocalProvider(LocalDeps provides deps, LocalApp provides app) {
-            Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed)
+            Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, startRoute, startExpanded)
         }
     }
 }
@@ -127,6 +130,8 @@ private fun Shell(
     onSharedTextConsumed: () -> Unit,
     openSettings: Boolean,
     onOpenSettingsConsumed: () -> Unit,
+    startRoute: Any?,
+    startExpanded: Boolean,
 ) {
     val deps = LocalDeps.current
     val app = LocalApp.current
@@ -184,6 +189,21 @@ private fun Shell(
             sheet.collapse()
             nav.openSettings()
             onOpenSettingsConsumed()
+        }
+    }
+
+    LaunchedEffect(graphReady) {
+        if (!graphReady) return@LaunchedEffect
+        when (startRoute) {
+            null, HomeRoute -> Unit
+            SearchRoute -> nav.openSearch()
+            LibraryRoute -> nav.openLibrary(0)
+            SettingsRoute -> nav.openSettings()
+            else -> controller.navigate(startRoute)
+        }
+        if (startExpanded) {
+            delay(400)
+            sheet.expand()
         }
     }
 

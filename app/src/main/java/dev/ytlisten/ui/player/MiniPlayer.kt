@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,17 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalDeps
@@ -45,7 +57,6 @@ import dev.ytlisten.ui.components.CircleSize
 import dev.ytlisten.ui.components.CircleStyle
 import dev.ytlisten.ui.components.PlayPauseIcon
 import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.DitherProgressBar
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 import kotlin.math.abs
@@ -121,29 +132,39 @@ internal fun MiniPlayer(
             }
             Spacer(Modifier.width(6.dp))
             val going = state.isPlaying || state.isBuffering
-            CircleButtonFrame(
-                if (going) "Pause" else "Play",
-                {
-                    haptics.confirm()
-                    player.playPause()
-                },
-                42.dp,
-                style = CircleStyle.Filled,
-                haptic = false,
-            ) { tint -> PlayPauseIcon(going, tint, size = 24.dp) }
+            Box(contentAlignment = Alignment.Center) {
+                // Progress runs round the play button; buffering turns it into a spinning arc.
+                val track = colors.hairlineStrong
+                val accent = colors.accent
+                val spin = if (state.isBuffering && !LocalReduceMotion.current) {
+                    rememberInfiniteTransition(label = "miniBuffer").animateFloat(
+                        0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "miniSpin",
+                    )
+                } else null
+                Canvas(Modifier.size(46.dp)) {
+                    val stroke = 2.5.dp.toPx()
+                    val inset = stroke / 2
+                    val arc = Size(size.width - stroke, size.height - stroke)
+                    drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = Stroke(stroke))
+                    if (spin != null) {
+                        drawArc(accent, spin.value - 90f, 90f, false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                    } else {
+                        val sweep = clock.fraction.coerceIn(0f, 1f) * 360f
+                        if (sweep > 0f) drawArc(accent, -90f, sweep, false, Offset(inset, inset), arc, style = Stroke(stroke, cap = StrokeCap.Round))
+                    }
+                }
+                CircleButtonFrame(
+                    if (going) "Pause" else "Play",
+                    {
+                        haptics.confirm()
+                        player.playPause()
+                    },
+                    36.dp,
+                    style = CircleStyle.Filled,
+                    haptic = false,
+                ) { tint -> PlayPauseIcon(going, tint, size = 22.dp) }
+            }
             CircleIconButton(Icons.Rounded.SkipNext, "Next track", player::next, size = CircleSize.S, iconSize = 26.dp)
         }
-        // Held in from the sides so it clears the card's round corners.
-        DitherProgressBar(
-            { clock.fraction },
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 22.dp, end = 22.dp, bottom = 2.dp)
-                .fillMaxWidth()
-                .clip(CircleShape),
-            trackColor = colors.hairlineStrong,
-            height = 2.dp,
-            indeterminate = state.isBuffering,
-        )
     }
 }

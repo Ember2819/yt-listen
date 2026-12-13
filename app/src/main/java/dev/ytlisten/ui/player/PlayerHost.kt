@@ -45,6 +45,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.graphics.shapes.Morph
+import dev.ytlisten.ui.dither.rememberVisualizer
+import dev.ytlisten.ui.shapes.MorphShape
+import dev.ytlisten.ui.shapes.Shapes
+import dev.ytlisten.ui.theme.LocalDither
+import dev.ytlisten.ui.theme.LocalReduceMotion
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.PlayerState
@@ -66,7 +75,27 @@ import kotlinx.coroutines.flow.map
 val MiniPlayerHeight = 64.dp
 private val MiniArtSize = 44.dp
 private val MiniArtStart = 10.dp
-private val MiniArtRadius = 15.dp
+
+/** Corner radius of [Shapes.Tile] as a fraction of its side. */
+private const val TILE_CORNER = 0.11f
+
+private val artMorph by lazy { Morph(Shapes.Cookie9, Shapes.Tile) }
+
+/** Degrees the mini player's artwork has turned; it turns only while playing. */
+@Composable
+private fun rememberArtSpin(running: Boolean): androidx.compose.runtime.MutableFloatState {
+    val angle = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            angle.floatValue = (angle.floatValue + (now - last) / 1e9f * 22f) % 360f
+            last = now
+        }
+    }
+    return angle
+}
 
 internal enum class PlayerOverlay { None, Queue, Sleep, Speed, Menu }
 
@@ -172,6 +201,7 @@ fun PlayerHost(
         val slot = measured ?: estimate
         val swipe = remember { ArtSwipe() }
         val paused = animateFloatAsState(if (state.isPlaying || state.isBuffering) 1f else 0.93f, Motion.gentle(), label = "artScale")
+        val spin = rememberArtSpin(state.isPlaying && showMini && !LocalReduceMotion.current)
 
         val drag = rememberDraggableState { sheet.dragBy(it) }
         Box(
@@ -212,12 +242,21 @@ fun PlayerHost(
                     drawRect(lerp(colors.raised, colors.bg, (sheet.progress * 2.5f).coerceIn(0f, 1f)))
                 },
             )
+            val live = resting && state.isPlaying && overlay == PlayerOverlay.None
+            val levels = rememberVisualizer(live && !LocalReduceMotion.current)
             if (showFull) {
                 val sample = rememberArtSample(track.thumbnailUrl, track.id)
                 DitherBackdrop(
                     sample,
-                    drifting = resting && state.isPlaying && overlay == PlayerOverlay.None,
+                    drifting = live,
                     modifier = Modifier.graphicsLayer { alpha = ((sheet.progress - 0.05f) * 1.6f).coerceIn(0f, 1f) },
+                    levels = levels,
+                    art = {
+                        val side = slot.width * paused.value
+                        val inset = (slot.width - side) / 2f
+                        Rect(slot.left + inset + swipe.offset, slot.top + inset, slot.left + inset + side + swipe.offset, slot.top + inset + side)
+                    },
+                    artRadius = slot.width * paused.value * TILE_CORNER,
                 )
             }
 
@@ -239,7 +278,8 @@ fun PlayerHost(
                         translationY = lerp((miniHeight - miniSide) / 2f, slot.top + inset, p)
                         alpha = 1f - (abs(swipe.offset) / width).coerceIn(0f, 1f) * p
                         rotationZ = swipe.offset / width * 4f * p
-                        shape = RoundedCornerShape(lerp(MiniArtRadius.toPx(), Radius.xl.toPx(), p) / scale)
+                        // A turning scalloped disc in the mini player that opens into the square tile.
+                        shape = MorphShape(artMorph, p, spin.floatValue * (1f - p))
                         clip = true
                     },
             ) {
@@ -258,6 +298,7 @@ fun PlayerHost(
                     onCollapse = sheet::collapse,
                     overlay = overlay,
                     onOverlay = { overlay = it },
+                    levels = levels,
                     modifier = Modifier.graphicsLayer {
                         val p = sheet.progress
                         alpha = ((p - 0.4f) / 0.6f).coerceIn(0f, 1f)

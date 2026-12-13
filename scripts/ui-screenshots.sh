@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Captures screenshots of the debug build's DemoActivity (sample data, no network) on a running
+# emulator or device. Used by .github/workflows/ui-preview.yml; works locally too:
+#   scripts/ui-screenshots.sh [out-dir] [apk]
+set -uo pipefail
+
+OUT="${1:-screenshots}"
+APK="${2:-app/build/outputs/apk/debug/app-x86_64-debug.apk}"
+PKG=dev.ytlisten.debug
+ACTIVITY="$PKG/dev.ytlisten.debug.DemoActivity"
+mkdir -p "$OUT"
+
+adb install -r -g "$APK"
+# Keep the screen on and the status bar tidy for consistent shots.
+adb shell svc power stayon true || true
+adb shell settings put global sysui_demo_allowed 1 || true
+adb shell am broadcast -a com.android.systemui.demo -e command enter >/dev/null || true
+adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 0941 >/dev/null || true
+adb shell am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false >/dev/null || true
+adb shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false >/dev/null || true
+
+open_screen() {
+  adb shell am force-stop "$PKG"
+  adb shell am start -W -n "$ACTIVITY" "$@" >/dev/null
+}
+
+shot() {
+  adb exec-out screencap -p > "$OUT/$1.png"
+  echo "captured $1"
+}
+
+capture() {
+  local name="$1" wait="$2"; shift 2
+  open_screen "$@"
+  sleep "$wait"
+  shot "$name"
+}
+
+capture 01-home 6 --es screen home
+capture 02-now-playing 7 --es screen player
+sleep 0.35; shot 03-now-playing-beat
+capture 04-library 5 --es screen library
+capture 05-settings 5 --es screen settings
+capture 06-stats 5 --es screen stats
+capture 07-channel 6 --es screen channel
+capture 08-playlist 5 --es screen playlist
+capture 09-empty 5 --es screen empty
+
+# Search: the field takes focus on open; type a query and submit.
+open_screen --es screen search
+sleep 3
+adb shell input text "ambient"
+adb shell input keyevent 66
+sleep 4
+shot 10-search
+
+capture 11-home-light 6 --es screen home --es theme light --es palette MOSS
+capture 12-now-playing-light 7 --es screen player --es theme light --es palette DUNE
+capture 13-settings-plum 5 --es screen settings --es palette PLUM
+
+# A few seconds of the visualizer moving.
+open_screen --es screen player
+sleep 6
+adb shell screenrecord --time-limit 8 --bit-rate 6000000 /sdcard/player.mp4 || true
+adb pull /sdcard/player.mp4 "$OUT/14-now-playing.mp4" >/dev/null 2>&1 || true
+
+ls -l "$OUT"

@@ -77,6 +77,14 @@ import dev.ytlisten.ui.dither.DitherEdge
 import dev.ytlisten.ui.dither.rememberArtSample
 import dev.ytlisten.ui.theme.LocalDither
 import dev.ytlisten.ui.theme.Radius
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.ytlisten.ui.components.drawPolygon
+import dev.ytlisten.ui.components.rememberSpin
+import dev.ytlisten.ui.shapes.Shapes
+import dev.ytlisten.ui.theme.Motion
+import dev.ytlisten.ui.components.SegmentedTabs
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.blackened
 import dev.ytlisten.ui.theme.label
@@ -278,8 +286,18 @@ fun SettingsScreen() {
 
 @Composable
 private fun Group(title: String, content: @Composable () -> Unit) {
+    val colors = Slate.colors
+    val shape = RoundedCornerShape(Radius.xl)
     SectionHeader(title, Modifier.padding(top = 14.dp))
-    content()
+    Column(
+        Modifier
+            .padding(horizontal = 16.dp)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surface)
+            .border(Dp.Hairline, colors.hairline, shape)
+            .padding(vertical = 6.dp),
+    ) { content() }
 }
 
 @Composable
@@ -295,7 +313,7 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
             .heightIn(min = 64.dp)
             .tappable({ toggle(!checked) }, scale = 0.99f, role = Role.Switch)
             .semantics { toggleableState = ToggleableState(checked) }
-            .padding(start = 20.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -330,30 +348,7 @@ private fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trai
 
 @Composable
 private fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    val colors = Slate.colors
-    val shape = CircleShape
-    Row(
-        Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(Dp.Hairline, colors.hairline, shape).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        labels.forEachIndexed { index, label ->
-            val active = index == selected
-            val inner = CircleShape
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .clip(inner)
-                    .background(if (active) colors.high else colors.surface)
-                    .then(if (active) Modifier.border(Dp.Hairline, colors.hairlineStrong, inner) else Modifier)
-                    .tappable({ onSelect(index) }, role = Role.RadioButton)
-                    .semantics { this.selected = active },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label, style = Slate.type.button, color = if (active) colors.text else colors.textTertiary, maxLines = 1)
-            }
-        }
-    }
+    SegmentedTabs(labels, selected, onSelect, inset = 0.dp)
 }
 
 @Composable
@@ -409,7 +404,15 @@ private fun PaletteTile(
                 )
             }
             Spacer(Modifier.weight(1f))
-            if (active) Box(Modifier.size(6.dp).background(swatch.accent, CircleShape))
+            // The chosen palette is marked by a turning, popping shape in its own accent.
+            val pop by animateFloatAsState(if (active) 1f else 0f, Motion.springy(), label = "palettePop")
+            if (pop > 0.01f) {
+                val turn = rememberSpin(active, 40f)
+                val path = remember { androidx.compose.ui.graphics.Path() }
+                Canvas(Modifier.size(18.dp).graphicsLayer { scaleX = pop; scaleY = pop }) {
+                    drawPolygon(Shapes.Sunny, swatch.accent, path, turn.floatValue)
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
         Text(label, style = Slate.type.button, color = swatch.text, maxLines = 1)

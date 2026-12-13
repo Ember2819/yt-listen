@@ -50,6 +50,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
@@ -119,7 +123,7 @@ private fun NavCapsule(selected: Int, onSelect: (Int) -> Unit, width: Dp, modifi
             .height(Dock.NavHeight)
             .clip(CircleShape)
             .background(colors.raised)
-            .border(Dp.Hairline, colors.hairlineStrong, CircleShape)
+            .border(1.dp, colors.hairlineStrong, CircleShape)
             // The gaps between buttons belong to the capsule, not to the list underneath.
             .pointerInput(Unit) { detectTapGestures { } }
             .selectableGroup(),
@@ -159,8 +163,28 @@ private fun NavCapsule(selected: Int, onSelect: (Int) -> Unit, width: Dp, modifi
                     },
             ) {
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    // A newly selected icon pops in with a quarter spin.
+                    val pop = remember { Animatable(1f) }
+                    var seen by remember { mutableStateOf(active) }
+                    LaunchedEffect(active) {
+                        if (active && !seen && !still) {
+                            pop.snapTo(0f)
+                            pop.animateTo(1f, Motion.springy())
+                        }
+                        seen = active
+                    }
                     Box(Modifier.size(Disc), contentAlignment = Alignment.Center) {
-                        Icon(if (active) destination.selectedIcon else destination.icon, null, Modifier.size(22.dp), tint = tint)
+                        Icon(
+                            if (active) destination.selectedIcon else destination.icon,
+                            null,
+                            Modifier.size(22.dp).graphicsLayer {
+                                val p = pop.value
+                                rotationZ = (1f - p) * -90f
+                                scaleX = 0.55f + 0.45f * p
+                                scaleY = 0.55f + 0.45f * p
+                            },
+                            tint = tint,
+                        )
                     }
                     if (active && extra > 0.dp) {
                         Text(
