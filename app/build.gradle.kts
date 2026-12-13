@@ -19,8 +19,8 @@ android {
         targetSdk = 36
         // Release checklist: bump both, then run scripts/release.sh <versionName>. versionCode must always grow;
         // each ABI APK gets versionCode * 10 + ABI index (see androidComponents below).
-        versionCode = 8
-        versionName = "1.1.0"
+        versionCode = 9
+        versionName = "1.2.0"
         // Read by the in-app updater (no key needed for public repos). Empty = user sets it in Settings.
         buildConfigField("String", "DEFAULT_UPDATE_REPO", "\"Ember2819/yt-listen\"")
     }
@@ -139,6 +139,7 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.palette.ktx)
     implementation(libs.reorderable)
+    implementation(libs.graphics.shapes)
 
     implementation(libs.newpipe.extractor)
     implementation(libs.okhttp)

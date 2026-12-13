@@ -20,14 +20,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 
 /**
- * On/off: a round thumb that springs across a capsule and stretches while held. Pass a null
- * [onCheckedChange] when the surrounding row is the control and this only shows its state.
+ * On/off, Material-switch style: a small hollow thumb when off grows into a filled disc carrying a
+ * check when on, and swells further while held. Pass a null [onCheckedChange] when the
+ * surrounding row is the control and this only shows its state.
  */
 @Composable
 fun SlateToggle(
@@ -41,14 +45,15 @@ fun SlateToggle(
     val still = LocalReduceMotion.current
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val travel = animateFloatAsState(if (checked) 1f else 0f, if (still) snap() else Motion.bouncy(), label = "toggle")
-    val stretch = animateFloatAsState(if (pressed && !still) 1f else 0f, Motion.snappy(), label = "stretch")
-    val track by animateColorAsState(if (checked) colors.accent else colors.bg, label = "track")
+    val travel = animateFloatAsState(if (checked) 1f else 0f, if (still) snap() else Motion.springy(), label = "toggle")
+    val held = animateFloatAsState(if (pressed && !still) 1f else 0f, Motion.press(), label = "held")
+    val track by animateColorAsState(if (checked) colors.accent else colors.high, label = "track")
     val line by animateColorAsState(if (checked) colors.accent else colors.hairlineStrong, label = "trackLine")
     val thumb by animateColorAsState(if (checked) colors.onAccent else colors.textTertiary, label = "thumb")
+    val mark = colors.accent
     Box(
         modifier
-            .size(56.dp, MinTouch)
+            .size(60.dp, MinTouch)
             .then(
                 if (onCheckedChange != null) {
                     Modifier.toggleable(checked, source, indication = null, enabled = enabled, role = Role.Switch) {
@@ -59,16 +64,28 @@ fun SlateToggle(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(52.dp, 32.dp)) {
+        Canvas(Modifier.size(54.dp, 32.dp)) {
             val alpha = if (enabled) 1f else 0.4f
             val round = CornerRadius(size.height / 2)
             drawRoundRect(track, cornerRadius = round, alpha = alpha)
-            drawRoundRect(line, Offset(0.5f, 0.5f), Size(size.width - 1f, size.height - 1f), round, Stroke(1f), alpha = alpha)
-            val inset = 4.dp.toPx()
-            val diameter = size.height - inset * 2
-            val width = diameter + 5.dp.toPx() * stretch.value
-            val left = inset + (size.width - inset * 2 - width) * travel.value.coerceIn(-0.06f, 1.06f)
-            drawRoundRect(thumb, Offset(left, inset), Size(width, diameter), CornerRadius(diameter / 2), alpha = alpha)
+            drawRoundRect(line, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f), round, Stroke(2.dp.toPx()), alpha = alpha)
+            val t = travel.value
+            val diameter = (16.dp.toPx() + 8.dp.toPx() * t.coerceIn(0f, 1.1f) + 4.dp.toPx() * held.value)
+            val pad = (size.height - 24.dp.toPx()) / 2f
+            val leftCenter = pad + 12.dp.toPx()
+            val rightCenter = size.width - pad - 12.dp.toPx()
+            val center = Offset(leftCenter + (rightCenter - leftCenter) * t, size.height / 2)
+            drawCircle(thumb, diameter / 2f, center, alpha = alpha)
+            val check = ((t - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            if (check > 0f) {
+                val u = 12.dp.toPx() * (0.6f + 0.4f * check)
+                val path = Path().apply {
+                    moveTo(center.x - u * 0.36f, center.y + u * 0.02f)
+                    lineTo(center.x - u * 0.1f, center.y + u * 0.28f)
+                    lineTo(center.x + u * 0.38f, center.y - u * 0.26f)
+                }
+                drawPath(path, mark, alpha = alpha * check, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
         }
     }
 }

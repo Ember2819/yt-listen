@@ -24,6 +24,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
@@ -61,15 +62,29 @@ private const val BACKDROP_SHADER = """
     uniform float cell;
     uniform float time;
     uniform float amount;
+    uniform float bands[12];
+    uniform float bass;
+    uniform float energy;
+    uniform float pulse;
+    uniform float beatAge;
+    uniform float4 artBox;
+    uniform float artRadius;
+    uniform float reach;
     layout(color) uniform half4 tone0;
     layout(color) uniform half4 tone1;
     layout(color) uniform half4 tone2;
     ${Bayer.AGSL}
+    float roundBox(float2 p, float2 b, float r) {
+        float2 q = abs(p) - b + r;
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
     half4 main(float2 fragCoord) {
         float2 q = floor(fragCoord / cell);
         float2 p = (q + 0.5) * cell;
         float2 uv = p / resolution;
-        float cover = max(resolution.x / artSize.x, resolution.y / artSize.y) * 1.2;
+        // The low end breathes the whole picture: it swells on the kick and settles between.
+        float zoom = 1.0 + bass * 0.07 + pulse * 0.035;
+        float cover = max(resolution.x / artSize.x, resolution.y / artSize.y) * 1.2 * zoom;
         float2 drift = float2(sin(time * 0.13), cos(time * 0.089)) * resolution.x * 0.11;
         float a = sin(time * 0.047) * 0.22;
         float2 d = p - resolution * float2(0.5, 0.38);
@@ -78,22 +93,57 @@ private const val BACKDROP_SHADER = """
         half3 c = art.eval(s).rgb;
         float lum = smoothstep(0.04, 0.82, float(dot(c, half3(0.299, 0.587, 0.114))));
         float fall = 1.0 - smoothstep(0.12, 0.86, uv.y);
-        float v = (0.16 + lum * 0.92) * fall * 1.75;
-        float level = floor(v + bayer8(q));
-        half4 col = level < 0.5 ? tone0 : (level < 1.5 ? tone1 : tone2);
+        float v = (0.16 + lum * 0.92) * fall * 1.75 * (1.0 + pulse * 0.22);
+
+        // The music draws a shape round the artwork: a dithered contour whose bumps follow the
+        // spectrum (bass at the top, treble at the bottom, mirrored), with a calm moat inside it.
+        // Each beat sends a ring outwards. Drawn in whole tones so it reads on any backdrop.
+        float b = bayer8(q);
+        float2 rel = p - artBox.xy;
+        float outside = roundBox(rel, artBox.zw, artRadius);
+        float presence = clamp(energy * 10.0, 0.0, 1.0);
+        float mark = 0.0;
+        if (artBox.z > 0.0 && outside > 0.0 && presence + pulse > 0.001) {
+            float u = abs(atan(rel.x, -rel.y)) / 3.14159265;
+            float f = u * 11.0;
+            float level = 0.0;
+            for (int i = 0; i < 12; i++) {
+                level += bands[i] * max(0.0, 1.0 - abs(f - float(i)));
+            }
+            float edge = reach * (0.14 + 0.86 * level) * presence;
+            if (outside < edge) v *= mix(1.0, 0.35, presence);
+            float line = 1.0 - smoothstep(cell * 0.8, cell * 2.6, abs(outside - edge));
+            mark = max(mark, line * presence);
+            float radius = beatAge * reach * 4.2;
+            float ring = 1.0 - smoothstep(cell * 0.6, cell * 2.2, abs(outside - radius));
+            mark = max(mark, ring * pulse * (1.0 - smoothstep(reach * 0.6, reach * 2.4, radius)));
+        }
+        float tone = floor(v + b);
+        if (mark + b * 0.9 > 1.0) tone = 2.0;
+        half4 col = tone < 0.5 ? tone0 : (tone < 1.5 ? tone1 : tone2);
         return mix(tone0, col, amount);
     }
 """
-
 /**
  * The Now Playing backdrop: artwork blown up and reduced to three slate tones with ordered
- * dithering, drifting slowly. AGSL on API 33+, a CPU-dithered bitmap elsewhere.
+ * dithering, drifting slowly. With [levels] it becomes a visualizer: the picture breathes with
+ * the bass, a halo around the artwork at [art] (backdrop coordinates, corner radius [artRadius])
+ * follows the spectrum, and beats send rings outwards. AGSL on API 33+, a CPU-dithered bitmap
+ * (which only breathes) elsewhere.
  */
 @Composable
-fun DitherBackdrop(sample: ArtSample?, drifting: Boolean, modifier: Modifier = Modifier) {
+fun DitherBackdrop(
+    sample: ArtSample?,
+    drifting: Boolean,
+    modifier: Modifier = Modifier,
+    levels: VisualizerLevels? = null,
+    art: () -> Rect = { Rect.Zero },
+    artRadius: () -> Float = { 0f },
+) {
     val colors = Slate.colors
     val intensity = LocalDither.current
     val time = rememberDriftClock(drifting && intensity > 0f && !LocalReduceMotion.current)
+    val visual = Visual(levels, art, artRadius)
 
     Box(modifier.fillMaxSize().background(colors.bg)) {
         Crossfade(sample, animationSpec = tween(700), label = "backdrop") { current ->
@@ -102,8 +152,8 @@ fun DitherBackdrop(sample: ArtSample?, drifting: Boolean, modifier: Modifier = M
             when {
                 intensity <= 0f -> Box(Modifier.fillMaxSize().background(lerp(colors.bg, tones.tint, 0.22f)))
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
-                    ShaderBackdrop(current, tones, intensity, time)
-                else -> BitmapBackdrop(current, tones, intensity, time)
+                    ShaderBackdrop(current, tones, intensity, time, visual)
+                else -> BitmapBackdrop(current, tones, intensity, time, visual)
             }
         }
     }
@@ -126,10 +176,14 @@ private fun rememberDriftClock(running: Boolean): State<Float> {
     return time
 }
 
+private class Visual(val levels: VisualizerLevels?, val art: () -> Rect, val radius: () -> Float)
+
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun ShaderBackdrop(sample: ArtSample, tones: Tones, intensity: Float, time: State<Float>) {
-    val cell = with(LocalDensity.current) { 2.5.dp.toPx() }.roundToInt().coerceAtLeast(2).toFloat()
+private fun ShaderBackdrop(sample: ArtSample, tones: Tones, intensity: Float, time: State<Float>, visual: Visual) {
+    val density = LocalDensity.current
+    val cell = with(density) { 2.5.dp.toPx() }.roundToInt().coerceAtLeast(2).toFloat()
+    val reach = with(density) { 72.dp.toPx() }
     val shader = remember(sample) {
         RuntimeShader(BACKDROP_SHADER).apply {
             val art = BitmapShader(sample.bitmap, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
@@ -146,17 +200,40 @@ private fun ShaderBackdrop(sample: ArtSample, tones: Tones, intensity: Float, ti
             shader.setColorUniform("tone0", tones.base.toArgb())
             shader.setColorUniform("tone1", tones.mid.toArgb())
             shader.setColorUniform("tone2", tones.tint.toArgb())
+            shader.setFloatUniform("reach", reach)
             val brush = ShaderBrush(shader)
             onDrawBehind {
                 shader.setFloatUniform("time", time.value)
+                val levels = visual.levels
+                if (levels != null) {
+                    levels.frame // read so each update redraws
+                    val box = visual.art()
+                    shader.setFloatUniform("bands", levels.bands)
+                    shader.setFloatUniform("bass", levels.bass)
+                    shader.setFloatUniform("energy", levels.energy)
+                    shader.setFloatUniform("pulse", levels.pulse)
+                    shader.setFloatUniform("beatAge", levels.beatAge.coerceAtMost(10f))
+                    shader.setFloatUniform("artBox", box.center.x, box.center.y, box.width / 2f, box.height / 2f)
+                    shader.setFloatUniform("artRadius", visual.radius())
+                } else {
+                    shader.setFloatUniform("artRadius", 0f)
+                    shader.setFloatUniform("bands", silence)
+                    shader.setFloatUniform("bass", 0f)
+                    shader.setFloatUniform("energy", 0f)
+                    shader.setFloatUniform("pulse", 0f)
+                    shader.setFloatUniform("beatAge", 10f)
+                    shader.setFloatUniform("artBox", 0f, 0f, 0f, 0f)
+                }
                 drawRect(brush)
             }
         },
     ) {}
 }
 
+private val silence = FloatArray(12)
+
 @Composable
-private fun BitmapBackdrop(sample: ArtSample, tones: Tones, intensity: Float, time: State<Float>) {
+private fun BitmapBackdrop(sample: ArtSample, tones: Tones, intensity: Float, time: State<Float>, visual: Visual) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val cell = with(density) { 3.dp.toPx() }.roundToInt().coerceAtLeast(2)
@@ -174,12 +251,21 @@ private fun BitmapBackdrop(sample: ArtSample, tones: Tones, intensity: Float, ti
         Canvas(Modifier.fillMaxSize()) {
             val image = bitmap ?: return@Canvas
             val t = time.value
+            val levels = visual.levels
+            levels?.frame
+            val swell = if (levels != null) 1f + levels.bass * 0.05f + levels.pulse * 0.025f else 1f
             // Drift in whole dither cells so the pattern stays crisp.
             val dx = (sin(t * 0.13f) * margin * 0.9f).roundToInt()
             val dy = (cos(t * 0.089f) * margin * 0.9f).roundToInt()
             val origin = Offset(((dx - margin) * cell).toFloat(), ((dy - margin) * cell).toFloat())
             val extent = Size((image.width * cell).toFloat(), (image.height * cell).toFloat())
-            dst.set(origin.x, origin.y, origin.x + extent.width, origin.y + extent.height)
+            val grow = (swell - 1f) / 2f
+            dst.set(
+                origin.x - extent.width * grow,
+                origin.y - extent.height * grow,
+                origin.x + extent.width * (1f + grow),
+                origin.y + extent.height * (1f + grow),
+            )
             paint.alpha = ((0.35f + 0.65f * intensity) * 255).roundToInt()
             drawIntoCanvas { it.nativeCanvas.drawBitmap(image, null, dst, paint) }
         }

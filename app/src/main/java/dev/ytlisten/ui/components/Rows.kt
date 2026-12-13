@@ -38,6 +38,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.graphics.shapes.Morph
+import dev.ytlisten.ui.shapes.MorphShape
+import dev.ytlisten.ui.shapes.Shapes
+import dev.ytlisten.ui.theme.Motion
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Track
@@ -60,14 +66,16 @@ fun rememberInLibrary(videoId: String): Boolean {
     return saved && videoId !in hidden
 }
 
+private val rowArtMorph by lazy { Morph(Shapes.Square, Shapes.Cookie9) }
+
 @Composable
 fun DurationBadge(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(50))
             .background(Slate.colors.bg.copy(alpha = 0.86f))
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+            .padding(horizontal = 7.dp, vertical = 2.dp),
         style = Slate.type.monoSmall,
         color = Slate.colors.text,
     )
@@ -184,11 +192,21 @@ fun TrackRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SelectionSlot(selectionMode, selected)
-            Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
-                Artwork(track.thumbnailUrl, Modifier.fillMaxSize())
+            // The playing track's artwork blooms into a scalloped disc that turns with the music.
+            val bloom = animateFloatAsState(if (isCurrent) 1f else 0f, Motion.springy(), label = "rowBloom")
+            val turn = rememberSpin(isCurrent && isPlaying, 30f)
+            Box(
+                Modifier.size(52.dp).graphicsLayer {
+                    val p = bloom.value.coerceIn(0f, 1f)
+                    shape = MorphShape(rowArtMorph, p, turn.floatValue * p)
+                    clip = true
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
                 if (isCurrent) {
                     Box(
-                        Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.s)).background(colors.bg.copy(alpha = 0.72f)),
+                        Modifier.fillMaxSize().background(colors.bg.copy(alpha = 0.66f)),
                         contentAlignment = Alignment.Center,
                     ) { Equalizer(isPlaying, Modifier.semantics { contentDescription = "Now playing" }) }
                 }

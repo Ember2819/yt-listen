@@ -1,7 +1,13 @@
 package dev.ytlisten.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
 import android.os.SystemClock
@@ -79,6 +85,7 @@ class PlaybackService : MediaLibraryService() {
     private var consecutiveSkips = 0
     private var restoring: Job? = null
     private var currentFavorite = false
+    private val spectrum = SpectrumTap()
 
     override fun onCreate() {
         super.onCreate()
@@ -96,7 +103,16 @@ class PlaybackService : MediaLibraryService() {
         val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(okHttp))
         val dataSourceFactory = ResolvingDataSource.Factory(upstream, trackResolver)
 
-        exo = ExoPlayer.Builder(this)
+        // Decoded audio passes through the spectrum tap on its way out, for the Now Playing visualizer.
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessorChain(TappedProcessorChain(TeeAudioProcessor(spectrum)))
+                    .build()
+        }
+        exo = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -249,6 +265,10 @@ class PlaybackService : MediaLibraryService() {
     // ---- player events ----
 
     private val listener = object : Player.Listener {
+        override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+            spectrum.speed = playbackParameters.speed
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             countedCurrent = false
             errorRetries = 0
@@ -272,6 +292,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            spectrum.onPlayingChanged(isPlaying)
             if (isPlaying) {
                 consecutiveSkips = 0
                 countPlay()

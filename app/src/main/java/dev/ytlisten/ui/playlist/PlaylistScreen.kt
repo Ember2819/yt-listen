@@ -1,5 +1,7 @@
 package dev.ytlisten.ui.playlist
 
+import dev.ytlisten.ui.components.rememberAppearance
+import dev.ytlisten.ui.components.appear
 import dev.ytlisten.ui.components.CircleStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,6 +108,7 @@ fun PlaylistScreen(playlistId: Long) {
                 CircleIconButton(Icons.Rounded.DeleteOutline, "Delete playlist", { deleting = true }, tint = Slate.colors.textSecondary)
             }
         }
+        val appearance = rememberAppearance()
         LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(listState), listState, PaddingValues(bottom = bottom + 8.dp)) {
             val current = state
             if (current == null || playlist == null) {
@@ -148,7 +151,7 @@ fun PlaylistScreen(playlistId: Long) {
                 }
             }
             items(tracks, key = { it.id }) { track ->
-                SwipeToRemove(onRemove = { model.removeWithUndo(track) }, modifier = Modifier.animateItem()) {
+                SwipeToRemove(onRemove = { model.removeWithUndo(track) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
                     TrackRow(
                         track,
                         onClick = { app.play(tracks, tracks.indexOfFirst { it.id == track.id }) },

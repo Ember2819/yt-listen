@@ -30,12 +30,17 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 
-/** A capsule of segments, sized to their labels, with a plate that slides between them. */
+/**
+ * A connected button group: segments sized to their labels, joined by small gaps. The ends are
+ * round, the joins are tight, and the selected segment springs fully round and fills.
+ */
 @Composable
 fun SegmentedTabs(
     labels: List<String>,
@@ -43,44 +48,41 @@ fun SegmentedTabs(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     badges: Map<Int, Int> = emptyMap(),
+    inset: Dp = 16.dp,
 ) {
     val colors = Slate.colors
     val haptics = rememberHaptics()
     val still = LocalReduceMotion.current
-    val position = animateFloatAsState(selected.toFloat(), if (still) snap() else Motion.snappy(), label = "tab")
     // Longer labels get proportionally more room, so none of them has to shrink.
     val weights = labels.map { it.length + 5f }
+    val height = MinTouch
+    val full = height / 2
+    val join = 8.dp
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp)
-            .height(MinTouch)
-            .clip(CircleShape)
-            .background(colors.surface)
-            .border(Dp.Hairline, colors.hairline, CircleShape)
-            .padding(4.dp)
-            .selectableGroup()
-            .drawBehind {
-                val unit = size.width / weights.sum()
-                val at = position.value.coerceIn(0f, labels.lastIndex.toFloat())
-                val from = at.toInt()
-                val to = (from + 1).coerceAtMost(labels.lastIndex)
-                val t = at - from
-                fun start(i: Int) = weights.take(i).sum() * unit
-                val x = start(from) + (start(to) - start(from)) * t
-                val w = (weights[from] + (weights[to] - weights[from]) * t) * unit
-                val round = CornerRadius(size.height / 2)
-                drawRoundRect(colors.high, Offset(x, 0f), Size(w, size.height), round)
-            },
+            .padding(horizontal = inset, vertical = 4.dp)
+            .height(height)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         labels.forEachIndexed { index, label ->
             val active = index == selected
-            val content by animateColorAsState(if (active) colors.text else colors.textTertiary, label = "tabText")
+            val spec = if (still) snap() else Motion.springy<Dp>()
+            val start by animateDpAsState(if (active || index == 0) full else join, spec, label = "segStart")
+            val end by animateDpAsState(if (active || index == labels.lastIndex) full else join, spec, label = "segEnd")
+            val shape = RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end)
+            val fill by animateColorAsState(if (active) colors.accent else colors.surface, label = "segFill")
+            val line by animateColorAsState(if (active) colors.accent else colors.hairline, label = "segLine")
+            val content by animateColorAsState(if (active) colors.onAccent else colors.textSecondary, label = "tabText")
+            val grow by animateFloatAsState(if (active) 1f else 0f, if (still) snap() else Motion.springy(), label = "segGrow")
             Row(
                 Modifier
-                    .weight(weights[index])
+                    .weight(weights[index] + grow * 2f)
                     .fillMaxHeight()
-                    .clip(CircleShape)
+                    .clip(shape)
+                    .background(fill)
+                    .border(Dp.Hairline, line, shape)
                     .tappable(
                         onClick = {
                             if (!active) haptics.tick()
@@ -93,11 +95,11 @@ fun SegmentedTabs(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(label, style = Slate.type.small, color = content, maxLines = 1, softWrap = false)
+                Text(label, style = Slate.type.button, color = content, maxLines = 1, softWrap = false)
                 val badge = badges[index] ?: 0
                 if (badge > 0) {
-                    Spacer(Modifier.width(4.dp))
-                    Text(badge.toString(), style = Slate.type.monoSmall, color = colors.accent)
+                    Spacer(Modifier.width(5.dp))
+                    Text(badge.toString(), style = Slate.type.monoSmall, color = if (active) colors.onAccent else colors.accent)
                 }
             }
         }

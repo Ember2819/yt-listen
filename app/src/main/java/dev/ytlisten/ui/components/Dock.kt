@@ -57,7 +57,7 @@ object Dock {
     /** Space between the mini player and the nav. */
     val Gap = 8.dp
     val MaxWidth = 520.dp
-    val CardRadius = 24.dp
+    val CardRadius = 32.dp
 
     /** How far the solid backdrop rises above the topmost floating element. */
     val Lip = 8.dp
@@ -109,7 +109,7 @@ class DockScrollState(private val threshold: Float) {
 @Composable
 fun DockedBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val colors = Slate.colors
-    val shape = RoundedCornerShape(Dock.CardRadius + 8.dp)
+    val shape = RoundedCornerShape(Dock.CardRadius)
     Row(
         modifier
             // It is drawn with the screen, beneath the dock's backdrop, so it brings its own,

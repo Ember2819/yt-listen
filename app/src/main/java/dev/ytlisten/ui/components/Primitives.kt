@@ -51,6 +51,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.ytlisten.ui.shapes.Shapes
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.theme.Slate
 
@@ -74,16 +80,27 @@ fun SectionHeader(
     actionLabel: String? = null,
     onAction: () -> Unit = {},
 ) {
+    val colors = Slate.colors
+    val shape = remember(label) { Shapes.mark(label) }
+    val path = remember { androidx.compose.ui.graphics.Path() }
     Row(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 20.dp, end = 8.dp),
+        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Overline(label, Modifier.semantics { heading() }, Slate.colors.textSecondary)
+        // Each section is marked by its own little shape.
+        androidx.compose.foundation.Canvas(Modifier.size(18.dp)) { drawPolygon(shape, colors.accent, path) }
+        Spacer(Modifier.width(12.dp))
+        Text(label, Modifier.semantics { heading() }, style = Slate.type.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (count != null) {
-            Spacer(Modifier.width(10.dp))
-            Overline(count)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                count,
+                Modifier.clip(CircleShape).background(colors.accentWash).padding(horizontal = 8.dp, vertical = 2.dp),
+                style = Slate.type.monoSmall,
+                color = colors.accent,
+            )
         }
-        Box(Modifier.weight(1f).padding(start = 14.dp, end = if (actionLabel == null) 12.dp else 6.dp)) { Hairline() }
+        Spacer(Modifier.weight(1f))
         if (actionLabel != null) {
             PillButton(actionLabel, onAction, style = PillStyle.Ghost, compact = true)
         }
@@ -144,19 +161,34 @@ fun Chip(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val shape = rememberMorphShape(source, pressedPercent = 22f, selected = selected, selectedPercent = 28f)
         Row(
             Modifier
                 .pressScale(source, 0.94f)
-                .height(36.dp)
-                .clip(CircleShape)
+                .height(38.dp)
+                .clip(shape)
                 .background(background)
-                .border(Dp.Hairline, border, CircleShape)
+                .border(Dp.Hairline, border, shape)
                 .indication(source, LocalIndication.current)
+                .animateContentSize(Motion.springy())
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (icon != null) {
-                Icon(icon, null, Modifier.size(16.dp), tint = content)
+            // Selecting a chip springs a check in ahead of its label.
+            val glyph = if (selected) Icons.Rounded.Check else icon
+            if (glyph != null) {
+                val pop by animateFloatAsState(if (selected) 1f else 0f, Motion.springy(), label = "chipCheck")
+                Icon(
+                    glyph,
+                    null,
+                    Modifier.size(16.dp).graphicsLayer {
+                        val s = if (icon == null) pop.coerceAtLeast(0f) else 1f
+                        scaleX = s
+                        scaleY = s
+                        rotationZ = if (selected) (1f - pop) * -90f else 0f
+                    },
+                    tint = content,
+                )
                 Spacer(Modifier.width(6.dp))
             }
             Text(text, style = Slate.type.button, color = content, maxLines = 1)
@@ -179,7 +211,8 @@ fun SlateTextField(
 ) {
     val colors = Slate.colors
     var focused by remember { mutableStateOf(false) }
-    val border by animateColorAsState(if (focused) colors.textTertiary else colors.hairline, label = "fieldBorder")
+    val border by animateColorAsState(if (focused) colors.accent else colors.hairline, label = "fieldBorder")
+    val borderWidth by androidx.compose.animation.core.animateDpAsState(if (focused) 2.dp else Dp.Hairline, Motion.snappy(), label = "fieldBorderWidth")
     val shape = CircleShape
     BasicTextField(
         value = value,
@@ -201,8 +234,8 @@ fun SlateTextField(
                 Modifier
                     .height(height)
                     .clip(shape)
-                    .background(colors.surface)
-                    .border(Dp.Hairline, border, shape)
+                    .background(if (focused) colors.raised else colors.surface)
+                    .border(borderWidth, border, shape)
                     .padding(start = 18.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -56,6 +56,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Path
+import dev.ytlisten.ui.shapes.PolygonShape
+import dev.ytlisten.ui.shapes.Shapes
+import dev.ytlisten.ui.theme.Motion
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Playlist
@@ -94,19 +104,27 @@ fun SheetAction(
         danger -> colors.danger
         else -> colors.text
     }
+    // Every action wears its own soft shape, which gives a springy turn under the finger.
+    val polygon = remember(label) { Shapes.mark(label) }
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val turn by animateFloatAsState(if (pressed) 45f else 0f, Motion.springy(), label = "actionTurn")
+    val path = remember { Path() }
+    val fill = if (danger) colors.danger.copy(alpha = 0.14f) else colors.accentWash
     Row(
         modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .tappable(onClick, enabled = enabled, scale = 0.98f, role = Role.Button)
+            .heightIn(min = 56.dp)
+            .pressScale(source, 0.98f)
+            .clickable(source, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(38.dp).clip(CircleShape).background(colors.raised).border(Dp.Hairline, colors.hairline, CircleShape),
+            Modifier.size(40.dp).drawBehind { drawPolygon(polygon, fill, path, turn) },
             contentAlignment = Alignment.Center,
         ) {
-            val glyph = if (danger) colors.danger else colors.textSecondary
+            val glyph = if (danger) colors.danger else colors.accent
             Icon(icon, null, Modifier.size(19.dp), tint = if (enabled) glyph else glyph.copy(alpha = 0.45f))
         }
         Spacer(Modifier.width(14.dp))
@@ -121,7 +139,7 @@ fun SheetHeader(artwork: String?, title: String, subtitle: String) {
         Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Artwork(artwork, Modifier.size(48.dp))
+        Artwork(artwork, Modifier.size(52.dp), PolygonShape(Shapes.Cookie9))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = Slate.type.bodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis)

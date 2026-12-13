@@ -251,7 +251,14 @@ private fun SheetLayer(
                     },
             ) {
                 Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(40.dp, 4.dp).clip(CircleShape).background(colors.hairlineStrong))
+                    // The handle stretches as the sheet is pulled away.
+                    Box(
+                        Modifier
+                            .size(40.dp, 5.dp)
+                            .graphicsLayer { scaleX = 1f + position.hidden.coerceIn(0f, 1f) * 0.8f }
+                            .clip(CircleShape)
+                            .background(colors.hairlineStrong),
+                    )
                 }
                 content(close)
             }

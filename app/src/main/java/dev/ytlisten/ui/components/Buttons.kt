@@ -115,13 +115,15 @@ fun CircleButtonFrame(
             },
         contentAlignment = Alignment.Center,
     ) {
+        // Toggled buttons square off; every button squares off a little more under the finger.
+        val shape = rememberMorphShape(source, pressedPercent = 28f, selected = active, selectedPercent = 30f)
         Box(
             Modifier
                 .size(diameter)
-                .pressScale(source, 0.88f)
-                .clip(CircleShape)
+                .pressScale(source, 0.9f)
+                .clip(shape)
                 .background(fill)
-                .border(Dp.Hairline, line, CircleShape)
+                .border(if (style == CircleStyle.Outline) 1.5.dp else Dp.Hairline, line, shape)
                 .indication(source, LocalIndication.current),
             contentAlignment = Alignment.Center,
         ) { content(tint) }
@@ -228,21 +230,22 @@ fun PillButton(
         contentAlignment = Alignment.Center,
         propagateMinConstraints = true,
     ) {
+        val shape = rememberMorphShape(source, pressedPercent = 24f)
         Row(
             Modifier
                 .padding(vertical = if (compact) 6.dp else 2.dp)
                 .pressScale(source, 0.96f)
-                .heightIn(min = if (compact) 36.dp else 44.dp)
-                .clip(CircleShape)
+                .heightIn(min = if (compact) 36.dp else 48.dp)
+                .clip(shape)
                 .background(background)
-                .border(Dp.Hairline, line, CircleShape)
+                .border(Dp.Hairline, line, shape)
                 .indication(source, LocalIndication.current)
-                .padding(horizontal = if (compact) 14.dp else 18.dp),
+                .padding(horizontal = if (compact) 16.dp else 22.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (loading) {
-                Equalizer(true, color = tint, size = 14.dp)
+                LoadingIndicator(size = 18.dp, color = tint, description = null)
                 Spacer(Modifier.width(10.dp))
             } else if (icon != null) {
                 Icon(icon, null, Modifier.size(18.dp), tint = tint)

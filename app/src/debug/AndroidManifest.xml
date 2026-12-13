@@ -2,6 +2,11 @@
 <!-- DEBUG ONLY: adb-driven engine probe. Not merged into release builds. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <!-- Sample-data UI for screenshots: see DemoActivity. -->
+        <activity
+            android:name="dev.ytlisten.debug.DemoActivity"
+            android:exported="true"
+            android:theme="@style/Theme.YtListen" />
         <receiver
             android:name="dev.ytlisten.debug.EngineProbeReceiver"
             android:exported="true">

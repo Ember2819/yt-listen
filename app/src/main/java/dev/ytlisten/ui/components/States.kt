@@ -26,6 +26,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxSize
+import dev.ytlisten.ui.shapes.Shapes
 import dev.ytlisten.ui.dither.DitherIllustration
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherSkeleton
@@ -46,8 +48,13 @@ fun EmptyState(
         modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        DitherIllustration(illustration)
-        Spacer(Modifier.height(28.dp))
+        // The illustration sits in two outlined shapes turning opposite ways.
+        Box(Modifier.size(196.dp), contentAlignment = Alignment.Center) {
+            SpinningOutline(Shapes.Cookie12, Modifier.fillMaxSize(), color = Slate.colors.hairlineStrong, periodMs = 30_000)
+            SpinningOutline(Shapes.Clover8, Modifier.size(168.dp), color = Slate.colors.accent.copy(alpha = 0.35f), periodMs = 22_000, reverse = true)
+            DitherIllustration(illustration, size = 120.dp)
+        }
+        Spacer(Modifier.height(22.dp))
         Text(title, style = Slate.type.headline, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(body, Modifier.widthIn(max = 300.dp), style = Slate.type.body, color = Slate.colors.textSecondary, textAlign = TextAlign.Center)
