@@ -95,28 +95,31 @@ private const val BACKDROP_SHADER = """
         float fall = 1.0 - smoothstep(0.12, 0.86, uv.y);
         float v = (0.16 + lum * 0.92) * fall * 1.75 * (1.0 + pulse * 0.22);
 
-        // A halo hugging the artwork, its edge pushed out by the spectrum: bass at the top,
-        // treble at the bottom, mirrored left and right, so it reads as a shape that sings.
+        // The music draws a shape round the artwork: a dithered contour whose bumps follow the
+        // spectrum (bass at the top, treble at the bottom, mirrored), with a calm moat inside it.
+        // Each beat sends a ring outwards. Drawn in whole tones so it reads on any backdrop.
+        float b = bayer8(q);
         float2 rel = p - artBox.xy;
         float outside = roundBox(rel, artBox.zw, artRadius);
-        // Silence leaves no trace: the halo fades in with the music rather than sitting there.
         float presence = clamp(energy * 10.0, 0.0, 1.0);
-        if (artBox.z > 0.0 && outside > 0.0 && presence + pulse > 0.0) {
+        float mark = 0.0;
+        if (artBox.z > 0.0 && outside > 0.0 && presence + pulse > 0.001) {
             float u = abs(atan(rel.x, -rel.y)) / 3.14159265;
             float f = u * 11.0;
             float level = 0.0;
             for (int i = 0; i < 12; i++) {
                 level += bands[i] * max(0.0, 1.0 - abs(f - float(i)));
             }
-            float edge = reach * (0.12 + 0.88 * level);
-            float halo = 1.0 - smoothstep(0.0, edge, outside);
-            v += halo * (0.7 + energy * 1.6) * (0.65 + 0.35 * fall) * presence;
-            // Each beat sends a ring out from the artwork.
-            float radius = beatAge * reach * 5.0;
-            float ring = 1.0 - smoothstep(0.0, reach * 0.26, abs(outside - radius));
-            v += ring * pulse * 1.9;
+            float edge = reach * (0.14 + 0.86 * level) * presence;
+            if (outside < edge) v *= mix(1.0, 0.35, presence);
+            float line = 1.0 - smoothstep(cell * 0.8, cell * 2.6, abs(outside - edge));
+            mark = max(mark, line * presence);
+            float radius = beatAge * reach * 4.2;
+            float ring = 1.0 - smoothstep(cell * 0.6, cell * 2.2, abs(outside - radius));
+            mark = max(mark, ring * pulse * (1.0 - smoothstep(reach * 0.6, reach * 2.4, radius)));
         }
-        float tone = floor(v + bayer8(q));
+        float tone = floor(v + b);
+        if (mark + b * 0.9 > 1.0) tone = 2.0;
         half4 col = tone < 0.5 ? tone0 : (tone < 1.5 ? tone1 : tone2);
         return mix(tone0, col, amount);
     }
@@ -180,7 +183,7 @@ private class Visual(val levels: VisualizerLevels?, val art: () -> Rect, val rad
 private fun ShaderBackdrop(sample: ArtSample, tones: Tones, intensity: Float, time: State<Float>, visual: Visual) {
     val density = LocalDensity.current
     val cell = with(density) { 2.5.dp.toPx() }.roundToInt().coerceAtLeast(2).toFloat()
-    val reach = with(density) { 84.dp.toPx() }
+    val reach = with(density) { 72.dp.toPx() }
     val shader = remember(sample) {
         RuntimeShader(BACKDROP_SHADER).apply {
             val art = BitmapShader(sample.bitmap, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)

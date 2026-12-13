@@ -88,8 +88,8 @@ fun SectionHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Each section is marked by its own little shape.
-        androidx.compose.foundation.Canvas(Modifier.size(14.dp)) { drawPolygon(shape, colors.accent, path) }
-        Spacer(Modifier.width(10.dp))
+        androidx.compose.foundation.Canvas(Modifier.size(18.dp)) { drawPolygon(shape, colors.accent, path) }
+        Spacer(Modifier.width(12.dp))
         Text(label, Modifier.semantics { heading() }, style = Slate.type.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (count != null) {
             Spacer(Modifier.width(8.dp))
