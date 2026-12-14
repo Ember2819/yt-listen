@@ -9,7 +9,7 @@ import android.os.Build
 import android.view.textclassifier.TextClassifier
 import androidx.core.content.FileProvider
 import dev.ytlisten.core.Track
-import dev.ytlisten.extract.SpotifyLinks
+import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.YouTubeLinks
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -24,8 +24,11 @@ private val youtubeUrl = Regex(
 fun findYouTubeLink(text: String?): String? =
     text?.let { youtubeUrl.find(it)?.value?.trimEnd('.', ',', ')', ']') }
 
-/** The first link inside arbitrary text that Listen can open: YouTube, or Spotify (matched to YouTube). */
-fun findSupportedLink(text: String?): String? = findYouTubeLink(text) ?: SpotifyLinks.find(text)
+/**
+ * The first link inside arbitrary text that Listen can open: YouTube, or a Spotify, SoundCloud or Pandora link
+ * whose songs are matched to YouTube.
+ */
+fun findSupportedLink(text: String?): String? = findYouTubeLink(text) ?: MusicLinks.find(text)
 
 /** Remembers links this app put on the clipboard so we never offer them back to the user. */
 object ClipboardMemory {
@@ -45,7 +48,7 @@ object ClipboardMemory {
     }
 
     /**
-     * A YouTube or Spotify link currently on the clipboard. The content is only read once per clip, and on
+     * A YouTube, Spotify, SoundCloud or Pandora link currently on the clipboard. The content is only read once per clip, and on
      * Android 12+ only when the system already classified it as containing a URL, so we do not
      * trigger the "pasted from clipboard" notice for unrelated text.
      */

@@ -19,7 +19,7 @@
 ## Features
 
 - Search YouTube videos and channels, and follow channels in your library
-- Open Spotify songs, albums, playlists and artists: each song is found on YouTube, so you can play it or save it offline
+- Open Spotify, SoundCloud and Pandora links (songs, albums, playlists and artists) shared to the app, pasted or copied to the clipboard: each song is found on YouTube, so you can play it or save it offline. Search itself only searches YouTube
 - Downloads audio to your device for offline playback
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer
@@ -44,7 +44,7 @@ The debug build installs as a separate app (`dev.ytlisten.debug`) next to a rele
 
 ## Disclaimer
 
-Listen is not affiliated with or endorsed by YouTube, Google or Spotify. It never downloads audio from Spotify: it reads a Spotify link's song titles and plays matching uploads from YouTube. Use it only for content you have the right to download.
+Listen is not affiliated with or endorsed by YouTube, Google, Spotify, SoundCloud or Pandora. It never streams or downloads audio from Spotify, SoundCloud or Pandora: it reads a link's song titles and plays matching uploads from YouTube. Use it only for content you have the right to download.
 
 ## License
 

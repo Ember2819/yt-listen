@@ -258,7 +258,7 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
                 EmptyState(
                     Illustration.Search,
                     "Find something to hear",
-                    "Search channels and videos, or paste a YouTube or Spotify link. Tap the plus to keep the audio on this device.",
+                    "Search YouTube channels and videos, or paste a YouTube, Spotify, SoundCloud or Pandora link. Tap the plus to keep the audio on this device.",
                     Modifier.padding(top = 20.dp),
                 )
             }

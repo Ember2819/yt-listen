@@ -8,12 +8,12 @@ import androidx.lifecycle.viewModelScope
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.SearchItem
-import dev.ytlisten.core.SpotifyKind
-import dev.ytlisten.core.SpotifyMatches
+import dev.ytlisten.core.MusicLinkKind
+import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
-import dev.ytlisten.extract.SpotifyException
-import dev.ytlisten.extract.SpotifyLinks
+import dev.ytlisten.extract.MusicLinkException
+import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.YouTubeLinks
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -40,7 +40,7 @@ data class UiMessage(
 sealed interface LinkState {
     data object Idle : LinkState
     data class Resolving(val text: String) : LinkState
-    /** [note] says where the item came from when that isn't obvious (a Spotify song matched on YouTube). */
+    /** [note] says where the item came from when that isn't obvious (a Spotify, SoundCloud or Pandora song matched on YouTube). */
     data class Found(val item: SearchItem, val note: String? = null) : LinkState
     /** Several videos shared together (a playlist or a batch of tracks), in order. */
     data class FoundCollection(val name: String?, val items: List<VideoItem>, val note: String? = null) : LinkState
@@ -232,8 +232,8 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
         linkJob?.cancel()
         linkJob = viewModelScope.launch {
             val collection = YouTubeLinks.collection(text)
-            if (findYouTubeLink(text) == null && SpotifyLinks.find(text) != null) {
-                openSpotify(text)
+            if (findYouTubeLink(text) == null && MusicLinks.find(text) != null) {
+                openMusicLink(text)
             } else if (collection != null) {
                 link.value = LinkState.Resolving(plural(collection.ids.size, "track"))
                 attempt { deps.search.resolveVideos(collection.ids) }.fold(
@@ -257,36 +257,41 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
         }
     }
 
-    /** Spotify audio is DRM-protected: find each of the link's songs on YouTube and offer those instead. */
-    private suspend fun openSpotify(text: String) {
-        val target = SpotifyLinks.find(text) ?: text.trim()
+    /**
+     * A Spotify, SoundCloud or Pandora link: find each of its songs on YouTube and offer those instead. Listen only
+     * plays and downloads from YouTube, so nothing is streamed from the other service.
+     */
+    private suspend fun openMusicLink(text: String) {
+        val target = MusicLinks.find(text) ?: text.trim()
         link.value = LinkState.Resolving(target)
         val job = currentCoroutineContext().job
         attempt {
-            deps.search.resolveSpotify(text) { done, total ->
+            deps.search.resolveMusicLink(text) { done, total ->
                 // Progress arrives from worker threads; once this link is dismissed or replaced, it must not reopen the sheet.
                 if (total > 1) link.update {
                     if (job.isActive && it is LinkState.Resolving) LinkState.Resolving("Finding songs on YouTube \u00b7 $done of $total") else it
                 }
             }
         }.fold(
-            onSuccess = { found -> link.value = found?.let(::spotifyState) ?: LinkState.Failed(target, "That doesn't look like a Spotify link.", false) },
+            onSuccess = { found -> link.value = found?.let(::musicLinkState) ?: LinkState.Failed(target, "Listen can't open that link.", false) },
             onFailure = {
-                link.value = if (it is SpotifyException) LinkState.Failed(target, it.message.orEmpty(), false)
+                link.value = if (it is MusicLinkException) LinkState.Failed(target, it.message.orEmpty(), false)
                 else LinkState.Failed(target, friendlyError(it), true)
             },
         )
     }
 
-    private fun spotifyState(found: SpotifyMatches): LinkState =
-        if (found.kind == SpotifyKind.TRACK) {
-            LinkState.Found(SearchItem.Video(found.items.first()), "Matched from Spotify")
+    private fun musicLinkState(found: MusicLinkMatches): LinkState {
+        val from = found.service.label
+        return if (found.kind == MusicLinkKind.TRACK) {
+            LinkState.Found(SearchItem.Video(found.items.first()), "Matched from $from")
         } else {
             val missing = found.total - found.items.size
-            val note = if (missing > 0) "Found ${found.items.size} of ${found.total} Spotify songs on YouTube"
-            else "Matched from Spotify"
+            val note = if (missing > 0) "Found ${found.items.size} of ${found.total} $from songs on YouTube"
+            else "Matched from $from"
             LinkState.FoundCollection(found.name, found.items, note)
         }
+    }
 
     fun dismissLink() {
         linkJob?.cancel()

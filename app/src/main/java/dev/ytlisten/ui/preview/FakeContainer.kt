@@ -22,11 +22,11 @@ import dev.ytlisten.core.SearchRepository
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.SortOrder
-import dev.ytlisten.core.SpotifyKind
-import dev.ytlisten.core.SpotifyMatches
+import dev.ytlisten.core.MusicLinkKind
+import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
-import dev.ytlisten.extract.SpotifyLinks
+import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.common.findYouTubeLink
@@ -127,17 +127,20 @@ class FakeSearchRepository(
         return ids.mapIndexed { i, id -> videos[i % videos.size].copy(id = id) }
     }
 
-    override suspend fun resolveSpotify(text: String, onProgress: (done: Int, total: Int) -> Unit): SpotifyMatches? {
-        val ref = SpotifyLinks.parse(text) ?: return null
-        if (ref.kind == SpotifyKind.TRACK) {
+    override suspend fun resolveMusicLink(text: String, onProgress: (done: Int, total: Int) -> Unit): MusicLinkMatches? {
+        val (service, link) = MusicLinks.findWithService(text) ?: return null
+        // Previews only need to tell one song from a list: a link with a song-like path is one song.
+        val single = Regex("""(?i)/track/|spotify:track:|/TR[A-Za-z0-9]{6,}""").containsMatchIn(link) ||
+            Regex("""(?i)soundcloud\.com/[^/\s]+/(?!sets/)[^/\s]+""").containsMatchIn(link)
+        if (single) {
             delay(latency)
-            return SpotifyMatches(ref.kind, videos[1].title, listOf(videos[1]), 1)
+            return MusicLinkMatches(service, MusicLinkKind.TRACK, videos[1].title, listOf(videos[1]), 1)
         }
         val total = 12
         repeat(total) { onProgress(it, total); delay(latency / 6) }
         onProgress(total, total)
         val found = (0 until total - 1).map { videos[it % videos.size].copy(id = "spotify-$it") }
-        return SpotifyMatches(ref.kind, "Late night drive", found, total)
+        return MusicLinkMatches(service, MusicLinkKind.PLAYLIST, "Late night drive", found, total)
     }
 }
 

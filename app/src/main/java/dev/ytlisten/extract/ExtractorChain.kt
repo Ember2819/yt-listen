@@ -8,8 +8,9 @@ import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.SearchRepository
 import dev.ytlisten.core.SettingsRepository
-import dev.ytlisten.core.SpotifyKind
-import dev.ytlisten.core.SpotifyMatches
+import dev.ytlisten.core.MusicLinkKind
+import dev.ytlisten.core.MusicLinkMatches
+import dev.ytlisten.core.MusicService
 import dev.ytlisten.core.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -117,7 +118,8 @@ class ChainSearchRepository(
     private val piped: PipedBackend,
     private val invidious: InvidiousBackend,
     private val resolver: StreamResolver,
-    private val spotify: SpotifyClient = SpotifyClient(),
+    /** Where music links' song lists are read from. Their songs are only ever searched for on YouTube. */
+    private val musicSources: List<MusicLinkSource> = listOf(SpotifyClient(), SoundCloudClient(), PandoraClient()),
 ) : SearchRepository {
     private val searchBackends: List<SearchBackend> = listOf(newPipe, piped, invidious)
     private val channelBackends: List<ChannelBackend> = listOf(newPipe, piped, invidious)
@@ -226,14 +228,15 @@ class ChainSearchRepository(
         }.awaitAll().filterNotNull()
     }
 
-    /** Spotify songs already matched this session, so a retry or a second share of the same list is instant. */
-    private val spotifyMatches = ConcurrentHashMap<SpotifyTrack, VideoItem>()
+    /** Songs from music links already matched this session, so a retry or a second share of the same list is instant. */
+    private val trackMatches = ConcurrentHashMap<MusicTrack, VideoItem>()
 
-    override suspend fun resolveSpotify(text: String, onProgress: (done: Int, total: Int) -> Unit): SpotifyMatches? {
-        val ref = SpotifyLinks.parse(text) ?: SpotifyLinks.shortLink(text)?.let { spotify.expand(it) } ?: return null
-        val entity = spotify.fetch(ref)
+    override suspend fun resolveMusicLink(text: String, onProgress: (done: Int, total: Int) -> Unit): MusicLinkMatches? {
+        val (service, link) = MusicLinks.findWithService(text) ?: return null
+        val source = musicSources.first { it.service == service }
+        val entity = source.fetch(link)
         val songs = entity.tracks
-        if (songs.isEmpty()) throw SpotifyException("That ${ref.kind.name.lowercase()} has no songs Listen can look up.")
+        if (songs.isEmpty()) throw MusicLinkException("That ${source.service.label} ${entity.kind.noun} has no songs Listen can look up.")
         onProgress(0, songs.size)
         val done = AtomicInteger()
         val failures = java.util.Collections.synchronizedList(ArrayList<Pair<String, Throwable>>())
@@ -250,21 +253,25 @@ class ChainSearchRepository(
         val items = matched.filterNotNull().distinctBy { it.id }
         if (items.isEmpty()) {
             // Every lookup failed outright: that's a connection problem, not a song YouTube lacks.
-            if (failures.size >= songs.size) throw Chain.failed("Spotify match", failures.take(4))
-            val what = if (ref.kind == SpotifyKind.TRACK) "\u201c${songs[0].title}\u201d" else "any of these songs"
-            throw SpotifyException("Couldn't find $what on YouTube.")
+            if (failures.size >= songs.size) throw Chain.failed("${source.service.label} match", failures.take(4))
+            val what = if (entity.kind == MusicLinkKind.TRACK) "\u201c${songs[0].title}\u201d" else "any of these songs"
+            throw MusicLinkException("Couldn't find $what on YouTube.")
         }
-        val name = if (ref.kind == SpotifyKind.ARTIST) "${entity.name} \u00b7 Top tracks" else entity.name
-        return SpotifyMatches(ref.kind, name, items, songs.size)
+        val name = when {
+            entity.kind != MusicLinkKind.ARTIST -> entity.name
+            source.service == MusicService.SOUNDCLOUD -> "${entity.name} \u00b7 Latest tracks"
+            else -> "${entity.name} \u00b7 Top tracks"
+        }
+        return MusicLinkMatches(source.service, entity.kind, name, items, songs.size)
     }
 
     /**
      * Looks [song] up on YouTube Music's song search first (album audio, exact lengths), then on the regular
      * video search through the backend chain. Null when nothing close enough turned up.
      */
-    private suspend fun matchSong(song: SpotifyTrack, failures: MutableList<Pair<String, Throwable>>): VideoItem? {
-        spotifyMatches[song]?.let { return it }
-        val query = SpotifyMatcher.query(song)
+    private suspend fun matchSong(song: MusicTrack, failures: MutableList<Pair<String, Throwable>>): VideoItem? {
+        trackMatches[song]?.let { return it }
+        val query = TrackMatcher.query(song)
         var lookedUp = false
         val songs = try {
             withTimeout(20_000L) { newPipe.musicSongs(query) }.also { lookedUp = true }
@@ -275,7 +282,7 @@ class ChainSearchRepository(
             Log.i("ExtractorChain", "YouTube Music search failed for \"$query\": ${e.message}")
             emptyList()
         }
-        val best = SpotifyMatcher.best(song, songs) ?: run {
+        val best = TrackMatcher.best(song, songs) ?: run {
             val videos = try {
                 Chain.firstSuccess("search", searchBackends, ::timeout) { it.search(query, SearchFilter.VIDEOS, null) }
                     .first.items.mapNotNull { (it as? SearchItem.Video)?.video }.also { lookedUp = true }
@@ -285,9 +292,9 @@ class ChainSearchRepository(
                 if (!lookedUp) failures += "search" to e
                 emptyList()
             }
-            SpotifyMatcher.best(song, songs + videos)
+            TrackMatcher.best(song, songs + videos)
         }
-        if (best != null) spotifyMatches[song] = best
+        if (best != null) trackMatches[song] = best
         return best
     }
 

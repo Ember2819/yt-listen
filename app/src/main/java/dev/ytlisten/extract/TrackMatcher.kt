@@ -5,15 +5,16 @@ import java.text.Normalizer
 import kotlin.math.abs
 
 /**
- * Picks the YouTube upload that is the same recording as a Spotify song. Pure functions, no network.
+ * Picks the YouTube upload that is the same recording as a song from a music link (Spotify, SoundCloud, Pandora).
+ * Pure functions, no network.
  *
  * A candidate must carry the song's main title (the part before any " - " or bracket) and most of the rest, and
  * either name one of its artists or run within a few
  * seconds of the song's length. Among those, the best has the closest length, credits the artist (ideally as
  * the uploading channel, like YouTube Music's "Artist - Topic" uploads) and adds nothing the song doesn't
- * have: a "live", "cover" or "sped up" upload only wins when the Spotify title says so too.
+ * have: a "live", "cover" or "sped up" upload only wins when the song's own title says so too.
  */
-object SpotifyMatcher {
+object TrackMatcher {
     /** Below this a candidate is more likely a different song than the right one. */
     const val MIN_SCORE = 50.0
 
@@ -48,7 +49,7 @@ object SpotifyMatcher {
     fun mainTitle(title: String): String = coreTitle(title).replace(SUBTITLE, "").trim().ifEmpty { coreTitle(title) }
 
     /** What to type into a search box to find [track]. */
-    fun query(track: SpotifyTrack): String =
+    fun query(track: MusicTrack): String =
         (track.artists.take(2) + coreTitle(track.title)).joinToString(" ")
 
     fun tokens(text: String): Set<String> =
@@ -62,7 +63,7 @@ object SpotifyMatcher {
     private fun compact(text: String) = tokens(text.replace(CHANNEL_SUFFIX, "")).joinToString("")
 
     /** How well [video] matches [track], or null when it can't be the same recording. */
-    fun score(track: SpotifyTrack, video: VideoItem): Double? {
+    fun score(track: MusicTrack, video: VideoItem): Double? {
         if (video.isLive) return null
         val songWords = tokens(track.title)
         val core = tokens(coreTitle(track.title)).ifEmpty { songWords }
@@ -106,7 +107,7 @@ object SpotifyMatcher {
     }
 
     /** The best of [candidates] for [track], if any is good enough. */
-    fun best(track: SpotifyTrack, candidates: List<VideoItem>): VideoItem? =
+    fun best(track: MusicTrack, candidates: List<VideoItem>): VideoItem? =
         candidates.asSequence()
             .mapNotNull { v -> score(track, v)?.let { v to it } }
             .filter { it.second >= MIN_SCORE }

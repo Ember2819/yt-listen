@@ -38,16 +38,20 @@ sealed interface SearchItem {
 
 enum class SearchFilter { ALL, VIDEOS, CHANNELS }
 
-/** What a Spotify link points to. ARTIST means the artist's top tracks. */
-enum class SpotifyKind { TRACK, ALBUM, PLAYLIST, ARTIST }
+/** Music services whose links Listen opens by finding each song on YouTube. Nothing is played from them. */
+enum class MusicService(val label: String) { SPOTIFY("Spotify"), SOUNDCLOUD("SoundCloud"), PANDORA("Pandora") }
+
+/** What a music link points to. ARTIST means the artist's top (or, on SoundCloud, latest) tracks. */
+enum class MusicLinkKind { TRACK, ALBUM, PLAYLIST, ARTIST }
 
 /**
- * The songs of a Spotify link, each matched to a YouTube upload of the same recording (Spotify's own audio is
- * DRM-protected, so it is never downloaded). [items] keeps Spotify's order; [total] counts the songs Spotify
- * listed, so `total - items.size` were not found on YouTube.
+ * The songs of a music link (Spotify, SoundCloud, Pandora), each matched to a YouTube upload of the same
+ * recording; audio is only ever streamed and downloaded from YouTube. [items] keeps the service's order;
+ * [total] counts the songs the service listed, so `total - items.size` were not found on YouTube.
  */
-data class SpotifyMatches(
-    val kind: SpotifyKind,
+data class MusicLinkMatches(
+    val service: MusicService,
+    val kind: MusicLinkKind,
     val name: String,
     val items: List<VideoItem>,
     val total: Int,

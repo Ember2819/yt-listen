@@ -25,14 +25,24 @@ resolves an audio stream through the extractor fallback chain, downloads it to a
 `player` is a facade over a Media3 `MediaController` connected to `PlaybackService` (MediaSessionService), so
 playback survives screen-off and shows the native media notification / lockscreen / quick-settings player.
 
-## Spotify links
-Spotify's audio is DRM-protected, so Listen never downloads it. `extract/Spotify.kt` reads a link's song list
-(title, artists, length) from Spotify's public embed page (`open.spotify.com/embed/<kind>/<id>`, no login or key;
-playlists list at most their first 100 songs, artists their top 10). `SearchRepository.resolveSpotify` then looks
-each song up on YouTube Music's song search, falling back to the regular video search, and `extract/SpotifyMatcher.kt`
-picks the upload of the same recording (title, artist, length within seconds; no unasked-for live/cover/sped-up
-versions). The matches are ordinary `VideoItem`s, so the shared-link sheet, library, downloads and player treat them
-like any YouTube video.
+## Spotify, SoundCloud and Pandora links
+Listen only plays, downloads and searches YouTube. A link from another music service is read for its song list
+(title, artists, length) and each song is found on YouTube; nothing is streamed from, or searched on, the other
+service. `extract/MusicLinks.kt` finds the first such link in a piece of text (`MusicLinks.find`, used by the
+clipboard banner, the share sheet and the search box), and one `MusicLinkSource` per service reads it, with no
+login or key:
+
+- `extract/Spotify.kt`: Spotify's public embed page (`open.spotify.com/embed/<kind>/<id>`). Playlists list at most
+  their first 100 songs, artists their top 10. Spotify's audio is DRM-protected.
+- `extract/SoundCloud.kt`: NewPipeExtractor's SoundCloud service, for metadata only. Sets read up to 100 songs, an
+  artist page their 20 newest uploads. Uploads titled "Artist - Title" are split into artist and title.
+- `extract/Pandora.kt`: the catalog data (`window._store`) in Pandora's public song, album, artist and playlist
+  pages. Stations are radio, not lists, so they aren't read. Pandora only serves listeners in the US.
+
+`SearchRepository.resolveMusicLink` then looks each song up on YouTube Music's song search, falling back to the
+regular YouTube video search, and `extract/TrackMatcher.kt` picks the upload of the same recording (title, artist,
+length within seconds; no unasked-for live/cover/sped-up versions). The matches are ordinary `VideoItem`s, so the
+shared-link sheet, library, downloads and player treat them like any YouTube video.
 
 ## Updates & releases
 `update/` implements `UpdateManager` against GitHub Releases of a public repo set in Settings (no API key).
