@@ -82,6 +82,8 @@ fun SharedLinkSheet() {
                 state,
                 transitionSpec = { (fadeIn(tween(220)) togetherWith fadeOut(tween(90))) using SizeTransform { _, _ -> Motion.gentle() } },
                 label = "link",
+                // Animate between kinds of content only: progress updates while resolving just change the text.
+                contentKey = { it::class },
             ) { shown ->
                 when (shown) {
                     LinkState.Idle -> Box(Modifier.fillMaxWidth().height(1.dp))
@@ -92,10 +94,10 @@ fun SharedLinkSheet() {
                         title = "Couldn't open that link",
                     )
                     is LinkState.Found -> when (val item = shown.item) {
-                        is SearchItem.Video -> FoundVideo(item.video, close)
+                        is SearchItem.Video -> FoundVideo(item.video, shown.note, close)
                         is SearchItem.Channel -> FoundChannel(item.channel, close)
                     }
-                    is LinkState.FoundCollection -> FoundCollection(shown.name, shown.items, close)
+                    is LinkState.FoundCollection -> FoundCollection(shown.name, shown.items, shown.note, close)
                 }
             }
         }
@@ -114,7 +116,7 @@ private fun Resolving(link: String) {
 }
 
 @Composable
-private fun FoundVideo(video: VideoItem, close: (() -> Unit) -> Unit) {
+private fun FoundVideo(video: VideoItem, note: String?, close: (() -> Unit) -> Unit) {
     val app = LocalApp.current
     val nav = LocalNav.current
     val inLibrary = rememberInLibrary(video.id)
@@ -127,7 +129,7 @@ private fun FoundVideo(video: VideoItem, close: (() -> Unit) -> Unit) {
         Text(video.title, style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
         Text(video.channelName, style = Slate.type.body, color = Slate.colors.textSecondary)
-        val meta = videoMeta(video)
+        val meta = listOfNotNull(videoMeta(video).takeIf { it.isNotEmpty() }, note).joinToString("  \u00b7  ")
         if (meta.isNotEmpty()) Overline(meta, Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(18.dp))
         PillButton(
@@ -149,7 +151,7 @@ private fun FoundVideo(video: VideoItem, close: (() -> Unit) -> Unit) {
 }
 
 @Composable
-private fun FoundCollection(name: String?, items: List<VideoItem>, close: (() -> Unit) -> Unit) {
+private fun FoundCollection(name: String?, items: List<VideoItem>, note: String?, close: (() -> Unit) -> Unit) {
     val app = LocalApp.current
     val nav = LocalNav.current
     val tracks = remember(items) { items.map { it.asStreamTrack() } }
@@ -159,6 +161,9 @@ private fun FoundCollection(name: String?, items: List<VideoItem>, close: (() ->
         Text(name ?: "Shared playlist", style = Slate.type.headline, textAlign = TextAlign.Center)
         val length = items.sumOf { it.durationSec.coerceAtLeast(0) }
         Overline(plural(items.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "", Modifier.padding(top = 6.dp))
+        if (note != null) {
+            Text(note, Modifier.padding(top = 4.dp), style = Slate.type.monoSmall, color = Slate.colors.textTertiary, textAlign = TextAlign.Center)
+        }
         Spacer(Modifier.height(18.dp))
         PillButton(
             "Save as playlist",

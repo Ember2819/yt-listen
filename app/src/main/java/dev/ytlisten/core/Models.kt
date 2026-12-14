@@ -38,6 +38,21 @@ sealed interface SearchItem {
 
 enum class SearchFilter { ALL, VIDEOS, CHANNELS }
 
+/** What a Spotify link points to. ARTIST means the artist's top tracks. */
+enum class SpotifyKind { TRACK, ALBUM, PLAYLIST, ARTIST }
+
+/**
+ * The songs of a Spotify link, each matched to a YouTube upload of the same recording (Spotify's own audio is
+ * DRM-protected, so it is never downloaded). [items] keeps Spotify's order; [total] counts the songs Spotify
+ * listed, so `total - items.size` were not found on YouTube.
+ */
+data class SpotifyMatches(
+    val kind: SpotifyKind,
+    val name: String,
+    val items: List<VideoItem>,
+    val total: Int,
+)
+
 /** Opaque pagination token; null = no more pages. */
 data class Page<T>(val items: List<T>, val nextPage: Any?)
 

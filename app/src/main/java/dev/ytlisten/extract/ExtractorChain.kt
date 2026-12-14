@@ -8,6 +8,8 @@ import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.SearchRepository
 import dev.ytlisten.core.SettingsRepository
+import dev.ytlisten.core.SpotifyKind
+import dev.ytlisten.core.SpotifyMatches
 import dev.ytlisten.core.VideoItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -19,6 +21,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Runs an operation against an ordered list of backends, each bounded by a timeout, returning the first success.
@@ -114,6 +117,7 @@ class ChainSearchRepository(
     private val piped: PipedBackend,
     private val invidious: InvidiousBackend,
     private val resolver: StreamResolver,
+    private val spotify: SpotifyClient = SpotifyClient(),
 ) : SearchRepository {
     private val searchBackends: List<SearchBackend> = listOf(newPipe, piped, invidious)
     private val channelBackends: List<ChannelBackend> = listOf(newPipe, piped, invidious)
@@ -220,6 +224,71 @@ class ChainSearchRepository(
                 }
             }
         }.awaitAll().filterNotNull()
+    }
+
+    /** Spotify songs already matched this session, so a retry or a second share of the same list is instant. */
+    private val spotifyMatches = ConcurrentHashMap<SpotifyTrack, VideoItem>()
+
+    override suspend fun resolveSpotify(text: String, onProgress: (done: Int, total: Int) -> Unit): SpotifyMatches? {
+        val ref = SpotifyLinks.parse(text) ?: SpotifyLinks.shortLink(text)?.let { spotify.expand(it) } ?: return null
+        val entity = spotify.fetch(ref)
+        val songs = entity.tracks
+        if (songs.isEmpty()) throw SpotifyException("That ${ref.kind.name.lowercase()} has no songs Listen can look up.")
+        onProgress(0, songs.size)
+        val done = AtomicInteger()
+        val failures = java.util.Collections.synchronizedList(ArrayList<Pair<String, Throwable>>())
+        val matched = coroutineScope {
+            val gate = Semaphore(4)
+            songs.map { song ->
+                async {
+                    gate.withPermit {
+                        matchSong(song, failures).also { onProgress(done.incrementAndGet(), songs.size) }
+                    }
+                }
+            }.awaitAll()
+        }
+        val items = matched.filterNotNull().distinctBy { it.id }
+        if (items.isEmpty()) {
+            // Every lookup failed outright: that's a connection problem, not a song YouTube lacks.
+            if (failures.size >= songs.size) throw Chain.failed("Spotify match", failures.take(4))
+            val what = if (ref.kind == SpotifyKind.TRACK) "\u201c${songs[0].title}\u201d" else "any of these songs"
+            throw SpotifyException("Couldn't find $what on YouTube.")
+        }
+        val name = if (ref.kind == SpotifyKind.ARTIST) "${entity.name} \u00b7 Top tracks" else entity.name
+        return SpotifyMatches(ref.kind, name, items, songs.size)
+    }
+
+    /**
+     * Looks [song] up on YouTube Music's song search first (album audio, exact lengths), then on the regular
+     * video search through the backend chain. Null when nothing close enough turned up.
+     */
+    private suspend fun matchSong(song: SpotifyTrack, failures: MutableList<Pair<String, Throwable>>): VideoItem? {
+        spotifyMatches[song]?.let { return it }
+        val query = SpotifyMatcher.query(song)
+        var lookedUp = false
+        val songs = try {
+            withTimeout(20_000L) { newPipe.musicSongs(query) }.also { lookedUp = true }
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            emptyList()
+        } catch (e: Throwable) {
+            Log.i("ExtractorChain", "YouTube Music search failed for \"$query\": ${e.message}")
+            emptyList()
+        }
+        val best = SpotifyMatcher.best(song, songs) ?: run {
+            val videos = try {
+                Chain.firstSuccess("search", searchBackends, ::timeout) { it.search(query, SearchFilter.VIDEOS, null) }
+                    .first.items.mapNotNull { (it as? SearchItem.Video)?.video }.also { lookedUp = true }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (!lookedUp) failures += "search" to e
+                emptyList()
+            }
+            SpotifyMatcher.best(song, songs + videos)
+        }
+        if (best != null) spotifyMatches[song] = best
+        return best
     }
 
     private fun toRef(s: String): ChannelRef? {

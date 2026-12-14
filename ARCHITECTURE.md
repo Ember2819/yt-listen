@@ -25,6 +25,15 @@ resolves an audio stream through the extractor fallback chain, downloads it to a
 `player` is a facade over a Media3 `MediaController` connected to `PlaybackService` (MediaSessionService), so
 playback survives screen-off and shows the native media notification / lockscreen / quick-settings player.
 
+## Spotify links
+Spotify's audio is DRM-protected, so Listen never downloads it. `extract/Spotify.kt` reads a link's song list
+(title, artists, length) from Spotify's public embed page (`open.spotify.com/embed/<kind>/<id>`, no login or key;
+playlists list at most their first 100 songs, artists their top 10). `SearchRepository.resolveSpotify` then looks
+each song up on YouTube Music's song search, falling back to the regular video search, and `extract/SpotifyMatcher.kt`
+picks the upload of the same recording (title, artist, length within seconds; no unasked-for live/cover/sped-up
+versions). The matches are ordinary `VideoItem`s, so the shared-link sheet, library, downloads and player treat them
+like any YouTube video.
+
 ## Updates & releases
 `update/` implements `UpdateManager` against GitHub Releases of a public repo set in Settings (no API key).
 APKs are only installed if they are the same package, signed with the same key, and a higher versionCode.

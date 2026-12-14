@@ -13,6 +13,12 @@ interface SearchRepository {
     suspend fun resolveLink(text: String): SearchItem?
     /** Metadata for several videos, in order; ids that fail to resolve are skipped. */
     suspend fun resolveVideos(ids: List<String>): List<VideoItem>
+    /**
+     * Accepts text holding a Spotify track / album / playlist / artist link (or `spotify:` URI, or `spotify.link`
+     * short link) and finds each of its songs on YouTube. Returns null if [text] holds no Spotify link.
+     * [onProgress] is called with (songs looked up so far, songs in total) from a background thread.
+     */
+    suspend fun resolveSpotify(text: String, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): SpotifyMatches?
 }
 
 /** Local library (Room-backed). Adding a video enqueues its audio download automatically. */

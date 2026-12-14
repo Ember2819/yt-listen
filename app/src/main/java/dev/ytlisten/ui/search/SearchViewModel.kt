@@ -13,7 +13,7 @@ import dev.ytlisten.core.SearchItem
 import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.attempt
-import dev.ytlisten.ui.common.findYouTubeLink
+import dev.ytlisten.ui.common.findSupportedLink
 import dev.ytlisten.ui.common.friendlyError
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -76,7 +76,7 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
                 .debounce { if (it.isEmpty()) 0L else 220L }
                 .distinctUntilChanged()
                 .collectLatest { text ->
-                    suggestionState.value = if (text.isEmpty() || findYouTubeLink(text) != null) {
+                    suggestionState.value = if (text.isEmpty() || findSupportedLink(text) != null) {
                         emptyList()
                     } else {
                         attempt { deps.search.suggestions(text) }.getOrDefault(emptyList()).distinct().take(10)
@@ -106,7 +106,7 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
     fun submit(text: String = query) {
         val value = text.trim()
         if (value.isEmpty()) return
-        if (findYouTubeLink(value) != null) {
+        if (findSupportedLink(value) != null) {
             app.openLink(value)
             return
         }

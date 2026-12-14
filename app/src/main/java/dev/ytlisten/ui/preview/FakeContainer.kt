@@ -22,8 +22,11 @@ import dev.ytlisten.core.SearchRepository
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.SortOrder
+import dev.ytlisten.core.SpotifyKind
+import dev.ytlisten.core.SpotifyMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.extract.SpotifyLinks
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.common.findYouTubeLink
@@ -122,6 +125,19 @@ class FakeSearchRepository(
     override suspend fun resolveVideos(ids: List<String>): List<VideoItem> {
         delay(latency)
         return ids.mapIndexed { i, id -> videos[i % videos.size].copy(id = id) }
+    }
+
+    override suspend fun resolveSpotify(text: String, onProgress: (done: Int, total: Int) -> Unit): SpotifyMatches? {
+        val ref = SpotifyLinks.parse(text) ?: return null
+        if (ref.kind == SpotifyKind.TRACK) {
+            delay(latency)
+            return SpotifyMatches(ref.kind, videos[1].title, listOf(videos[1]), 1)
+        }
+        val total = 12
+        repeat(total) { onProgress(it, total); delay(latency / 6) }
+        onProgress(total, total)
+        val found = (0 until total - 1).map { videos[it % videos.size].copy(id = "spotify-$it") }
+        return SpotifyMatches(ref.kind, "Late night drive", found, total)
     }
 }
 
