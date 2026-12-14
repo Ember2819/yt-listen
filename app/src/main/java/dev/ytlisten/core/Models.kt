@@ -38,6 +38,25 @@ sealed interface SearchItem {
 
 enum class SearchFilter { ALL, VIDEOS, CHANNELS }
 
+/** Music services whose links Listen opens by finding each song on YouTube. Nothing is played from them. */
+enum class MusicService(val label: String) { SPOTIFY("Spotify"), SOUNDCLOUD("SoundCloud"), PANDORA("Pandora") }
+
+/** What a music link points to. ARTIST means the artist's top (or, on SoundCloud, latest) tracks. */
+enum class MusicLinkKind { TRACK, ALBUM, PLAYLIST, ARTIST }
+
+/**
+ * The songs of a music link (Spotify, SoundCloud, Pandora), each matched to a YouTube upload of the same
+ * recording; audio is only ever streamed and downloaded from YouTube. [items] keeps the service's order;
+ * [total] counts the songs the service listed, so `total - items.size` were not found on YouTube.
+ */
+data class MusicLinkMatches(
+    val service: MusicService,
+    val kind: MusicLinkKind,
+    val name: String,
+    val items: List<VideoItem>,
+    val total: Int,
+)
+
 /** Opaque pagination token; null = no more pages. */
 data class Page<T>(val items: List<T>, val nextPage: Any?)
 

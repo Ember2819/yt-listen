@@ -110,6 +110,14 @@ class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend {
         )
     }
 
+    /** YouTube Music's "Songs" results: official album audio with exact lengths, for matching songs from elsewhere. */
+    suspend fun musicSongs(query: String): List<VideoItem> = blocking {
+        val handler = yt.searchQHFactory.fromQuery(query, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS), "")
+        SearchInfo.getInfo(yt, handler).relatedItems.mapNotNull { (it as? StreamInfoItem)?.let { s -> mapStream(s) } }
+            // YouTube Music lists songs with small square art; use the video's own artwork like every other result.
+            .map { it.copy(thumbnailUrl = YouTubeLinks.videoThumbnail(it.id)) }
+    }
+
     override suspend fun suggestions(query: String): List<String> = blocking {
         yt.suggestionExtractor.suggestionList(query) ?: emptyList()
     }

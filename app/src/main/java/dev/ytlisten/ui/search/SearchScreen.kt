@@ -148,7 +148,7 @@ fun SearchScreen() {
         SlateTextField(
             value = model.query,
             onValueChange = model::onQueryChange,
-            placeholder = "Search or paste a YouTube link",
+            placeholder = "Search or paste a link",
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
             leading = Icons.Rounded.Search,
             focusRequester = field,
@@ -258,7 +258,7 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
                 EmptyState(
                     Illustration.Search,
                     "Find something to hear",
-                    "Search channels and videos, or paste a link. Tap the plus to keep the audio on this device.",
+                    "Search YouTube channels and videos, or paste a YouTube, Spotify, SoundCloud or Pandora link. Tap the plus to keep the audio on this device.",
                     Modifier.padding(top = 20.dp),
                 )
             }
