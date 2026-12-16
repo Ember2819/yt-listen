@@ -606,18 +606,25 @@ struct Equalizer: View {
     }
 
     private func cells(phase p: Double, tint: Color) -> some View {
-        Canvas { g, sz in
-            let rows = 5, cols = 3
-            let ch = sz.height / CGFloat(rows), cw = sz.width / CGFloat(cols * 2 - 1)
-            for c in 0..<cols {
-                let wave = sin((p * Double(c + 1) + Double(c) * 0.31) * 2 * .pi)
-                let level = Int((1 + (wave + 1) / 2 * Double(rows - 1)).rounded())
-                for r in 0..<level {
-                    g.fill(Path(CGRect(x: CGFloat(c * 2) * cw, y: sz.height - CGFloat(r + 1) * ch, width: cw, height: ch - 1)), with: .color(tint))
-                }
+        Canvas { g, sz in Equalizer.draw(&g, sz, phase: p, tint: tint) }
+            .frame(width: size, height: size)
+    }
+
+    private static func draw(_ g: inout GraphicsContext, _ sz: CGSize, phase p: Double, tint: Color) {
+        let rows = 5
+        let cols = 3
+        let ch: CGFloat = sz.height / CGFloat(rows)
+        let cw: CGFloat = sz.width / CGFloat(cols * 2 - 1)
+        for c in 0..<cols {
+            let arg: Double = (p * Double(c + 1) + Double(c) * 0.31) * 2 * Double.pi
+            let wave: Double = sin(arg)
+            let level = Int((1 + (wave + 1) / 2 * Double(rows - 1)).rounded())
+            for r in 0..<level {
+                let x: CGFloat = CGFloat(c * 2) * cw
+                let y: CGFloat = sz.height - CGFloat(r + 1) * ch
+                g.fill(Path(CGRect(x: x, y: y, width: cw, height: ch - 1)), with: .color(tint))
             }
         }
-        .frame(width: size, height: size)
     }
 }
 
