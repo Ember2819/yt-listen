@@ -83,7 +83,7 @@ jobs:
           set -x
           APP=build/Build/Products/Release-iphonesimulator/Listen.app
           RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['platform']=='iOS']; print(r[-1]['identifier'])")
-          TYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; t=json.load(sys.stdin)['devicetypes']; n=[x['identifier'] for x in t if 'iPhone SE' in x['name']]; m=[x['identifier'] for x in t if x['name'].startswith('iPhone 16') or x['name'].startswith('iPhone 15')]; print((n or m)[-1])")
+          TYPE=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['identifier']=='$RUNTIME'][0]; t=[d for d in r.get('supportedDeviceTypes',[]) if d['name'].startswith('iPhone')]; pick=[d for d in t if 'SE' in d['name']] or [d for d in t if d['name'] in ('iPhone 16e','iPhone 16','iPhone 17')] or t; print(pick[-1]['identifier'])")
           DEV=$(xcrun simctl create shots "$TYPE" "$RUNTIME")
           xcrun simctl boot "$DEV"
           xcrun simctl bootstatus "$DEV" -b
@@ -92,9 +92,9 @@ jobs:
           mkdir -p shots
           shoot() {
             name=$1; shift
-            xcrun simctl launch "$DEV" dev.ytlisten -demo "$@"
+            xcrun simctl launch --terminate-running-process "$DEV" dev.ytlisten -demo "$@" || echo "launch failed: $name"
             sleep 6
-            xcrun simctl io "$DEV" screenshot "shots/$name.png"
+            xcrun simctl io "$DEV" screenshot "shots/$name.png" || echo "screenshot failed: $name"
             xcrun simctl terminate "$DEV" dev.ytlisten || true
             sleep 1
           }
