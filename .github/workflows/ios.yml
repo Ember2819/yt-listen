@@ -1,0 +1,129 @@
+# Builds the iOS app (ios/) on a macOS runner: core tests, an unsigned TrollStore .ipa (fakesigned
+# with ldid), and simulator screenshots of the demo library. The .ipa and screenshots are uploaded
+# as artifacts.
+name: iOS
+
+on:
+  push:
+    branches: [ios-port]
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          for v in 16.4 16.3 16.2 16.1 16.0; do
+            if [[ -d "/Applications/Xcode_$v.app" ]]; then sudo xcode-select -s "/Applications/Xcode_$v.app"; break; fi
+          done
+          xcodebuild -version
+          swift --version
+
+      - name: Install tools
+        run: brew install xcodegen ldid
+
+      - name: Core tests
+        run: swift test 2>&1 | tail -40
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Build for device
+        run: |
+          set -o pipefail
+          xcodebuild -project Listen.xcodeproj -scheme Listen -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build-device.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" | head -200
+
+      - name: Package IPA
+        run: |
+          APP=build/Build/Products/Release-iphoneos/Listen.app
+          ldid -SListen/Listen.entitlements "$APP/Listen"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist")
+          rm -rf dist && mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/
+          (cd dist && zip -qry "Listen-$VERSION.ipa" Payload && rm -rf Payload)
+          ls -la dist
+          /usr/libexec/PlistBuddy -c "Print MinimumOSVersion" "$APP/Info.plist"
+          lipo -info "$APP/Listen"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: ios/dist/*.ipa
+          if-no-files-found: error
+
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project Listen.xcodeproj -scheme Listen -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build-sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | head -100
+
+      - name: Screenshots
+        run: |
+          set -x
+          APP=build/Build/Products/Release-iphonesimulator/Listen.app
+          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['platform']=='iOS']; print(r[-1]['identifier'])")
+          TYPE=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; t=json.load(sys.stdin)['devicetypes']; n=[x['identifier'] for x in t if 'iPhone SE' in x['name']]; m=[x['identifier'] for x in t if x['name'].startswith('iPhone 16') or x['name'].startswith('iPhone 15')]; print((n or m)[-1])")
+          DEV=$(xcrun simctl create shots "$TYPE" "$RUNTIME")
+          xcrun simctl boot "$DEV"
+          xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl status_bar "$DEV" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+          xcrun simctl install "$DEV" "$APP"
+          mkdir -p shots
+          shoot() {
+            name=$1; shift
+            xcrun simctl launch "$DEV" dev.ytlisten -demo "$@"
+            sleep 6
+            xcrun simctl io "$DEV" screenshot "shots/$name.png"
+            xcrun simctl terminate "$DEV" dev.ytlisten || true
+            sleep 1
+          }
+          shoot 01-home -demoTheme dark
+          shoot 02-now-playing -demoTheme dark -demoScreen nowplaying
+          shoot 03-library -demoTheme dark -demoScreen library
+          shoot 04-settings -demoTheme dark -demoScreen settings
+          shoot 05-stats -demoTheme dark -demoScreen stats
+          shoot 06-channel -demoTheme dark -demoScreen channel
+          shoot 07-playlist -demoTheme dark -demoScreen playlist
+          shoot 08-search -demoTheme dark -demoScreen search
+          shoot 09-queue -demoTheme dark -demoScreen queue
+          shoot 10-actions -demoTheme dark -demoScreen actions
+          shoot 11-home-light -demoTheme light
+          shoot 12-now-playing-light -demoTheme light -demoScreen nowplaying
+          shoot 13-settings-plum -demoTheme dark -demoPalette plum -demoScreen settings
+          xcrun simctl spawn "$DEV" log show --last 3m --predicate 'process == "Listen"' --style compact > shots/app-log.txt 2>&1 || true
+          ls -la shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: ios/shots/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-logs
+          path: ios/build-*.log
+          if-no-files-found: ignore

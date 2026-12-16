@@ -1,0 +1,65 @@
+# XcodeGen spec for the iOS app. `xcodegen generate` (run by .github/workflows/ios.yml) writes Listen.xcodeproj.
+name: Listen
+options:
+  bundleIdPrefix: dev.ytlisten
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.3.0"
+    CURRENT_PROJECT_VERSION: "10300"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_BITCODE: NO
+    DEAD_CODE_STRIPPING: YES
+    SWIFT_STRICT_CONCURRENCY: minimal
+  configs:
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      SWIFT_COMPILATION_MODE: wholemodule
+targets:
+  Listen:
+    type: application
+    platform: iOS
+    sources:
+      - path: Listen
+        excludes:
+          - "Info.plist"
+          - "Listen.entitlements"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ytlisten
+        PRODUCT_NAME: Listen
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Listen/Info.plist
+        CODE_SIGN_STYLE: Manual
+    info:
+      path: Listen/Info.plist
+      properties:
+        CFBundleDisplayName: Listen
+        CFBundleName: Listen
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIBackgroundModes: [audio]
+        UIAppFonts: [Geist.ttf, GeistMono.ttf]
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.ytlisten
+            CFBundleURLSchemes: [listen, ytlisten]
+        LSApplicationQueriesSchemes: [apple-magnifier]
