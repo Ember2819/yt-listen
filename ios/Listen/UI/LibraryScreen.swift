@@ -127,13 +127,19 @@ struct LibraryScreen: View {
                     }
                     .buttonStyle(PressStyle(scale: 0.88))
                     .accessibilityLabel(favouritesOnly ? "Show all tracks" : "Show favourites only")
-                    CircleButton(.sort, "Sort: \(sort.label)", size: .l, style: .outline, iconSize: 22) { router.present(.sort) }
-                        .frame(width: 52, height: 52)
+                    Button { Haptics.tick(); router.present(.sort) } label: {
+                        Glyph(.sort, size: 22, color: c.text)
+                            .frame(width: 52, height: 52)
+                            .background(Circle().fill(c.raised))
+                            .overlay(Circle().strokeBorder(c.hairline, lineWidth: 1))
+                    }
+                    .buttonStyle(PressStyle(scale: 0.88))
+                    .accessibilityLabel("Sort: \(sort.label)")
                 }
                 .padding(.horizontal, 14).padding(.top, 14)
                 HStack(spacing: 10) {
-                    PillButton("Play all", sym: .play, enabled: !list.isEmpty) { app.play(list) }.frame(maxWidth: .infinity)
-                    PillButton("Shuffle all", sym: .shuffle, style: .secondary, enabled: !list.isEmpty) { app.play(list, shuffle: true) }.frame(maxWidth: .infinity)
+                    PillButton("Play all", sym: .play, enabled: !list.isEmpty) { app.play(list) }.expanded()
+                    PillButton("Shuffle all", sym: .shuffle, style: .secondary, enabled: !list.isEmpty) { app.play(list, shuffle: true) }.expanded()
                 }
                 .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 8)
                 SectionHeader(title: sort.label, note: list.count == all.count ? "\(all.count)" : "\(list.count)/\(all.count)")
@@ -173,8 +179,8 @@ struct LibraryScreen: View {
         let c = theme.colors
         let chosen = selection.compactMap { library.track($0) }
         return HStack(spacing: 8) {
-            PillButton("Play", sym: .play) { app.play(chosen); exitSelection() }.frame(maxWidth: .infinity)
-            PillButton("Playlist", sym: .playlistAdd, style: .secondary) { router.present(.playlistPicker(chosen)); exitSelection() }.frame(maxWidth: .infinity)
+            PillButton("Play", sym: .play) { app.play(chosen); exitSelection() }.expanded()
+            PillButton("Playlist", sym: .playlistAdd, style: .secondary) { router.present(.playlistPicker(chosen)); exitSelection() }.expanded()
             CircleButton(.share, "Share selected", style: .tonal) {
                 app.share([chosen.map { "\($0.title)\n\($0.asVideo.url)" }.joined(separator: "\n\n")])
                 exitSelection()
@@ -233,7 +239,7 @@ struct LibraryScreen: View {
         } else {
             LazyVStack(spacing: 0) {
                 PillButton("New playlist", sym: .add, style: .secondary) { newPlaylist() }
-                    .frame(maxWidth: .infinity)
+                    .expanded()
                     .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
                 ForEach(library.playlists) { p in
                     let members = library.tracks(in: p).filter { !app.hidden.contains($0.id) }

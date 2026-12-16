@@ -28,8 +28,8 @@ struct PlaylistScreen: View {
                             Text(p.name).style(.headline).foregroundColor(c.text).multilineTextAlignment(.center).padding(.top, 16)
                             Overline(plural(tracks.count, "track") + (length > 0 ? "  \u{00B7}  \(Fmt.total(length))" : "")).padding(.top, 6)
                             HStack(spacing: 10) {
-                                PillButton("Play", sym: .play, enabled: !tracks.isEmpty) { app.play(tracks) }.frame(maxWidth: .infinity)
-                                PillButton("Shuffle", sym: .shuffle, style: .secondary, enabled: !tracks.isEmpty) { app.play(tracks, shuffle: true) }.frame(maxWidth: .infinity)
+                                PillButton("Play", sym: .play, enabled: !tracks.isEmpty) { app.play(tracks) }.expanded()
+                                PillButton("Shuffle", sym: .shuffle, style: .secondary, enabled: !tracks.isEmpty) { app.play(tracks, shuffle: true) }.expanded()
                                 CircleButton(.add, "Add tracks", style: .outline) { router.present(.addToPlaylist(p.id)) }
                             }
                             .padding(.top, 18)
@@ -423,11 +423,11 @@ struct SharedLinkSheet: View {
             Text(v.channelName).style(.body).foregroundColor(c.textSecondary).padding(.top, 4)
             if !meta.isEmpty { Overline(meta).padding(.top, 4) }
             PillButton(saved ? "In your library" : "Add to library", sym: saved ? .check : .add, style: saved ? .secondary : .primary, enabled: !saved) { app.add(v) }
-                .frame(maxWidth: .infinity).padding(.top, 18)
+                .expanded().padding(.top, 18)
             HStack(spacing: 8) {
-                PillButton("Play now", sym: .play, style: .secondary) { closeThen(router) { app.play([v]) } }.frame(maxWidth: .infinity)
+                PillButton("Play now", sym: .play, style: .secondary) { closeThen(router) { app.play([v]) } }.expanded()
                 if let cid = v.channelId {
-                    PillButton("Channel", style: .secondary) { closeThen(router) { router.push(.channel(cid, nil)) } }.frame(maxWidth: .infinity)
+                    PillButton("Channel", style: .secondary) { closeThen(router) { router.push(.channel(cid, nil)) } }.expanded()
                 }
             }
             .padding(.top, 8)
@@ -455,7 +455,7 @@ struct SharedLinkSheet: View {
             }
             .frame(maxWidth: .infinity).padding(.top, 18)
             PillButton("Play now", sym: .play, style: .secondary) { closeThen(router) { app.play(items) } }
-                .frame(maxWidth: .infinity).padding(.top, 8)
+                .expanded().padding(.top, 8)
         }
         .padding(.horizontal, 20)
     }
@@ -467,9 +467,9 @@ struct SharedLinkSheet: View {
             Avatar(url: ch.avatarUrl, seed: ch.name).overlay(Circle().strokeBorder(c.hairlineStrong, lineWidth: 1)).frame(width: 96, height: 96)
             Text(ch.name).style(.headline).foregroundColor(c.text).multilineTextAlignment(.center).padding(.top, 14)
             if ch.subscriberCount >= 0 { Overline("\(Fmt.count(ch.subscriberCount)) subscribers").padding(.top, 6) }
-            PillButton("Open channel") { closeThen(router) { router.push(.channel(ch.id, ch)) } }.frame(maxWidth: .infinity).padding(.top, 18)
+            PillButton("Open channel") { closeThen(router) { router.push(.channel(ch.id, ch)) } }.expanded().padding(.top, 18)
             PillButton(saved ? "Saved" : "Save channel", sym: saved ? .check : .add, style: .secondary, enabled: !saved) { app.saveChannel(ch) }
-                .frame(maxWidth: .infinity).padding(.top, 8)
+                .expanded().padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)

@@ -69,6 +69,7 @@ struct SettingsScreen: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(Fmt.bytes(library.storageBytes)).font(Fonts.mono(36, 400)).tracking(-1.4).foregroundColor(theme.colors.text)
+                                    .lineLimit(1).minimumScaleFactor(0.6)
                                 Overline(plural(downloaded.count, "downloaded track"))
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -273,13 +274,15 @@ private struct PaletteTile: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 0) {
-                    ForEach(Array([swatch.bg, swatch.high, swatch.accent].enumerated()), id: \.offset) { i, col in
+                // Overlapping swatches; the tick sits in an overlay so three tiles fit a 320pt-wide phone.
+                HStack(spacing: -6) {
+                    ForEach(Array([swatch.bg, swatch.high, swatch.accent].enumerated()), id: \.offset) { _, col in
                         Circle().fill(col).overlay(Circle().strokeBorder(swatch.hairlineStrong, lineWidth: 1))
                             .frame(width: 20, height: 20)
-                            .offset(x: CGFloat(-6 * i))
                     }
-                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .trailing) {
                     StarShape(.sunny, spin: active ? 0 : -120)
                         .fill(swatch.accent)
                         .frame(width: 18, height: 18)
@@ -287,7 +290,7 @@ private struct PaletteTile: View {
                         .opacity(active ? 1 : 0)
                         .animation(Motion.springy, value: active)
                 }
-                Text(label).style(.button).foregroundColor(swatch.text).lineLimit(1)
+                Text(label).style(.button).foregroundColor(swatch.text).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -205,7 +205,7 @@ struct ChannelScreen: View {
                             })
                         }
                     }
-                    .frame(maxWidth: .infinity)
+                    .expanded()
                     CircleButton(.share, "Share channel", style: .outline) { app.shareLink(ch.name, ch.url) }
                 }
                 .padding(.horizontal, 20).padding(.top, 18)

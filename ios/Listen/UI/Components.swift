@@ -311,8 +311,12 @@ struct PillButton: View {
     var compact = false
     var loading = false
     var enabled = true
+    var expand = false
     let action: () -> Void
     @EnvironmentObject var theme: Theme
+
+    /// Stretches the capsule itself (a plain `.frame(maxWidth:)` would only widen the empty space around it).
+    func expanded() -> PillButton { var b = self; b.expand = true; return b }
 
     init(_ title: String, sym: Sym? = nil, style: PillStyle = .primary, compact: Bool = false, loading: Bool = false, enabled: Bool = true, action: @escaping () -> Void) {
         self.title = title; self.sym = sym; self.style = style; self.compact = compact; self.loading = loading; self.enabled = enabled; self.action = action
@@ -340,7 +344,7 @@ struct PillButton: View {
                 Text(title).style(.button).foregroundColor(tint).lineLimit(1)
             }
             .padding(.horizontal, compact ? 16 : 22)
-            .frame(minHeight: compact ? 36 : 48)
+            .frame(maxWidth: expand ? .infinity : nil, minHeight: compact ? 36 : 48)
             .background(Capsule().fill(fill))
             .overlay(Capsule().strokeBorder(line ?? .clear, lineWidth: 1))
             .contentShape(Capsule())

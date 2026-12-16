@@ -372,7 +372,7 @@ struct AddTracksSheet: View {
                 .frame(maxHeight: max(200, maxHeight - 200))
             }
             HStack(spacing: 10) {
-                PillButton("Cancel", style: .secondary) { router.dismissSheet() }.frame(maxWidth: .infinity)
+                PillButton("Cancel", style: .secondary) { router.dismissSheet() }.expanded()
                 PillButton(picked.isEmpty ? "Add" : "Add \(picked.count)", enabled: !picked.isEmpty) {
                     let ts = picked.compactMap { library.track($0) }
                     closeThen(router) { app.addToPlaylist(playlistId, ts) }
@@ -574,13 +574,13 @@ private struct ModalCard: View {
     @ViewBuilder private var buttons: some View {
         switch kind {
         case .details:
-            PillButton("Close", style: .secondary) { router.dismissModal() }.frame(maxWidth: .infinity)
+            PillButton("Close", style: .secondary) { router.dismissModal() }.expanded()
         case .confirm(_, _, let label, let danger, _):
-            PillButton("Cancel", style: .secondary) { router.dismissModal() }.frame(maxWidth: .infinity)
-            PillButton(label, style: danger ? .danger : .primary) { confirm() }.frame(maxWidth: .infinity)
+            PillButton("Cancel", style: .secondary) { router.dismissModal() }.expanded()
+            PillButton(label, style: danger ? .danger : .primary) { confirm() }.expanded()
         case .name(_, _, _, let label, _), .text(_, _, _, _, let label, _, _):
-            PillButton("Cancel", style: .secondary) { router.dismissModal() }.frame(maxWidth: .infinity)
-            PillButton(label, enabled: !text.trimmed().isEmpty) { confirm() }.frame(maxWidth: .infinity)
+            PillButton("Cancel", style: .secondary) { router.dismissModal() }.expanded()
+            PillButton(label, enabled: !text.trimmed().isEmpty) { confirm() }.expanded()
         }
     }
 
