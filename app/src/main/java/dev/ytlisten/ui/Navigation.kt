@@ -1,15 +1,10 @@
 package dev.ytlisten.ui
 
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -20,18 +15,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import dev.ytlisten.ui.channel.ChannelScreen
+import dev.ytlisten.ui.common.ServerItem
+import dev.ytlisten.ui.common.ServerItemKind
 import dev.ytlisten.ui.home.HomeScreen
 import dev.ytlisten.ui.library.LibraryScreen
 import dev.ytlisten.ui.playlist.PlaylistScreen
-import dev.ytlisten.ui.common.ServerItem
-import dev.ytlisten.ui.common.ServerItemKind
 import dev.ytlisten.ui.search.SearchScreen
 import dev.ytlisten.ui.server.ServerItemScreen
 import dev.ytlisten.ui.server.ServerScreen
 import dev.ytlisten.ui.settings.SettingsScreen
 import dev.ytlisten.ui.stats.StatsScreen
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Slate
 import kotlinx.serialization.Serializable
 
 @Serializable data object HomeRoute
@@ -77,7 +70,7 @@ fun NavHostController.popToTab(index: Int): Boolean = popBackStack(tabRoutes[ind
 
 @Composable
 private fun Page(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Slate.colors.bg)) { content() }
+    Box(Modifier.fillMaxSize()) { content() }
 }
 
 private val pushed: (androidx.navigation.NavDestination) -> Boolean = { tabIndexOf(it) == null }
@@ -88,26 +81,18 @@ fun ListenNavHost(controller: NavHostController, modifier: Modifier = Modifier) 
         controller,
         startDestination = HomeRoute,
         modifier = modifier,
-        // Tabs rise and settle into place; pushed screens slide in over what they cover, which
-        // recedes a little, and slide back out on the way back.
+        // Keep the navigation bar anchored. Only deeper destinations travel horizontally.
         enterTransition = {
             if (pushed(targetState.destination)) {
-                fadeIn(tween(200)) + slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 380f)) { it / 3 }
-            } else {
-                fadeIn(tween(220, delayMillis = 40)) +
-                    scaleIn(spring(dampingRatio = 0.75f, stiffness = 420f), initialScale = 0.94f) +
-                    slideInVertically(spring(dampingRatio = 0.8f, stiffness = 420f)) { it / 24 }
-            }
+                fadeIn(tween(180)) + slideInHorizontally(tween(245)) { it / 6 }
+            } else fadeIn(tween(165))
         },
-        exitTransition = {
-            if (pushed(targetState.destination)) fadeOut(tween(200)) + scaleOut(tween(260), targetScale = 0.94f)
-            else fadeOut(tween(110)) + scaleOut(tween(160), targetScale = 1.02f)
-        },
-        popEnterTransition = { fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 380f), initialScale = 0.94f) },
+        exitTransition = { fadeOut(tween(115)) },
+        popEnterTransition = { fadeIn(tween(170)) },
         popExitTransition = {
             if (pushed(initialState.destination)) {
-                fadeOut(tween(200)) + slideOutHorizontally(tween(260)) { it / 3 } + scaleOut(tween(260), targetScale = 0.96f)
-            } else fadeOut(tween(110))
+                fadeOut(tween(160)) + slideOutHorizontally(tween(210)) { it / 6 }
+            } else fadeOut(tween(115))
         },
     ) {
         composable<HomeRoute> { Page { HomeScreen() } }

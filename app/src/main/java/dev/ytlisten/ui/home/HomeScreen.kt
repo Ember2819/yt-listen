@@ -2,20 +2,21 @@
 
 package dev.ytlisten.ui.home
 
-import dev.ytlisten.ui.components.rememberAppearance
-import dev.ytlisten.ui.components.appear
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -23,33 +24,40 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
@@ -57,52 +65,33 @@ import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.OnReselect
 import dev.ytlisten.ui.common.PlaybackMarker
-import dev.ytlisten.ui.common.playbackMarker
 import dev.ytlisten.ui.common.depsViewModel
-import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.formatTotal
+import dev.ytlisten.ui.common.playbackMarker
 import dev.ytlisten.ui.common.plural
+import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.Avatar
+import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.EmptyState
-import dev.ytlisten.ui.components.Overline
+import dev.ytlisten.ui.components.Equalizer
+import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ResumeBar
-import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SkeletonKind
 import dev.ytlisten.ui.components.SkeletonRows
 import dev.ytlisten.ui.components.TrackActionsSheet
 import dev.ytlisten.ui.components.TrackRow
 import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.DitherProgressBar
 import dev.ytlisten.ui.dither.Illustration
-import dev.ytlisten.ui.dither.ditherScrollEdges
-import dev.ytlisten.ui.dither.ditherShelfEdges
+import dev.ytlisten.ui.library.PlaylistArt
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.semantics.contentDescription
-import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.components.LoadingIndicator
-import dev.ytlisten.ui.components.drawPolygon
-import dev.ytlisten.ui.components.pressScale
-import dev.ytlisten.ui.shapes.PolygonShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.shapes.polygonPath
-import androidx.compose.ui.geometry.Size
-import dev.ytlisten.ui.theme.Motion
-import kotlinx.coroutines.launch
+import java.util.Calendar
+
+private enum class Filter(val label: String) {
+    All("All"), Favourites("Favourites"), Playlists("Playlists"), Offline("Offline")
+}
 
 @Composable
 fun HomeScreen() {
@@ -113,177 +102,118 @@ fun HomeScreen() {
     val player = LocalDeps.current.player
     val playing by remember(player) { playbackMarker(player.state) }.collectAsStateWithLifecycle(PlaybackMarker())
     var menu by remember { mutableStateOf<Track?>(null) }
-    val listState = rememberLazyListState()
-    val appearance = rememberAppearance()
-    val pull = rememberPullToRefreshState()
+    var filter by rememberSaveable { mutableStateOf(Filter.All) }
+    val home = state
     val bottom = LocalBottomInset.current
-    OnReselect(0) { listState.animateScrollToItem(0) }
+    val showMenu: (Track) -> Unit = { menu = it }
 
-    PullToRefreshBox(
-        isRefreshing = model.refreshing,
-        onRefresh = model::refresh,
-        modifier = Modifier.fillMaxSize(),
-        state = pull,
-        indicator = {
-            val pulled = pull.distanceFraction > 0.02f
-            if (model.refreshing || pulled) {
-                // A shape drops in with the pull, turning as it comes, and morphs while refreshing.
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 12.dp)
-                        .graphicsLayer {
-                            val f = if (model.refreshing) 1f else pull.distanceFraction.coerceIn(0f, 1.2f)
-                            translationY = (f - 1f) * 40.dp.toPx()
-                            alpha = f.coerceIn(0f, 1f)
-                            rotationZ = if (model.refreshing) 0f else pull.distanceFraction * 270f
-                            scaleX = 0.6f + 0.4f * f.coerceAtMost(1f)
-                            scaleY = 0.6f + 0.4f * f.coerceAtMost(1f)
-                        },
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        HomeHeader()
+        if (home != null && !home.isEmpty) {
+            Filters(filter) { filter = it }
+        }
+        val active = if (home?.isEmpty == true) Filter.All else filter
+        // A filter starts at the top, independent of the scroll offset of the previous list.
+        key(active) {
+            val list = rememberLazyListState()
+            OnReselect(0) { list.animateScrollToItem(0) }
+            PullToRefreshBox(model.refreshing, model::refresh, Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = list,
+                    contentPadding = PaddingValues(top = 10.dp, bottom = bottom + 12.dp),
                 ) {
-                    if (model.refreshing) {
-                        LoadingIndicator(size = 48.dp, contained = true)
-                    } else {
-                        val path = remember { androidx.compose.ui.graphics.Path() }
-                        val wash = Slate.colors.accentWash
-                        val accent = Slate.colors.accent
-                        Canvas(Modifier.size(48.dp)) {
-                            drawCircle(wash)
-                            val side = size.minDimension * 0.62f
-                            translate((size.width - side) / 2f, (size.height - side) / 2f) {
-                                polygonPath(Shapes.SoftBurst, Size(side, side), into = path)
-                                drawPath(path, accent)
+                    when {
+                        home == null -> item { SkeletonRows(SkeletonKind.Track, 6) }
+                        home.isEmpty -> item {
+                            EmptyState(
+                                Illustration.Disc, "Find your first track",
+                                "Search YouTube or share a link to Listen. Your music and playlists will appear here.",
+                                actionLabel = "Search YouTube", onAction = nav::openSearch,
+                            )
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                PillButton("Browse Navidrome", nav::openServer, style = PillStyle.Ghost)
                             }
                         }
-                    }
-                }
-            }
-        },
-    ) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            HomeHeader(state)
-            LazyColumn(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { translationY = pull.distanceFraction.coerceAtMost(1.4f) * 28.dp.toPx() }
-                    .ditherScrollEdges(listState),
-                state = listState,
-                contentPadding = PaddingValues(bottom = bottom + 8.dp),
-            ) {
-                val home = state
-                if (home == null) {
-                    item { SkeletonRows(SkeletonKind.Track, 7, Modifier.padding(top = 16.dp)) }
-                } else if (home.isEmpty) {
-                    item {
-                        EmptyState(
-                            Illustration.Disc,
-                            "Nothing here yet",
-                            "Find a video or a channel and add it. The audio is saved on this device. You can also share a link here from YouTube.",
-                            Modifier.padding(top = 32.dp),
-                            actionLabel = "Search YouTube",
-                            onAction = nav::openSearch,
-                        )
-                    }
-                } else {
-                    if (home.continueListening.isNotEmpty()) {
-                        item(key = "continueHeader") { SectionHeader("Continue listening", Modifier.padding(top = 8.dp).animateItem()) }
-                        item(key = "continue") {
-                            val row = rememberLazyListState()
-                            LazyRow(
-                                Modifier.animateItem().ditherShelfEdges(row),
-                                state = row,
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                items(home.continueListening, key = { it.id }) { track ->
-                                    ContinueCard(track, { app.resume(track) }, { menu = track }, Modifier.animateItem())
+                        active == Filter.Playlists -> {
+                            item { ShelfTitle("Your playlists", "Manage") { nav.openLibrary(2) } }
+                            if (home.playlists.isEmpty()) item {
+                                EmptyState(Illustration.Stack, "No playlists yet", "Create your first playlist in Library.",
+                                    actionLabel = "Open Library", onAction = { nav.openLibrary(2) })
+                            }
+                            items(home.playlists, key = { it.playlist.id }) { entry ->
+                                Row(
+                                    Modifier.fillMaxWidth().tappable({ nav.openPlaylist(entry.playlist.id) })
+                                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    PlaylistArt(entry.covers, Modifier.size(60.dp))
+                                    Column(Modifier.padding(start = 14.dp)) {
+                                        Text(entry.playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(plural(entry.count, "track"), style = Slate.type.small, color = Slate.colors.textSecondary)
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (home.downloads.isNotEmpty()) {
-                        item(key = "downloadsHeader") {
-                            SectionHeader(
-                                "Downloading",
-                                Modifier.padding(top = 14.dp).animateItem(),
-                                count = home.downloads.size.toString(),
-                                actionLabel = "All",
-                                onAction = { nav.openLibrary(3) },
-                            )
-                        }
-                        items(home.downloads.take(3), key = { "dl-" + it.id }) { track ->
-                            TrackRow(
-                                track,
-                                onClick = { app.play(listOf(track)) },
-                                modifier = Modifier.animateItem(),
-                                onLongClick = { menu = track },
-                            )
-                        }
-                    }
-                    if (home.recent.isNotEmpty()) {
-                        item(key = "recentHeader") {
-                            SectionHeader(
-                                "Recently added",
-                                Modifier.padding(top = 14.dp).animateItem(),
-                                actionLabel = "Library",
-                                onAction = { nav.openLibrary(0) },
-                            )
-                        }
-                        items(home.recent, key = { "r-" + it.id }) { track ->
-                            TrackRow(
-                                track,
-                                onClick = { app.play(home.recent, home.recent.indexOf(track)) },
-                                modifier = Modifier.animateItem().appear(appearance, track.id),
-                                onLongClick = { menu = track },
-                                onMore = { menu = track },
-                                isCurrent = playing.id == track.id,
-                                isPlaying = playing.playing,
-                            )
-                        }
-                    }
-                    if (home.favourites.isNotEmpty()) {
-                        item(key = "favHeader") {
-                            SectionHeader("Favourites", Modifier.padding(top = 14.dp).animateItem(), count = home.favourites.size.toString())
-                        }
-                        item(key = "favourites") {
-                            val row = rememberLazyListState()
-                            LazyRow(
-                                Modifier.animateItem().ditherShelfEdges(row),
-                                state = row,
-                                contentPadding = PaddingValues(horizontal = 20.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                items(home.favourites, key = { it.id }) { track ->
-                                    SquareTile(
-                                        track,
-                                        { app.play(home.favourites, home.favourites.indexOf(track)) },
-                                        { menu = track },
-                                        Modifier.animateItem(),
-                                    )
+                        active != Filter.All -> {
+                            val offline = active == Filter.Offline
+                            val tracks = if (offline) home.offline else home.favourites
+                            if (tracks.isEmpty()) item {
+                                EmptyState(
+                                    Illustration.Disc,
+                                    if (offline) "No downloads yet" else "No favourites yet",
+                                    if (offline) "Download tracks to play them without a connection." else "Tap the heart on a saved track to keep it here.",
+                                    actionLabel = "Open Library", onAction = { nav.openLibrary(if (offline) 3 else 0) },
+                                )
+                            } else {
+                                item { ShelfTitle(plural(tracks.size, "track"), "Shuffle") { app.play(tracks, shuffle = true) } }
+                                itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
+                                    TrackRow(track, { app.play(tracks, index) }, onMore = { menu = track },
+                                        onLongClick = { menu = track }, isCurrent = playing.id == track.id, isPlaying = playing.playing)
                                 }
                             }
                         }
-                    }
-                    if (home.channels.isNotEmpty()) {
-                        item(key = "channelHeader") {
-                            SectionHeader(
-                                "Your channels",
-                                Modifier.padding(top = 14.dp).animateItem(),
-                                actionLabel = "All",
-                                onAction = { nav.openLibrary(1) },
-                            )
-                        }
-                        item(key = "channels") {
-                            val row = rememberLazyListState()
-                            LazyRow(
-                                Modifier.animateItem().padding(top = 4.dp).ditherShelfEdges(row),
-                                state = row,
-                                contentPadding = PaddingValues(horizontal = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                items(home.channels, key = { it.id }) { channel ->
-                                    ChannelBubble(channel, { nav.openChannel(channel.id) }, Modifier.animateItem())
+                        else -> {
+                            if (home.shortcuts.isNotEmpty() || home.playlistShortcuts.isNotEmpty()) {
+                                item("shortcuts") { Shortcuts(home, playing, showMenu) }
+                            }
+                            if (home.continueListening.isNotEmpty()) {
+                                item("resume") {
+                                    ShelfTitle("Continue listening")
+                                    TrackShelf(home.continueListening, playing, showMenu, resume = true)
+                                }
+                            }
+                            if (home.recent.isNotEmpty()) {
+                                item("recent") {
+                                    ShelfTitle("Recently added", "Library") { nav.openLibrary(0) }
+                                    TrackShelf(home.recent, playing, showMenu)
+                                }
+                            }
+                            if (home.channels.isNotEmpty()) {
+                                item("channels") {
+                                    ShelfTitle("Your channels", "See all") { nav.openLibrary(1) }
+                                    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        items(home.channels, key = { it.id }) { channel ->
+                                            Column(Modifier.width(106.dp).tappable({ nav.openChannel(channel.id) }),
+                                                horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Avatar(channel.avatarUrl, Modifier.size(100.dp))
+                                                Text(channel.name, Modifier.padding(top = 8.dp), style = Slate.type.button,
+                                                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (home.favourites.isNotEmpty()) {
+                                item("favourites") {
+                                    ShelfTitle("Favourites", "See all") { filter = Filter.Favourites }
+                                    TrackShelf(home.favourites.take(12), playing, showMenu)
+                                }
+                            }
+                            if (home.downloads.isNotEmpty()) {
+                                item("downloads") { ShelfTitle("Downloads", "See all") { nav.openLibrary(3) } }
+                                items(home.downloads.take(3), key = { "dl-" + it.id }) { track ->
+                                    TrackRow(track, { app.play(listOf(track)) }, onLongClick = { menu = track })
                                 }
                             }
                         }
@@ -295,162 +225,169 @@ fun HomeScreen() {
     menu?.let { TrackActionsSheet(it, onDismiss = { menu = null }) }
 }
 
-private fun greeting(): String = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
-    in 5..11 -> "Good morning"
-    in 12..17 -> "Good afternoon"
-    in 18..22 -> "Good evening"
-    else -> "Up late"
-}
-
 @Composable
-private fun HomeHeader(state: HomeState?) {
+private fun HomeHeader() {
     val nav = LocalNav.current
-    val date = remember { SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date()) }
-    Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 14.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Overline(greeting(), color = Slate.colors.accent)
-            Text("Listen", Modifier.semantics { heading() }, style = Slate.type.display)
-            val summary = buildList {
-                add(date)
-                if (state != null && state.trackCount > 0) {
-                    add(plural(state.trackCount, "track"))
-                    if (state.storageBytes > 0) add(formatBytes(state.storageBytes))
-                }
-            }.joinToString("  ·  ")
-            Overline(summary, Modifier.padding(top = 2.dp))
-        }
-        StatsButton(nav::openStats)
+    val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Good morning"
+        in 12..17 -> "Good afternoon"
+        else -> "Good evening"
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(greeting, Modifier.weight(1f).semantics { heading() },
+            style = Slate.type.display.copy(fontSize = 29.sp, lineHeight = 35.sp))
+        CircleIconButton(Icons.Rounded.Insights, "Listening stats", nav::openStats, iconSize = 25.dp)
     }
 }
 
-/** A cookie-shaped shortcut to listening stats; it turns a little further each time it is pressed. */
 @Composable
-private fun StatsButton(onClick: () -> Unit) {
+private fun Filters(filter: Filter, select: (Filter) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        FilterRow(filter, select, narrow = maxWidth < 360.dp)
+    }
+}
+
+@Composable
+private fun FilterRow(filter: Filter, select: (Filter) -> Unit, narrow: Boolean) {
     val colors = Slate.colors
     val haptics = rememberHaptics()
-    val turn = remember { androidx.compose.animation.core.Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val path = remember { androidx.compose.ui.graphics.Path() }
-    Box(
-        Modifier
-            .size(60.dp)
-            .pressScale(source, 0.88f)
-            .clickable(source, indication = null, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open listening stats") {
-                haptics.tick()
-                scope.launch { turn.animateTo(turn.targetValue + 90f, Motion.springy()) }
-                onClick()
-            }
-            .semantics { contentDescription = "Listening stats" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.size(56.dp)) {
-            drawPolygon(Shapes.Cookie9, colors.accentWash, path, turn.value + 10f)
-            drawPolygon(Shapes.Cookie9, colors.accent, path, turn.value + 10f, Stroke(1.5.dp.toPx()), alpha = 0.6f)
-        }
-        Icon(Icons.Rounded.Insights, null, Modifier.size(24.dp), tint = colors.accent)
-    }
-}
-
-@Composable
-private fun ContinueCard(track: Track, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
-    val total = track.durationSec * 1000
-    val fraction = if (total > 0) track.lastPositionMs.toFloat() / total else 0f
-    val left = ((total - track.lastPositionMs) / 1000).coerceAtLeast(0)
-    Column(
-        modifier
-            .width(252.dp)
-            .clip(RoundedCornerShape(Radius.l))
-            .tappable(onClick, onLongClick, onClickLabel = "Resume"),
-    ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(Radius.l))) {
-            Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(Radius.l), trimLetterbox = false)
-            ResumeBar(fraction, Modifier.align(Alignment.BottomCenter))
-            // Resume badge: a small scalloped disc with a play glyph.
+    Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 8.dp)) {
+        Filter.entries.forEach { item ->
+            val active = item == filter
+            val fill by animateColorAsState(if (active) colors.accent else colors.high, tween(160), label = "filter")
+            val tint by animateColorAsState(if (active) colors.onAccent else colors.text, tween(160), label = "filterText")
             Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 10.dp, bottom = 12.dp)
-                    .size(36.dp)
-                    .clip(PolygonShape(Shapes.Cookie9))
-                    .background(Slate.colors.accent),
+                Modifier.heightIn(min = 48.dp).clip(CircleShape)
+                    .tappable({ haptics.tick(); select(item) }, role = Role.Tab)
+                    .semantics { selected = active },
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = Slate.colors.onAccent) }
+            ) {
+                Text(item.label, Modifier.background(fill, CircleShape).padding(horizontal = if (narrow) 9.dp else 15.dp, vertical = 8.dp),
+                    style = Slate.type.small.copy(fontWeight = FontWeight.SemiBold), color = tint)
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(track.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(3.dp))
-        Overline(if (total > 0) "${formatTotal(left)} left · ${track.channelName}" else track.channelName)
-        Spacer(Modifier.height(4.dp))
-    }
-}
-
-/** A favourite, cut into its own expressive shape; pressing gives it a springy quarter turn. */
-@Composable
-private fun SquareTile(track: Track, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 132.dp) {
-    val polygon = remember(track.id) { Shapes.pick(track.id) }
-    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val turn by animateFloatAsState(if (pressed) 30f else 0f, Motion.springy(), label = "tileTurn")
-    Column(
-        modifier
-            .width(size)
-            .clip(RoundedCornerShape(Radius.m))
-            .combinedClickable(source, indication = null, onLongClick = onLongClick, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(size).pressScale(source, 0.92f).graphicsLayer {
-                shape = PolygonShape(polygon, turn)
-                clip = true
-            },
-        ) { Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp)) }
-        Spacer(Modifier.height(10.dp))
-        Text(track.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        Text(track.channelName, style = Slate.type.monoSmall, color = Slate.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(4.dp))
     }
 }
 
 @Composable
-private fun ChannelBubble(channel: SavedChannel, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier
-            .width(86.dp)
-            .clip(RoundedCornerShape(Radius.m))
-            .tappable(onClick)
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box {
-            Avatar(channel.avatarUrl, Modifier.size(68.dp).border(1.5.dp, Slate.colors.hairlineStrong, CircleShape))
-            if (channel.autoDownload) {
-                // Marks channels whose new uploads arrive on their own.
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(Slate.colors.accent)
-                        .border(2.dp, Slate.colors.bg, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.Add, "Auto-adds new uploads", Modifier.size(13.dp), tint = Slate.colors.onAccent)
+private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) -> Unit) {
+    val nav = LocalNav.current
+    val app = LocalApp.current
+    val total = home.shortcuts.size + home.playlistShortcuts.size
+    val colors = Slate.colors
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        val columns = when {
+            maxWidth >= 600.dp -> 3
+            maxWidth < 270.dp -> 1
+            else -> 2
+        }
+        val artSize = if (maxWidth < 320.dp) 48.dp else 58.dp
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (start in 0 until total step columns) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(columns) { offset ->
+                        val index = start + offset
+                        val track = home.shortcuts.getOrNull(index)
+                        val entry = home.playlistShortcuts.getOrNull(index - home.shortcuts.size)
+                        if (track == null && entry == null) {
+                            Spacer(Modifier.weight(1f))
+                            return@repeat
+                        }
+                        val current = track != null && playing.id == track.id
+                        Row(
+                            Modifier.weight(1f).clip(RoundedCornerShape(Radius.xs))
+                                .background(if (current) colors.accentWash else colors.raised.copy(alpha = 0.92f))
+                                .tappable(
+                                    onClick = {
+                                        when {
+                                            entry != null -> nav.openPlaylist(entry.playlist.id)
+                                            track != null && track.isResumable() -> app.resume(track)
+                                            else -> app.play(home.shortcuts, index)
+                                        }
+                                    },
+                                    onLongClick = track?.let { { onMenu(it) } },
+                                    onLongClickLabel = "Track options",
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(artSize)) {
+                                if (entry != null) PlaylistArt(entry.covers, Modifier.fillMaxSize(), 0.dp)
+                                else Artwork(track?.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
+                                if (current) {
+                                    Box(Modifier.fillMaxSize().background(colors.bg.copy(alpha = 0.54f)), contentAlignment = Alignment.Center) {
+                                        Equalizer(playing.playing)
+                                    }
+                                }
+                            }
+                            Column(Modifier.padding(horizontal = 9.dp, vertical = 4.dp)) {
+                                Text(track?.title ?: entry?.playlist?.name.orEmpty(),
+                                    style = Slate.type.button.copy(fontSize = 13.sp, lineHeight = 16.sp),
+                                    color = if (current) colors.accent else colors.text,
+                                    maxLines = if (entry != null) 1 else 2, overflow = TextOverflow.Ellipsis)
+                                if (entry != null) {
+                                    Text("Playlist", style = Slate.type.small, color = colors.textSecondary, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            channel.name,
-            Modifier.padding(horizontal = 4.dp),
-            style = Slate.type.small,
-            color = Slate.colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+    }
+}
+
+@Composable
+private fun ShelfTitle(title: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp).heightIn(min = 50.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = Slate.type.headline.copy(fontWeight = FontWeight.Bold))
+        if (action != null) {
+            Row(Modifier.heightIn(min = 48.dp).tappable(onAction, role = Role.Button).padding(start = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(action, style = Slate.type.small, color = Slate.colors.textSecondary)
+                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = Slate.colors.textSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackShelf(tracks: List<Track>, playing: PlaybackMarker, onMenu: (Track) -> Unit, resume: Boolean = false) {
+    val app = LocalApp.current
+    val colors = Slate.colors
+    val shape = RoundedCornerShape(Radius.xs)
+    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
+            val width = if (resume) 212.dp else 148.dp
+            Column(
+                Modifier.width(width).tappable(
+                    onClick = { if (resume) app.resume(track) else app.play(tracks, index) },
+                    onLongClick = { onMenu(track) }, onClickLabel = if (resume) "Resume" else "Play",
+                    onLongClickLabel = "Track options",
+                ),
+            ) {
+                Box(Modifier.fillMaxWidth().height(if (resume) 122.dp else width).clip(shape)) {
+                    Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), shape, trimLetterbox = !resume)
+                    if (resume) {
+                        Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(32.dp)
+                            .background(colors.raised, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(22.dp), tint = colors.text)
+                        }
+                        if (track.durationSec > 0) ResumeBar(track.lastPositionMs / (track.durationSec * 1000f), Modifier.align(Alignment.BottomCenter))
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(track.title, style = Slate.type.button, color = if (track.id == playing.id) colors.accent else colors.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val subtitle = if (resume && track.durationSec > 0) {
+                    formatTotal(track.durationSec - track.lastPositionMs / 1000) + " left · " + track.channelName
+                } else track.channelName
+                Text(subtitle, Modifier.padding(top = 2.dp), style = Slate.type.small, color = colors.textSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }

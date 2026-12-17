@@ -2,15 +2,13 @@ package dev.ytlisten.ui.dither
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import coil3.SingletonImageLoader
@@ -20,6 +18,7 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import dev.ytlisten.ui.components.artworkModel
 import dev.ytlisten.ui.theme.SlateColors
+import dev.ytlisten.ui.theme.blurred
 import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,11 +29,12 @@ import kotlinx.coroutines.withContext
 class ArtSample(val bitmap: Bitmap, val hue: Int?) {
     /** The artwork hue flattened to a quiet tone that sits well in the slate palette. */
     fun tone(colors: SlateColors): Color {
-        val base = hue ?: return colors.hairlineStrong
+        val base = hue ?: return colors.accent
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(base, hsl)
-        hsl[1] = (hsl[1] * 0.55f).coerceAtMost(0.26f)
-        hsl[2] = if (colors.isDark) 0.23f else 0.78f
+        if (hsl[1] < 0.09f) return colors.accent
+        hsl[1] = hsl[1].coerceIn(0.38f, 0.75f)
+        hsl[2] = if (colors.isDark) 0.73f else 0.36f
         return Color(ColorUtils.HSLToColor(hsl))
     }
 }
@@ -49,7 +49,7 @@ object ArtSampler {
         val key = source ?: "seed:$seed"
         cache.get(key)?.let { return it }
         val loaded = source?.let { fromImage(context, it) }
-        val sample = loaded ?: synthetic(seed)
+        val sample = loaded ?: withContext(Dispatchers.Default) { synthetic(seed) }
         // Only cache real artwork under its source, so a failed load can be retried.
         if (loaded != null || source == null) cache.put(key, sample)
         return sample
@@ -68,8 +68,8 @@ object ArtSampler {
                 val full = result.image.toBitmap()
                 val soft = soften(full)
                 val palette = Palette.from(full).maximumColorCount(16).generate()
-                val swatch = palette.mutedSwatch ?: palette.darkMutedSwatch
-                    ?: palette.vibrantSwatch ?: palette.dominantSwatch
+                val swatch = palette.vibrantSwatch ?: palette.mutedSwatch
+                    ?: palette.darkMutedSwatch ?: palette.dominantSwatch
                 ArtSample(soft, swatch?.rgb)
             } catch (e: CancellationException) {
                 throw e
@@ -78,18 +78,10 @@ object ArtSampler {
             }
         }
 
-    /** Downscale in two steps so the result reads as blurred without a blur pass. */
     private fun soften(source: Bitmap): Bitmap {
         val side = minOf(source.width, source.height)
         val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
-        val tiny = Bitmap.createScaledBitmap(square, 16, 16, true)
-        val out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(tiny, null, android.graphics.Rect(0, 0, SIZE, SIZE), paint)
-        paint.alpha = 110
-        canvas.drawBitmap(square, null, android.graphics.Rect(0, 0, SIZE, SIZE), paint)
-        return out
+        return blurred(Bitmap.createScaledBitmap(square, SIZE, SIZE, true), 4)
     }
 
     /** Deterministic soft shapes for tracks without usable artwork. */

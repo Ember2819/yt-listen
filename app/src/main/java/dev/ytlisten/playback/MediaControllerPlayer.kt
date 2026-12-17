@@ -6,9 +6,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
@@ -19,12 +21,15 @@ import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -53,8 +58,8 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     init {
         scope.launch {
-            library.tracks().collect { list ->
-                libraryById = list.associateBy { it.id }
+            library.tracks().map { list -> list.associateBy { it.id } }.flowOn(Dispatchers.Default).collect { index ->
+                libraryById = index
                 publish()
             }
         }
@@ -63,6 +68,7 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     // ---- connection ----
 
+    @OptIn(UnstableApi::class)
     private fun connect() {
         if (controller?.isConnected == true || connectJob?.isActive == true) return
         connectJob = scope.launch {

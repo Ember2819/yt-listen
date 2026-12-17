@@ -1,15 +1,17 @@
 package dev.ytlisten.ui.settings
 
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,11 +22,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import dev.ytlisten.ui.common.OnReselect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,11 +45,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -49,51 +60,40 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.R
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ColorPalette
-import dev.ytlisten.core.ThemeMode
 import dev.ytlisten.core.Settings
+import dev.ytlisten.core.ThemeMode
+import dev.ytlisten.core.WallpaperBlur
+import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.NotificationPermission
+import dev.ytlisten.ui.common.OnReselect
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.NameDialog
 import dev.ytlisten.ui.components.Overline
+import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ScreenHeader
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SeekBar
-import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.SegmentedTabs
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SlateToggle
 import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.DitherBackdrop
-import dev.ytlisten.ui.dither.DitherProgressBar
-import dev.ytlisten.ui.dither.ditherEdge
-import dev.ytlisten.ui.dither.DitherEdge
-import dev.ytlisten.ui.dither.rememberArtSample
-import dev.ytlisten.ui.theme.LocalDither
-import dev.ytlisten.ui.theme.Radius
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.graphicsLayer
-import dev.ytlisten.ui.components.drawPolygon
-import dev.ytlisten.ui.components.rememberSpin
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.components.SegmentedTabs
 import dev.ytlisten.ui.server.ConnectServerSheet
 import dev.ytlisten.ui.server.ServerStatus
+import dev.ytlisten.ui.theme.LocalReduceMotion
+import dev.ytlisten.ui.theme.LocalWallpaper
+import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.blackened
 import dev.ytlisten.ui.theme.label
 import dev.ytlisten.ui.theme.variant
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.semantics.contentDescription
 import kotlin.math.roundToInt
 
 @Composable
@@ -103,6 +103,12 @@ fun SettingsScreen() {
     val storage by model.storage.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
     val context = LocalContext.current
+    val app = LocalApp.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) app.perform("Couldn’t open that image. Try another photo.") {
+            app.wallpaper.replace(context.applicationContext, uri)
+        }
+    }
     val update by model.update.collectAsStateWithLifecycle()
     var editingPiped by rememberSaveable { mutableStateOf(false) }
     var editingRepo by rememberSaveable { mutableStateOf(false) }
@@ -120,10 +126,37 @@ fun SettingsScreen() {
         fun set(transform: (Settings) -> Settings) {
             model.update(transform)
         }
-        val scroll = rememberScrollState()
-        OnReselect(3) { scroll.animateScrollTo(0) }
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = bottom + 16.dp)) {
-            Group("Downloads") {
+        val scroll = rememberLazyListState()
+        OnReselect(3) { scroll.animateScrollToItem(0) }
+        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+            group("Appearance") {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("Theme", style = Slate.type.bodyStrong)
+                    Segments(listOf("System", "Light", "Dark", "Black"), current.themeMode.ordinal) { index ->
+                        set { it.copy(themeMode = ThemeMode.entries[index]) }
+                    }
+                }
+                PalettePicker(current.palette, current.themeMode) { palette ->
+                    haptics.tick()
+                    set { it.copy(palette = palette) }
+                }
+                WallpaperSetting(
+                    current.wallpaperBlur,
+                    choose = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    remove = {
+                        app.perform("Couldn’t remove the wallpaper") { app.wallpaper.replace(context.applicationContext, null) }
+                    },
+                    onBlur = { blur -> set { it.copy(wallpaperBlur = blur) } },
+                )
+                ToggleRow(
+                    "Audio visualizer",
+                    if (LocalReduceMotion.current) "Paused while Android animations are off."
+                    else "Show the live audio spectrum in Now playing.",
+                    current.visualizer,
+                ) { on -> set { it.copy(visualizer = on) } }
+                DitherSetting(current.ditherIntensity) { value -> set { it.copy(ditherIntensity = value) } }
+            }
+            group("Downloads") {
                 ToggleRow("Download on Wi-Fi only", "Waits for an unmetered network.", current.downloadOnWifiOnly) { on ->
                     set { it.copy(downloadOnWifiOnly = on) }
                 }
@@ -136,7 +169,7 @@ fun SettingsScreen() {
                             AudioQuality.DATA_SAVER -> "Smallest files, for tight storage or data."
                         },
                         style = Slate.type.small,
-                        color = Slate.colors.textTertiary,
+                        color = Slate.colors.textSecondary,
                     )
                     Spacer(Modifier.height(10.dp))
                     Segments(
@@ -148,10 +181,10 @@ fun SettingsScreen() {
                     }
                 }
             }
-            Group("Listening") {
+            group("Listening") {
                 ValueRow("Listening stats", "Minutes listened, streaks and your top tracks.", nav::openStats, trailing = "›")
             }
-            Group("Playback") {
+            group("Playback") {
                 ToggleRow("Skip silence", "Jumps over quiet gaps.", current.skipSilence) { on -> set { it.copy(skipSilence = on) } }
                 ToggleRow("Normalize volume", "Evens out loud and quiet tracks.", current.normalizeVolume) { on ->
                     set { it.copy(normalizeVolume = on) }
@@ -160,32 +193,7 @@ fun SettingsScreen() {
                     set { it.copy(loopQueue = on) }
                 }
             }
-            Group("Appearance") {
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-                    Text("Theme", style = Slate.type.bodyStrong)
-                    Text(
-                        when (current.themeMode) {
-                            ThemeMode.SYSTEM -> "Follows the system's light or dark setting."
-                            ThemeMode.LIGHT -> "Always light."
-                            ThemeMode.DARK -> "Always dark."
-                            ThemeMode.BLACK -> "Dark on true black, easy on OLED screens."
-                        },
-                        style = Slate.type.small,
-                        color = Slate.colors.textTertiary,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Segments(listOf("System", "Light", "Dark", "Black"), current.themeMode.ordinal) { index ->
-                        haptics.tick()
-                        set { it.copy(themeMode = ThemeMode.entries[index]) }
-                    }
-                }
-                PalettePicker(current.palette, current.themeMode) { palette ->
-                    haptics.tick()
-                    set { it.copy(palette = palette) }
-                }
-                DitherSetting(current.ditherIntensity) { value -> set { it.copy(ditherIntensity = value) } }
-            }
-            Group("Sources") {
+            group("Sources") {
                 ToggleRow("yt-dlp fallback", "Tries yt-dlp when the faster sources fail.", current.enableYtDlpFallback) { on ->
                     set { it.copy(enableYtDlpFallback = on) }
                 }
@@ -195,7 +203,7 @@ fun SettingsScreen() {
                     { editingPiped = true },
                 )
             }
-            Group("Navidrome") {
+            group("Navidrome") {
                 when (val s = server) {
                     is ServerStatus.Connected -> {
                         ValueRow("Browse ${s.server.name}", "Signed in as ${s.server.user}. Songs stream from the server.", nav::openServer, trailing = "›")
@@ -209,7 +217,7 @@ fun SettingsScreen() {
                     )
                 }
             }
-            Group("Storage") {
+            group("Storage") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(formatBytes(storage.bytes), style = Slate.type.monoLarge.copy(fontSize = Slate.type.display.fontSize))
@@ -218,7 +226,7 @@ fun SettingsScreen() {
                     PillButton("Clear downloads", { confirmClear = true }, style = PillStyle.Danger, enabled = storage.downloaded.isNotEmpty())
                 }
             }
-            Group("Updates") {
+            group("Updates") {
                 val repo = model.effectiveRepo(current)
                 ValueRow("Current version", "The version installed on this device.", null, trailing = model.currentVersion)
                 ValueRow(
@@ -246,8 +254,8 @@ fun SettingsScreen() {
                     model.dismissUpdate()
                 }
             }
-            NotificationRow()
-            Group("About") {
+            item("notifications") { NotificationRow() }
+            group("About") {
                 val version = remember {
                     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "—"
                 }
@@ -314,11 +322,15 @@ fun SettingsScreen() {
     }
 }
 
+private fun LazyListScope.group(title: String, content: @Composable () -> Unit) = item(title) {
+    Column { SettingsGroup(title, content) }
+}
+
 @Composable
-private fun Group(title: String, content: @Composable () -> Unit) {
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
     val colors = Slate.colors
-    val shape = RoundedCornerShape(Radius.xl)
-    SectionHeader(title, Modifier.padding(top = 14.dp))
+    val shape = RoundedCornerShape(Radius.m)
+    SectionHeader(title, Modifier.padding(top = 4.dp))
     Column(
         Modifier
             .padding(horizontal = 16.dp)
@@ -348,7 +360,7 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = Slate.type.bodyStrong)
-            Text(detail, style = Slate.type.small, color = Slate.colors.textTertiary)
+            Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary)
         }
         Spacer(Modifier.width(16.dp))
         SlateToggle(checked, null)
@@ -367,7 +379,7 @@ private fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trai
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = Slate.type.bodyStrong)
-            Text(detail, style = Slate.type.small, color = Slate.colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) {
             Spacer(Modifier.width(16.dp))
@@ -384,9 +396,8 @@ private fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
 @Composable
 private fun PalettePicker(selected: ColorPalette, mode: ThemeMode, onSelect: (ColorPalette) -> Unit) {
     val colors = Slate.colors
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp)) {
         Text("Palette", style = Slate.type.bodyStrong)
-        Text("Colors for the whole app, in light and dark.", style = Slate.type.small, color = colors.textTertiary)
         Spacer(Modifier.height(10.dp))
         ColorPalette.entries.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -408,43 +419,51 @@ private fun PaletteTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val colors = Slate.colors
-    val shape = RoundedCornerShape(Radius.l)
-    val edge by animateColorAsState(if (active) colors.accent else colors.hairline, label = "paletteEdge")
+    val shape = RoundedCornerShape(Radius.s)
+    val edge by animateColorAsState(if (active) swatch.accent else swatch.hairline, label = "paletteEdge")
     Column(
-        modifier
-            .clip(shape)
-            .background(swatch.surface)
+        modifier.clip(shape).background(swatch.raised)
             .border(if (active) 1.5.dp else Dp.Hairline, edge, shape)
             .tappable(onClick, role = Role.RadioButton)
-            .semantics {
-                this.selected = active
-                contentDescription = "$label palette"
-            }
-            .padding(12.dp),
+            .semantics { selected = active }
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            listOf(swatch.bg, swatch.high, swatch.accent).forEachIndexed { i, c ->
-                Box(
-                    Modifier
-                        .offset(x = (-6 * i).dp)
-                        .size(20.dp)
-                        .background(c, CircleShape)
-                        .border(Dp.Hairline, swatch.hairlineStrong, CircleShape),
-                )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Box(Modifier.size(13.dp).background(swatch.high, CircleShape))
+            Box(Modifier.size(19.dp).background(swatch.accent, CircleShape), contentAlignment = Alignment.Center) {
+                if (active) Icon(Icons.Rounded.Check, null, Modifier.size(14.dp), tint = swatch.onAccent)
             }
-            Spacer(Modifier.weight(1f))
-            // The chosen palette is marked by a turning, popping shape in its own accent.
-            val pop by animateFloatAsState(if (active) 1f else 0f, Motion.springy(), label = "palettePop")
-            if (pop > 0.01f) {
-                val path = remember { androidx.compose.ui.graphics.Path() }
-                Canvas(Modifier.size(18.dp).graphicsLayer { scaleX = pop; scaleY = pop; rotationZ = (1f - pop) * -120f }) {
-                    drawPolygon(Shapes.Sunny, swatch.accent, path)
-                }
-            }
+            Box(Modifier.size(13.dp).background(swatch.textSecondary, CircleShape))
         }
-        Spacer(Modifier.height(10.dp))
-        Text(label, style = Slate.type.button, color = swatch.text, maxLines = 1)
+        Spacer(Modifier.height(5.dp))
+        Text(label, style = Slate.type.small, color = swatch.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun WallpaperSetting(blur: WallpaperBlur, choose: () -> Unit, remove: () -> Unit, onBlur: (WallpaperBlur) -> Unit) {
+    val wallpaper = LocalApp.current.wallpaper
+    val preview = LocalWallpaper.current
+    val colors = Slate.colors
+    val hasPhoto = wallpaper.source != null
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text("Wallpaper", style = Slate.type.bodyStrong)
+        Text("Blur a photo behind your library and player.", style = Slate.type.small, color = colors.textSecondary)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (preview != null) Image(preview, null, Modifier.size(48.dp).clip(RoundedCornerShape(Radius.xs)), contentScale = ContentScale.Crop)
+            PillButton(
+                if (hasPhoto) "Change" else "Choose photo", choose, Modifier.weight(1f), PillStyle.Secondary,
+                icon = if (hasPhoto) null else Icons.Rounded.PhotoLibrary,
+                loading = wallpaper.busy, compact = true,
+            )
+            if (hasPhoto) PillButton("Remove", remove, style = PillStyle.Ghost, enabled = !wallpaper.busy, compact = true)
+        }
+        if (hasPhoto) {
+            Text("Blur", Modifier.padding(top = 12.dp), style = Slate.type.bodyStrong)
+            Segments(listOf("Soft", "Medium", "Strong"), blur.ordinal) { onBlur(WallpaperBlur.entries[it]) }
+        }
     }
 }
 
@@ -454,32 +473,10 @@ private fun DitherSetting(saved: Float, onSave: (Float) -> Unit) {
     var scrubbing by remember { mutableStateOf(false) }
     LaunchedEffect(saved) { if (!scrubbing) local = saved }
     val colors = Slate.colors
-    val focused = LocalWindowInfo.current.isWindowFocused
-    val sample = rememberArtSample(null, "dither-preview")
-    val shape = RoundedCornerShape(Radius.l)
-
     fun snap(value: Float) = if (value < 0.04f) 0f else value
 
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-        androidx.compose.runtime.CompositionLocalProvider(LocalDither provides snap(local)) {
-            Box(Modifier.fillMaxWidth().height(168.dp).clip(shape).border(Dp.Hairline, colors.hairline, shape)) {
-                DitherBackdrop(sample, drifting = focused)
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .ditherEdge(DitherEdge.Bottom, colors.surface, 64.dp, snap(local)),
-                )
-                Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
-                    Overline("Preview", color = colors.textSecondary)
-                    Spacer(Modifier.height(8.dp))
-                    DitherProgressBar({ 0.62f })
-                }
-                Box(Modifier.align(Alignment.TopEnd).padding(12.dp).size(8.dp).background(colors.accent, CircleShape))
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Dither intensity", Modifier.weight(1f), style = Slate.type.bodyStrong)
             Text(
                 if (snap(local) == 0f) "Off" else "${(local * 100).roundToInt()}%",
@@ -520,7 +517,7 @@ private fun NotificationRow() {
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Notifications are off", style = Slate.type.bodyStrong)
-            Text("Needed for playback controls and download progress.", style = Slate.type.small, color = Slate.colors.textTertiary)
+            Text("Needed for playback controls and download progress.", style = Slate.type.small, color = Slate.colors.textSecondary)
         }
         Spacer(Modifier.width(12.dp))
         PillButton("Allow", { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }, style = PillStyle.Secondary)

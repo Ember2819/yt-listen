@@ -6,8 +6,7 @@ import dev.ytlisten.core.ColorPalette
 import dev.ytlisten.core.ThemeMode
 
 /**
- * A color palette (slate is the original and default). Cool, flat, quiet: depth comes from one-step surface changes and 1px
- * hairlines, never from shadows or gradients.
+ * App colours shared by the player, the library and the settings previews.
  */
 @Immutable
 data class SlateColors(
@@ -21,7 +20,7 @@ data class SlateColors(
     val text: Color,
     val textSecondary: Color,
     val textTertiary: Color,
-    /** The single accent: a desaturated cool tone. */
+    /** Foreground for highlights and fill for primary actions. */
     val accent: Color,
     val onAccent: Color,
     /** Accent at a whisper, for selected rows and chips. */
@@ -246,6 +245,44 @@ val LightHarbor = SlateColors(
     positive = Color(0xFF4A6B3C),
 )
 
+// The brighter accents keep neutral text and feedback colours from their base palettes.
+val DarkRose = DarkPlum.copy(
+    bg = Color(0xFF160F13), surface = Color(0xFF21161B), raised = Color(0xFF2D1E24), high = Color(0xFF3E2931),
+    hairline = Color(0xFF422C34), hairlineStrong = Color(0xFF65404C), text = Color(0xFFFFF3F5),
+    textSecondary = Color(0xFFD4B6C1), textTertiary = Color(0xFFB1919D),
+    accent = Color(0xFFFF9FBA), onAccent = Color(0xFF32101C), accentWash = Color(0xFF482333),
+)
+val LightRose = LightPlum.copy(
+    bg = Color(0xFFFFF6F7), surface = Color(0xFFFFFBFC), raised = Color.White, high = Color(0xFFF4E1E7),
+    hairline = Color(0xFFEBD9DE), hairlineStrong = Color(0xFFD9B6C1), text = Color(0xFF27151D),
+    textSecondary = Color(0xFF684956), textTertiary = Color(0xFF795966),
+    accent = Color(0xFFAD2758), onAccent = Color.White, accentWash = Color(0xFFFFDEE8),
+)
+val DarkCobalt = DarkSlate.copy(
+    bg = Color(0xFF080D1A), surface = Color(0xFF10182B), raised = Color(0xFF18233B), high = Color(0xFF213053),
+    hairline = Color(0xFF253453), hairlineStrong = Color(0xFF3B507F), text = Color(0xFFF0F4FF),
+    textSecondary = Color(0xFFB5C3E2), textTertiary = Color(0xFF8D9EC6),
+    accent = Color(0xFF92B7FF), onAccent = Color(0xFF081737), accentWash = Color(0xFF1B3365),
+)
+val LightCobalt = LightSlate.copy(
+    bg = Color(0xFFF4F7FF), surface = Color(0xFFFAFBFF), raised = Color.White, high = Color(0xFFE4EBFC),
+    hairline = Color(0xFFD3DFF8), hairlineStrong = Color(0xFFB2C3E7), text = Color(0xFF0F1B39),
+    textSecondary = Color(0xFF3E5077), textTertiary = Color(0xFF56688C),
+    accent = Color(0xFF174FD0), onAccent = Color.White, accentWash = Color(0xFFDDE8FF),
+)
+val DarkCitrus = DarkMoss.copy(
+    bg = Color(0xFF10120C), surface = Color(0xFF181B12), raised = Color(0xFF22261A), high = Color(0xFF303523),
+    hairline = Color(0xFF363C29), hairlineStrong = Color(0xFF4F5939), text = Color(0xFFF7FBEF),
+    textSecondary = Color(0xFFC5CEB4), textTertiary = Color(0xFF9DA889),
+    accent = Color(0xFFC4F563), onAccent = Color(0xFF142000), accentWash = Color(0xFF304112),
+)
+val LightCitrus = LightMoss.copy(
+    bg = Color(0xFFFAFCEF), surface = Color(0xFFFEFFF7), raised = Color.White, high = Color(0xFFEAF0D7),
+    hairline = Color(0xFFDBE4C2), hairlineStrong = Color(0xFFBCC99A), text = Color(0xFF1B210B),
+    textSecondary = Color(0xFF475430), textTertiary = Color(0xFF5E6B48),
+    accent = Color(0xFF46670B), onAccent = Color.White, accentWash = Color(0xFFE1F4B9),
+)
+
 /** Dark with true black underneath, for OLED screens: every surface steps down one level. */
 fun SlateColors.blackened(): SlateColors = copy(
     bg = Color.Black,
@@ -266,6 +303,9 @@ fun ColorPalette.variant(dark: Boolean): SlateColors = when (this) {
     ColorPalette.DUNE -> if (dark) DarkDune else LightDune
     ColorPalette.PLUM -> if (dark) DarkPlum else LightPlum
     ColorPalette.HARBOR -> if (dark) DarkHarbor else LightHarbor
+    ColorPalette.ROSE -> if (dark) DarkRose else LightRose
+    ColorPalette.COBALT -> if (dark) DarkCobalt else LightCobalt
+    ColorPalette.CITRUS -> if (dark) DarkCitrus else LightCitrus
 }
 
 /** The colors for a palette in a theme mode, given whether the system is currently dark. */

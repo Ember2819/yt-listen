@@ -4,46 +4,38 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
-import dev.ytlisten.ui.dither.DitherEdge
-import dev.ytlisten.ui.dither.DitherTiles
-import dev.ytlisten.ui.dither.fineCellPx
-import dev.ytlisten.ui.dither.tileBrush
-import dev.ytlisten.ui.theme.LocalDither
 import dev.ytlisten.ui.theme.Slate
-import kotlin.math.roundToInt
 
 /** Measurements shared by everything that floats at the bottom of the screen. */
 object Dock {
@@ -51,13 +43,13 @@ object Dock {
     val Margin = 16.dp
 
     /** Space between the floating nav and the system navigation area. */
-    val BottomGap = 12.dp
-    val NavHeight = 64.dp
+    val BottomGap = 4.dp
+    val NavHeight = 60.dp
 
     /** Space between the mini player and the nav. */
-    val Gap = 8.dp
+    val Gap = 6.dp
     val MaxWidth = 520.dp
-    val CardRadius = 32.dp
+    val CardRadius = 14.dp
 
     /** How far the solid backdrop rises above the topmost floating element. */
     val Lip = 8.dp
@@ -114,7 +106,7 @@ fun DockedBar(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
         modifier
             // It is drawn with the screen, beneath the dock's backdrop, so it brings its own,
             // reaching down to meet the other.
-            .dockBackdrop(colors.bg, colors.hairline, LocalDither.current, lip = 6.dp, below = Dock.Gap + 1.dp)
+            .dockBackdrop(colors.bg, lip = 6.dp, below = Dock.Gap + 1.dp)
             .padding(horizontal = Dock.Margin)
             .widthIn(max = Dock.MaxWidth)
             .fillMaxWidth()
@@ -130,37 +122,21 @@ fun DockedBar(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
 }
 
 /**
- * The calm ground floating controls sit on: solid from [lip] above the element to [below] under
- * it, spanning the screen, with a Bayer ramp [ramp] tall dissolving content into it from above.
- * Without dithering a hairline marks the edge instead. Draws outside the element's bounds.
+ * Fade the list behind the dock without obscuring the last visible cover.
  */
 private fun Modifier.dockBackdrop(
     color: Color,
-    edge: Color,
-    intensity: Float,
     lip: Dp = 0.dp,
     below: Dp = 0.dp,
     ramp: Dp = Dock.Ramp,
 ): Modifier = drawWithCache {
-    val cell = fineCellPx()
-    val cells = (ramp.toPx() / cell).roundToInt()
-    val brush = if (intensity > 0f && cells >= 2) {
-        tileBrush(DitherTiles.ramp(color.toArgb(), cell, cells, DitherEdge.Bottom), y = TileMode.Clamp)
-    } else null
-    val rise = lip.toPx()
-    // Wider than the element, so a narrow bar still backs the whole window.
+    val top = -lip.toPx()
+    val fade = Brush.verticalGradient(listOf(color.copy(alpha = 0f), color), top - ramp.toPx(), top)
     val left = -size.width
     val width = size.width * 3
     onDrawBehind {
-        drawRect(color, Offset(left, -rise), Size(width, size.height + rise + below.toPx()))
-        if (cells < 2) return@onDrawBehind
-        if (brush == null) {
-            drawRect(edge, Offset(left, -rise), Size(width, 1.dp.toPx()))
-        } else {
-            translate(left, -rise - cells * cell) {
-                drawRect(brush, size = Size(width, (cells * cell).toFloat()), alpha = 0.55f + 0.45f * intensity)
-            }
-        }
+        drawRect(color, Offset(left, top), Size(width, size.height - top + below.toPx()))
+        if (ramp > 0.dp) drawRect(fade, Offset(left, top - ramp.toPx()), Size(width, ramp.toPx()))
     }
 }
 
@@ -177,7 +153,7 @@ fun DockBackdrop(height: Dp, ramp: Dp, modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .height(height)
             // Runs past the bottom edge so nothing shows through while the strip slides.
-            .dockBackdrop(colors.bg, colors.hairline, LocalDither.current, below = height, ramp = ramp)
+            .dockBackdrop(colors.bg, below = height, ramp = ramp)
             .pointerInput(Unit) { detectTapGestures { } },
     )
 }

@@ -38,12 +38,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.graphics.shapes.Morph
-import dev.ytlisten.ui.shapes.MorphShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.theme.Motion
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Track
@@ -65,8 +59,6 @@ fun rememberInLibrary(videoId: String): Boolean {
     val hidden by LocalApp.current.hidden.collectAsStateWithLifecycle()
     return saved && videoId !in hidden
 }
-
-private val rowArtMorph by lazy { Morph(Shapes.Square, Shapes.Cookie9) }
 
 @Composable
 fun DurationBadge(text: String, modifier: Modifier = Modifier) {
@@ -181,7 +173,7 @@ fun TrackRow(
     val library = LocalDeps.current.library
     val app = LocalApp.current
     val done = track.downloadState == DownloadState.DONE
-    val rowFill by animateColorAsState(if (selected) colors.accentWash else colors.bg, label = "rowFill")
+    val rowFill by animateColorAsState(if (selected) colors.accentWash else colors.accentWash.copy(alpha = 0f), label = "rowFill")
     Column(
         modifier
             .fillMaxWidth()
@@ -192,15 +184,8 @@ fun TrackRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SelectionSlot(selectionMode, selected)
-            // The playing track's artwork blooms into a scalloped disc that turns with the music.
-            val bloom = animateFloatAsState(if (isCurrent) 1f else 0f, Motion.springy(), label = "rowBloom")
-            val turn = rememberSpin(isCurrent && isPlaying, 30f)
             Box(
-                Modifier.size(52.dp).graphicsLayer {
-                    val p = bloom.value.coerceIn(0f, 1f)
-                    shape = MorphShape(rowArtMorph, p, turn.floatValue * p)
-                    clip = true
-                },
+                Modifier.size(52.dp).clip(RoundedCornerShape(Radius.xs)),
                 contentAlignment = Alignment.Center,
             ) {
                 Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))

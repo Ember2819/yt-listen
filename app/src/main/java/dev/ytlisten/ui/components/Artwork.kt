@@ -26,7 +26,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import dev.ytlisten.ui.dither.ditherTexture
+import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 import java.io.File
@@ -53,14 +53,14 @@ fun Artwork(
     Box(
         modifier
             .clip(shape)
-            .background(colors.raised)
-            .ditherTexture(colors.hairlineStrong, 0.16f),
+            .background(colors.raised),
         contentAlignment = Alignment.Center,
     ) {
         if (!loaded) Icon(fallback, null, Modifier.fillMaxSize(0.36f), tint = colors.textTertiary)
         if (!source.isNullOrBlank()) {
-            val request = remember(source) {
-                ImageRequest.Builder(context).data(artworkModel(source)).crossfade(260).build()
+            val still = LocalReduceMotion.current
+            val request = remember(source, still, context) {
+                ImageRequest.Builder(context).data(artworkModel(source)).crossfade(if (still) 0 else 140).build()
             }
             AsyncImage(
                 model = request,

@@ -4,7 +4,6 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -16,14 +15,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
@@ -265,39 +259,5 @@ fun Modifier.ditherReveal(progress: () -> Float): Modifier = composed {
         }
     } else {
         Modifier.graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
-    }
-}
-
-/** Swaps content by dissolving the new value over the old one in dither order. */
-@Composable
-fun <T : Any> DitherSwap(
-    value: T,
-    modifier: Modifier = Modifier,
-    durationMillis: Int = 520,
-    content: @Composable (T) -> Unit,
-) {
-    var shown by remember { mutableStateOf(value) }
-    var previous by remember { mutableStateOf<T?>(null) }
-    val progress = remember { Animatable(1f) }
-    LaunchedEffect(value) {
-        if (value != shown) {
-            previous = shown
-            progress.snapTo(0f)
-            shown = value
-        }
-        if (progress.value < 1f) {
-            progress.animateTo(1f, tween(durationMillis, delayMillis = 60, easing = LinearEasing))
-        }
-        previous = null
-    }
-    Box(modifier, propagateMinConstraints = true) {
-        listOfNotNull(previous, shown).distinct().forEach { item ->
-            key(item) {
-                Box(
-                    Modifier.ditherReveal { if (item == shown) progress.value else 1f },
-                    propagateMinConstraints = true,
-                ) { content(item) }
-            }
-        }
     }
 }

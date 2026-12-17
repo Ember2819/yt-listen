@@ -116,20 +116,3 @@ fun SpinningOutline(
         drawPolygon(polygon, color, path, turn?.value ?: 0f, Stroke(strokeWidth.toPx()))
     }
 }
-
-/** Degrees turned at [degreesPerSecond] while [running]; holds its angle when stopped. */
-@Composable
-fun rememberSpin(running: Boolean, degreesPerSecond: Float = 24f): androidx.compose.runtime.FloatState {
-    val angle = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val still = LocalReduceMotion.current
-    androidx.compose.runtime.LaunchedEffect(running && !still, degreesPerSecond) {
-        if (!running || still) return@LaunchedEffect
-        var last = androidx.compose.runtime.withFrameNanos { it }
-        while (true) {
-            val now = androidx.compose.runtime.withFrameNanos { it }
-            angle.floatValue = (angle.floatValue + (now - last) / 1e9f * degreesPerSecond) % 360f
-            last = now
-        }
-    }
-    return angle
-}

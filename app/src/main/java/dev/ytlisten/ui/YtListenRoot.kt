@@ -1,30 +1,15 @@
 package dev.ytlisten.ui
 
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.BoxScope
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.delay
-import dev.ytlisten.ui.theme.LocalReduceMotion
-import dev.ytlisten.ui.components.ToastState
-import dev.ytlisten.ui.components.ToastHost
-import dev.ytlisten.ui.components.OverlayScaffold
-import dev.ytlisten.ui.components.FloatingNav
-import dev.ytlisten.ui.components.DockScrollState
-import dev.ytlisten.ui.components.DockBackdrop
-import dev.ytlisten.ui.components.Dock
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.animateFloatAsState
-import android.view.accessibility.AccessibilityManager
 import android.Manifest
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -36,12 +21,15 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,9 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,13 +62,21 @@ import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.NavActions
-import dev.ytlisten.ui.common.ServerItem
 import dev.ytlisten.ui.common.NotificationPermission
+import dev.ytlisten.ui.common.ServerItem
 import dev.ytlisten.ui.common.UiDeps
+import dev.ytlisten.ui.common.attempt
 import dev.ytlisten.ui.common.toUiDeps
-import dev.ytlisten.ui.components.PillStyle
+import dev.ytlisten.ui.components.Dock
+import dev.ytlisten.ui.components.DockBackdrop
+import dev.ytlisten.ui.components.DockScrollState
+import dev.ytlisten.ui.components.FloatingNav
+import dev.ytlisten.ui.components.OverlayScaffold
 import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.SlateSheet
+import dev.ytlisten.ui.components.ToastHost
+import dev.ytlisten.ui.components.ToastState
 import dev.ytlisten.ui.dither.DitherIllustration
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.player.MiniPlayerHeight
@@ -86,9 +84,16 @@ import dev.ytlisten.ui.player.PlayerHost
 import dev.ytlisten.ui.player.PlayerSheetState
 import dev.ytlisten.ui.player.rememberPlayerSheetState
 import dev.ytlisten.ui.share.SharedLinkSheet
+import dev.ytlisten.ui.theme.LocalReduceMotion
+import dev.ytlisten.ui.theme.LocalVisualizerEnabled
+import dev.ytlisten.ui.theme.LocalWallpaper
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.SlateTheme
+import dev.ytlisten.ui.theme.WallpaperBackground
+import dev.ytlisten.ui.theme.rememberWallpaper
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 
 /** Entry composable. */
@@ -119,7 +124,17 @@ fun ListenApp(
     val settings by remember(deps) { deps.settings.settings }.collectAsStateWithLifecycle(Settings())
     SlateTheme(mode = settings.themeMode, palette = settings.palette, ditherIntensity = settings.ditherIntensity) {
         val app: AppViewModel = viewModel(factory = viewModelFactory { initializer { AppViewModel(deps) } })
-        CompositionLocalProvider(LocalDeps provides deps, LocalApp provides app) {
+        val context = LocalContext.current.applicationContext
+        LaunchedEffect(app) {
+            attempt { app.wallpaper.load(context) }.onFailure { app.message("Couldn’t load your wallpaper") }
+        }
+        val wallpaper = rememberWallpaper(app.wallpaper.source, settings.wallpaperBlur)
+        CompositionLocalProvider(
+            LocalDeps provides deps,
+            LocalApp provides app,
+            LocalWallpaper provides wallpaper,
+            LocalVisualizerEnabled provides settings.visualizer,
+        ) {
             Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, startRoute, startExpanded)
         }
     }
@@ -227,8 +242,9 @@ private fun Shell(
         }
     }
 
-    val hasPlayer by remember(deps) { deps.player.state.map { it.current != null } }
-        .collectAsStateWithLifecycle(deps.player.state.value.current != null)
+    val playerState = deps.player.state
+    val hasPlayer by remember(playerState) { playerState.map { it.current != null } }
+        .collectAsStateWithLifecycle(remember(playerState) { playerState.value.current != null })
 
     // With nothing to play there is no sheet to be open (the tab bar must not stay tucked away).
     LaunchedEffect(hasPlayer) { if (!hasPlayer && sheet.expanded) sheet.collapse() }
@@ -278,6 +294,7 @@ private fun Shell(
 
     CompositionLocalProvider(LocalNav provides nav) {
         Box(Modifier.fillMaxSize().background(colors.bg)) {
+            LocalWallpaper.current?.let { WallpaperBackground(it) }
             OverlayScaffold(
                 // Above sheets and modals, so a message is never hidden by what caused it.
                 foreground = { blocked ->

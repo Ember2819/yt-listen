@@ -24,6 +24,9 @@
 - Search itself only searches YouTube
 - Downloads audio to your device for offline playback
 - Or stream your own music from a Navidrome (or any Subsonic) server instead of keeping it on the phone: Settings → Navidrome, or the server button in Library. Browse albums, artists and playlists, search, and shuffle the whole server; plays count on the server too
+- Home shortcuts for recent listening and playlists, with filters for favourites, playlists and offline tracks
+- A live frequency spectrum in Now playing, drawn from playback audio without microphone access
+- Nine colour palettes in System, Light, Dark or Black mode. Pick a photo in **Settings → Appearance** for a blurred background across the app
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer
 - Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp

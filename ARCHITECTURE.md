@@ -25,6 +25,16 @@ resolves an audio stream through the extractor fallback chain, downloads it to a
 `player` is a facade over a Media3 `MediaController` connected to `PlaybackService` (MediaSessionService), so
 playback survives screen-off and shows the native media notification / lockscreen / quick-settings player.
 
+## Now playing and appearance
+`SpectrumTap` reads decoded PCM between silence skipping and speed adjustment. It timestamps 16 FFT bands for
+playback, then `AudioSpectrum` interpolates the levels audible at draw time. The expanded player draws the spectrum
+and delayed traces on a Compose Canvas. With the player closed, paused, covered by a player sheet or in the background,
+or with animations disabled, the tap only advances its clock. The sample-data activity supplies synthetic levels.
+
+`Settings` stores the palette, mode, blur strength and visualizer preference. A picked photo is downsampled to at
+most 480 pixels on its longest edge and saved in the app's no-backup directory. The UI shares a bitmap blurred off
+the main thread. No persistent access to the original is needed.
+
 ## Spotify, SoundCloud and Pandora links
 Listen only searches YouTube. A link from another music service is read for its song list (title, artists, length).
 SoundCloud tracks then play and download from SoundCloud; every other song is found on YouTube, and nothing is

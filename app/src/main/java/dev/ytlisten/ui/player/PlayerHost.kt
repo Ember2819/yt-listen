@@ -1,18 +1,9 @@
 package dev.ytlisten.ui.player
 
-import dev.ytlisten.ui.components.dockSideInset
-import dev.ytlisten.ui.components.Dock
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.foundation.layout.padding
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -23,6 +14,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,37 +27,38 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.withFrameNanos
-import androidx.graphics.shapes.Morph
-import dev.ytlisten.ui.dither.rememberVisualizer
-import dev.ytlisten.ui.shapes.MorphShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.theme.LocalDither
-import dev.ytlisten.ui.theme.LocalReduceMotion
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.components.Artwork
+import dev.ytlisten.ui.components.Dock
 import dev.ytlisten.ui.components.TrackActionsSheet
-import dev.ytlisten.ui.dither.DitherBackdrop
-import dev.ytlisten.ui.dither.DitherSwap
+import dev.ytlisten.ui.components.dockSideInset
 import dev.ytlisten.ui.dither.rememberArtSample
+import dev.ytlisten.ui.dither.rememberVisualizer
+import dev.ytlisten.ui.theme.LocalReduceMotion
+import dev.ytlisten.ui.theme.LocalVisualizerEnabled
 import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
@@ -75,27 +68,6 @@ import kotlinx.coroutines.flow.map
 val MiniPlayerHeight = 64.dp
 private val MiniArtSize = 44.dp
 private val MiniArtStart = 10.dp
-
-/** Corner radius of [Shapes.Tile] as a fraction of its side. */
-private const val TILE_CORNER = 0.11f
-
-private val artMorph by lazy { Morph(Shapes.Cookie9, Shapes.Tile) }
-
-/** Degrees the mini player's artwork has turned; it turns only while playing. */
-@Composable
-private fun rememberArtSpin(running: Boolean): androidx.compose.runtime.MutableFloatState {
-    val angle = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
-        var last = withFrameNanos { it }
-        while (true) {
-            val now = withFrameNanos { it }
-            angle.floatValue = (angle.floatValue + (now - last) / 1e9f * 22f) % 360f
-            last = now
-        }
-    }
-    return angle
-}
 
 internal enum class PlayerOverlay { None, Queue, Sleep, Speed, Menu }
 
@@ -201,7 +173,6 @@ fun PlayerHost(
         val slot = measured ?: estimate
         val swipe = remember { ArtSwipe() }
         val paused = animateFloatAsState(if (state.isPlaying || state.isBuffering) 1f else 0.93f, Motion.gentle(), label = "artScale")
-        val spin = rememberArtSpin(state.isPlaying && showMini && !LocalReduceMotion.current)
 
         val drag = rememberDraggableState { sheet.dragBy(it) }
         Box(
@@ -242,21 +213,14 @@ fun PlayerHost(
                     drawRect(lerp(colors.raised, colors.bg, (sheet.progress * 2.5f).coerceIn(0f, 1f)))
                 },
             )
-            val live = resting && state.isPlaying && overlay == PlayerOverlay.None
-            val levels = rememberVisualizer(live && !LocalReduceMotion.current)
             if (showFull) {
+                val live = resting && state.isPlaying && overlay == PlayerOverlay.None &&
+                    LocalVisualizerEnabled.current && !LocalReduceMotion.current
+                val levels = rememberVisualizer(live)
                 val sample = rememberArtSample(track.thumbnailUrl, track.id)
-                DitherBackdrop(
-                    sample,
-                    drifting = live,
-                    modifier = Modifier.graphicsLayer { alpha = ((sheet.progress - 0.05f) * 1.6f).coerceIn(0f, 1f) },
-                    levels = levels,
-                    art = {
-                        val side = slot.width * paused.value
-                        val inset = (slot.width - side) / 2f
-                        Rect(slot.left + inset + swipe.offset, slot.top + inset, slot.left + inset + side + swipe.offset, slot.top + inset + side)
-                    },
-                    artRadius = { slot.width * paused.value * TILE_CORNER },
+                PlayerBackdrop(
+                    sample, levels, slot,
+                    Modifier.graphicsLayer { alpha = ((sheet.progress - 0.05f) * 1.6f).coerceIn(0f, 1f) },
                 )
             }
 
@@ -278,12 +242,12 @@ fun PlayerHost(
                         translationY = lerp((miniHeight - miniSide) / 2f, slot.top + inset, p)
                         alpha = 1f - (abs(swipe.offset) / width).coerceIn(0f, 1f) * p
                         rotationZ = swipe.offset / width * 4f * p
-                        // A turning scalloped disc in the mini player that opens into the square tile.
-                        shape = MorphShape(artMorph, p, spin.floatValue * (1f - p))
+                        // Interpolate the visible radius, compensating for this layer's scale.
+                        shape = RoundedCornerShape(lerp(7.dp.toPx(), 16.dp.toPx(), p) / scale)
                         clip = true
                     },
             ) {
-                DitherSwap(ArtKey(track.id, track.thumbnailUrl), Modifier.fillMaxSize()) { key ->
+                Crossfade(ArtKey(track.id, track.thumbnailUrl), Modifier.fillMaxSize(), tween(210), label = "sleeve") { key ->
                     Artwork(key.url, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
                 }
             }
@@ -298,7 +262,6 @@ fun PlayerHost(
                     onCollapse = sheet::collapse,
                     overlay = overlay,
                     onOverlay = { overlay = it },
-                    levels = levels,
                     modifier = Modifier.graphicsLayer {
                         val p = sheet.progress
                         alpha = ((p - 0.4f) / 0.6f).coerceIn(0f, 1f)
