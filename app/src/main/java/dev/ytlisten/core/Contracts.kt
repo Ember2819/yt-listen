@@ -14,8 +14,9 @@ interface SearchRepository {
     /** Metadata for several videos, in order; ids that fail to resolve are skipped. */
     suspend fun resolveVideos(ids: List<String>): List<VideoItem>
     /**
-     * Accepts text holding a Spotify, SoundCloud or Pandora link (song, album, playlist or artist) and finds each of
-     * its songs on YouTube; only YouTube is ever searched. Returns null if [text] holds no such link.
+     * Accepts text holding a Spotify, SoundCloud or Pandora link (song, album, playlist or artist). SoundCloud tracks
+     * are returned as they are where SoundCloud streams them; every other song is found on YouTube, the only service
+     * ever searched. Returns null if [text] holds no such link.
      * [onProgress] is called with (songs looked up so far, songs in total) from a background thread.
      */
     suspend fun resolveMusicLink(text: String, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): MusicLinkMatches?

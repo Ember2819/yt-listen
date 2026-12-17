@@ -5,7 +5,7 @@
 <h1 align="center">Listen</h1>
 
 <p align="center">
-  Save YouTube videos as audio and listen offline. No account, no API keys.
+  Save YouTube videos and SoundCloud tracks as audio and listen offline. No account, no API keys.
 </p>
 
 <p align="center">
@@ -19,7 +19,9 @@
 ## Features
 
 - Search YouTube videos and channels, and follow channels in your library
-- Open Spotify, SoundCloud and Pandora links (songs, albums, playlists and artists) shared to the app, pasted or copied to the clipboard: each song is found on YouTube, so you can play it or save it offline. Search itself only searches YouTube
+- Play and download music straight from SoundCloud: share, paste or copy a link to a track, set or artist. Tracks SoundCloud doesn't stream freely (Go+, DRM-protected or blocked in your region) are found on YouTube instead
+- Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
+- Search itself only searches YouTube
 - Downloads audio to your device for offline playback
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer
@@ -44,7 +46,7 @@ The debug build installs as a separate app (`dev.ytlisten.debug`) next to a rele
 
 ## Disclaimer
 
-Listen is not affiliated with or endorsed by YouTube, Google, Spotify, SoundCloud or Pandora. It never streams or downloads audio from Spotify, SoundCloud or Pandora: it reads a link's song titles and plays matching uploads from YouTube. Use it only for content you have the right to download.
+Listen is not affiliated with or endorsed by YouTube, Google, Spotify, SoundCloud or Pandora. Audio comes only from YouTube and, for SoundCloud links, from SoundCloud's public streams; it never bypasses Go+ or DRM. It never streams or downloads audio from Spotify or Pandora: it reads a link's song titles and plays matching uploads from YouTube. Use it only for content you have the right to download.
 
 ## License
 

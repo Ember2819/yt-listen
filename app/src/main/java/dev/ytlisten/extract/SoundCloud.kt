@@ -2,6 +2,7 @@ package dev.ytlisten.extract
 
 import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicService
+import dev.ytlisten.core.SoundCloudId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import okhttp3.OkHttpClient
@@ -50,6 +51,17 @@ object SoundCloudLinks {
         return null
     }
 
+    /** Where each full track link in [text] starts, with the track's [SoundCloudId]. */
+    fun tracks(text: String): List<Pair<Int, String>> =
+        PAGE.findAll(text).mapNotNull { m -> trackId(m.value)?.let { m.range.first to it } }.toList()
+
+    /** The [SoundCloudId] of the track page [url] leads to; null for anything else, private links included. */
+    fun trackId(url: String?): String? {
+        val ref = url?.let(::parse)?.takeIf { it.kind == MusicLinkKind.TRACK } ?: return null
+        val (artist, track) = ref.url.removePrefix("https://soundcloud.com/").split('/', limit = 2)
+        return SoundCloudId.of(artist, track)
+    }
+
     private val NOT_TRACKS = setOf("sets", "albums", "reposts", "likes", "followers", "following", "comments", "spotlight")
 
     /** A short share link in [text], with a scheme. */
@@ -90,8 +102,8 @@ object SoundCloudLinks {
 }
 
 /**
- * Reads SoundCloud song lists through NewPipeExtractor's SoundCloud service (titles, uploaders and lengths only;
- * Listen never streams or searches SoundCloud).
+ * Reads SoundCloud song lists through NewPipeExtractor's SoundCloud service. The tracks' audio comes from
+ * [SoundCloudBackend]. Listen never searches SoundCloud.
  */
 class SoundCloudClient(private val client: OkHttpClient = Http.client) : MusicLinkSource {
     override val service = MusicService.SOUNDCLOUD
@@ -112,8 +124,15 @@ class SoundCloudClient(private val client: OkHttpClient = Http.client) : MusicLi
         val sc = ServiceList.SoundCloud
         return when (ref.kind) {
             MusicLinkKind.TRACK -> {
-                val e = sc.getStreamExtractor(ref.url).apply { fetchPage() }
-                MusicEntity(ref.kind, e.name, listOf(SoundCloudLinks.track(e.name, e.uploaderName.orEmpty(), e.length)))
+                val e = sc.getStreamExtractor(ref.url)
+                try {
+                    e.fetchPage()
+                } catch (unavailable: ContentNotAvailableException) {
+                    // Go+ and region-blocked tracks still say what they are, which is enough to find them on YouTube.
+                    if (runCatching { e.name }.getOrNull().isNullOrBlank()) throw unavailable
+                }
+                val song = SoundCloudLinks.track(e.name, e.uploaderName.orEmpty(), e.length)
+                MusicEntity(ref.kind, e.name, listOf(song.copy(soundCloudId = SoundCloudLinks.trackId(ref.url))))
             }
             MusicLinkKind.ARTIST -> {
                 val channel = sc.getChannelExtractor(ref.url).apply { fetchPage() }
@@ -131,6 +150,7 @@ class SoundCloudClient(private val client: OkHttpClient = Http.client) : MusicLi
     }
 
     private fun toTrack(s: StreamInfoItem) = SoundCloudLinks.track(s.name, s.uploaderName.orEmpty(), s.duration)
+        .copy(soundCloudId = SoundCloudLinks.trackId(s.url))
 
     /** Items from [extractor]'s pages, up to [limit]. */
     private fun <I : org.schabi.newpipe.extractor.InfoItem, R> collect(

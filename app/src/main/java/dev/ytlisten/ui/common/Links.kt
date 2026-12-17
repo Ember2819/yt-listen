@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.view.textclassifier.TextClassifier
 import androidx.core.content.FileProvider
+import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.Track
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.YouTubeLinks
@@ -26,7 +27,7 @@ fun findYouTubeLink(text: String?): String? =
 
 /**
  * The first link inside arbitrary text that Listen can open: YouTube, or a Spotify, SoundCloud or Pandora link
- * whose songs are matched to YouTube.
+ * (see [MusicLinks]).
  */
 fun findSupportedLink(text: String?): String? = findYouTubeLink(text) ?: MusicLinks.find(text)
 
@@ -90,8 +91,8 @@ fun shareLink(context: Context, title: String, url: String) {
 }
 
 /**
- * Shares a playlist as its name followed by `watch_videos` links: YouTube opens each as a playlist,
- * and Listen offers to save the whole thing back as a playlist (see [YouTubeLinks.collection]).
+ * Shares a playlist as its name followed by `watch_videos` links, which YouTube opens as playlists, and the links of
+ * its SoundCloud tracks, in the playlist's order. Listen offers to save the whole thing back as a playlist (see [YouTubeLinks.collection]).
  */
 fun sharePlaylist(context: Context, name: String, tracks: List<Track>) {
     if (tracks.isEmpty()) return
@@ -99,7 +100,7 @@ fun sharePlaylist(context: Context, name: String, tracks: List<Track>) {
     val text = buildString {
         appendLine(name)
         appendLine(plural(tracks.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "")
-        tracks.map { it.id }.distinct().chunked(YouTubeLinks.WATCH_VIDEOS_MAX).forEach { appendLine(YouTubeLinks.watchVideosUrl(it)) }
+        YouTubeLinks.playlistUrls(tracks.map { it.id }).forEach { appendLine(it) }
     }.trimEnd()
     shareLink(context, name, text)
 }
@@ -112,7 +113,7 @@ fun shareTracks(context: Context, tracks: List<Track>) {
         else -> shareLink(
             context,
             plural(tracks.size, "track"),
-            tracks.joinToString("\n\n") { "${it.title}\n${YouTubeLinks.shortVideoUrl(it.id)}" },
+            tracks.joinToString("\n\n") { "${it.title}\n${SoundCloudId.url(it.id) ?: YouTubeLinks.shortVideoUrl(it.id)}" },
         )
     }
 }

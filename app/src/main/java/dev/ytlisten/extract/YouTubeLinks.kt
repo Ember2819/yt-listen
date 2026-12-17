@@ -1,5 +1,6 @@
 package dev.ytlisten.extract
 
+import dev.ytlisten.core.SoundCloudId
 import java.net.URI
 import java.net.URLDecoder
 
@@ -10,7 +11,7 @@ object YouTubeLinks {
         data class Channel(val ref: ChannelRef) : Parsed
     }
 
-    /** Several videos shared together, in order. [name] is only known for a shared playlist. */
+    /** Several videos (or SoundCloud tracks) shared together, in order. [name] is only known for a shared playlist. */
     data class Collection(val name: String?, val ids: List<String>)
 
     /** YouTube plays a `watch_videos` link as an unnamed playlist, but stops reading ids after this many. */
@@ -19,6 +20,7 @@ object YouTubeLinks {
     private val ID = Regex("^[A-Za-z0-9_-]{11}$")
     private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
     private val URL_IN_TEXT = Regex("""(?i)\b((?:https?://)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/[^\s<>"']*)""")
+    private val TRACK_COUNT = Regex("""^\d+ tracks?(?: ·|$)""")
     private val YT_HOSTS = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "gaming.youtube.com")
 
     fun isVideoId(s: String) = ID.matches(s)
@@ -72,18 +74,37 @@ object YouTubeLinks {
     /** A link YouTube opens as a playlist of these videos (at most [WATCH_VIDEOS_MAX] are read). */
     fun watchVideosUrl(ids: List<String>) = "https://www.youtube.com/watch_videos?video_ids=" + ids.joinToString(",")
 
+    /** Links that hold [ids] in order: runs of YouTube videos as `watch_videos` links, SoundCloud tracks as their own. */
+    fun playlistUrls(ids: List<String>): List<String> {
+        val out = ArrayList<String>()
+        val run = ArrayList<String>()
+        fun flush() {
+            run.chunked(WATCH_VIDEOS_MAX).mapTo(out) { watchVideosUrl(it) }
+            run.clear()
+        }
+        for (id in ids.distinct()) {
+            val soundCloud = SoundCloudId.url(id)
+            if (soundCloud == null) run += id else { flush(); out += soundCloud }
+        }
+        flush()
+        return out
+    }
+
     fun shortVideoUrl(id: String) = "https://youtu.be/$id"
 
     /**
-     * Several videos in [text]: one or more `watch_videos` links (how Listen shares a playlist), or
-     * two or more video links (several tracks shared at once). Null when [text] holds fewer than that.
-     * The playlist name is the first line of the text, when that line is not a link itself.
+     * Several videos in [text]: one or more `watch_videos` links (how Listen shares a playlist), or two or more video
+     * or SoundCloud track links (several tracks shared at once). Null when [text] holds fewer than that.
+     * The playlist name is the first line of a shared playlist's text, when that line is not a link itself.
      */
     fun collection(text: String): Collection? {
         val ids = LinkedHashSet<String>()
         var watchVideos = false
-        for (match in URL_IN_TEXT.findAll(text)) {
-            val raw = match.value.trimEnd('.', ',', ')', ']', '!', '?')
+        val soundCloud = SoundCloudLinks.tracks(text)
+        val links = URL_IN_TEXT.findAll(text).map { it.range.first to it.value } + soundCloud
+        for ((_, link) in links.sortedBy { it.first }) {
+            if (SoundCloudId.isTrack(link)) { ids += link; continue }
+            val raw = link.trimEnd('.', ',', ')', ']', '!', '?')
             val url = if (raw.startsWith("http", ignoreCase = true)) raw else "https://$raw"
             val listed = watchVideosIds(url)
             if (listed != null) {
@@ -94,10 +115,11 @@ object YouTubeLinks {
             }
         }
         if (ids.isEmpty() || (!watchVideos && ids.size < 2)) return null
-        val name = if (!watchVideos) null else text.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() }
-            ?.takeUnless { URL_IN_TEXT.containsMatchIn(it) }
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(2).toList()
+        // A playlist of SoundCloud tracks alone has no watch_videos link, but still has its "12 tracks" line.
+        val playlist = watchVideos || lines.getOrNull(1)?.let { TRACK_COUNT.containsMatchIn(it) } == true
+        val name = if (!playlist) null else lines.firstOrNull()
+            ?.takeUnless { URL_IN_TEXT.containsMatchIn(it) || SoundCloudLinks.find(it) != null }
             ?.take(120)
         return Collection(name, ids.toList())
     }

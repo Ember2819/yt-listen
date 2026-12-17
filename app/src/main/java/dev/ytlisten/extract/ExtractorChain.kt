@@ -8,6 +8,7 @@ import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.SearchRepository
 import dev.ytlisten.core.SettingsRepository
+import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.MusicService
@@ -69,13 +70,17 @@ object Chain {
         failures.joinToString(", ") { (n, e) -> "$n (${ErrorText.short(e)})" }
 }
 
-/** Resolves a playable audio URL for a video through NewPipe → Piped → Invidious → yt-dlp, with a short-lived cache. */
+/**
+ * Resolves a playable audio URL for a video through NewPipe → Piped → Invidious → yt-dlp, with a short-lived cache.
+ * A SoundCloud track ([SoundCloudId]) only ever resolves through [soundCloud].
+ */
 class StreamResolver(
     private val settings: SettingsRepository,
     private val newPipe: NewPipeBackend,
     private val piped: PipedBackend,
     private val invidious: InvidiousBackend,
     val ytDlp: YtDlpBackend,
+    private val soundCloud: SoundCloudBackend = SoundCloudBackend(),
 ) {
     private val cache = ConcurrentHashMap<String, ResolvedStream>()
 
@@ -92,14 +97,15 @@ class StreamResolver(
                 if (c.backend !in exclude && c.expiresAt > System.currentTimeMillis()) return c
             }
         }
-        val backends = buildList<StreamBackend> {
+        // SoundCloud tracks have one source, so a rejected URL is retried there with a fresh one rather than excluded.
+        val backends = if (SoundCloudId.isTrack(videoId)) listOf(soundCloud) else buildList<StreamBackend> {
             add(newPipe); add(piped); add(invidious)
             if (s.enableYtDlpFallback) add(ytDlp)
         }.filter { it.name !in exclude }
         val (stream, _) = Chain.firstSuccess("resolve $videoId", backends, timeoutMs = {
             when (it) {
                 is YtDlpBackend -> 120_000L // first run unpacks Python
-                is NewPipeBackend -> 25_000L
+                is NewPipeBackend, is SoundCloudBackend -> 25_000L
                 else -> 40_000L // instance rotation tries several instances
             }
         }) { it.resolve(videoId, q) }
@@ -118,7 +124,7 @@ class ChainSearchRepository(
     private val piped: PipedBackend,
     private val invidious: InvidiousBackend,
     private val resolver: StreamResolver,
-    /** Where music links' song lists are read from. Their songs are only ever searched for on YouTube. */
+    /** Where music links' song lists are read from. Songs are only ever searched for on YouTube. */
     private val musicSources: List<MusicLinkSource> = listOf(SpotifyClient(), SoundCloudClient(), PandoraClient()),
 ) : SearchRepository {
     private val searchBackends: List<SearchBackend> = listOf(newPipe, piped, invidious)
@@ -204,7 +210,7 @@ class ChainSearchRepository(
             channelName = s.channelName ?: "",
             channelId = s.channelId,
             durationSec = s.durationSec,
-            thumbnailUrl = YouTubeLinks.videoThumbnail(id),
+            thumbnailUrl = if (SoundCloudId.isTrack(id)) s.thumbnailUrl else YouTubeLinks.videoThumbnail(id),
             isLive = s.isLive,
         )
     }
@@ -245,7 +251,7 @@ class ChainSearchRepository(
             songs.map { song ->
                 async {
                     gate.withPermit {
-                        matchSong(song, failures).also { onProgress(done.incrementAndGet(), songs.size) }
+                        (soundCloudTrack(song) ?: matchSong(song, failures)).also { onProgress(done.incrementAndGet(), songs.size) }
                     }
                 }
             }.awaitAll()
@@ -262,7 +268,20 @@ class ChainSearchRepository(
             source.service == MusicService.SOUNDCLOUD -> "${entity.name} \u00b7 Latest tracks"
             else -> "${entity.name} \u00b7 Top tracks"
         }
-        return MusicLinkMatches(source.service, entity.kind, name, items, songs.size)
+        return MusicLinkMatches(source.service, entity.kind, name, items, songs.size, direct = items.count { SoundCloudId.isTrack(it.id) })
+    }
+
+    /** [song] as SoundCloud streams it. Null when it doesn't: Go+, DRM-protected, region-blocked or from another service. */
+    private suspend fun soundCloudTrack(song: MusicTrack): VideoItem? {
+        val id = song.soundCloudId ?: return null
+        return try {
+            videoInfo(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.i("ExtractorChain", "$id doesn't play from SoundCloud, looking on YouTube: ${e.message}")
+            null
+        }
     }
 
     /**

@@ -12,6 +12,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.AllSourcesFailedException
@@ -118,7 +119,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val id = track.id
         // If yt-dlp only failed at *resolving*, a direct download won't do better.
         val ytDlpResolveFailed = failures.any { it.first == engine.ytDlp.name && it.second !is StreamRejectedException }
-        if (!ytDlpEnabled || ytDlpResolveFailed || failures.all { ErrorText.isNetwork(it.second) }) {
+        if (!ytDlpEnabled || SoundCloudId.isTrack(id) || ytDlpResolveFailed || failures.all { ErrorText.isNetwork(it.second) }) {
             throw Chain.failed("download", failures.distinctBy { it.first })
         }
         try {
@@ -153,7 +154,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         dao.transition(id, listOf(DownloadState.RESOLVING.name), DownloadState.DOWNLOADING.name, null)
         var lastDb = 0L
         var lastNotif = 0L
-        val size = ChunkedDownloader().download(stream, part, meta) { p ->
+        val onProgress: suspend (Float) -> Unit = { p ->
             val now = System.currentTimeMillis()
             if (now - lastDb >= PROGRESS_INTERVAL_MS) {
                 lastDb = now
@@ -164,6 +165,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 foreground(title, p, indeterminate = false)
             }
         }
+        val size = if (stream.isHls) HlsDownloader().download(stream, part, onProgress)
+        else ChunkedDownloader().download(stream, part, meta, onProgress)
         if (size <= 0) throw IOException("Downloaded file is empty")
         val dest = storage.audioFile(id, stream.ext)
         withContext(Dispatchers.IO) {
