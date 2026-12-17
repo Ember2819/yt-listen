@@ -31,11 +31,11 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.dither.ditherTexture
-import dev.ytlisten.ui.theme.LocalDither
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Slate
+import design.dither.components.rememberHaptics
+import design.dither.dither.ditherTexture
+import design.dither.theme.Dither
+import design.dither.theme.LocalDither
+import design.dither.theme.Motion
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 
@@ -48,7 +48,7 @@ fun SwipeToRemove(
     label: String = "Remove",
     content: @Composable () -> Unit,
 ) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val haptics = rememberHaptics()
     val dither = LocalDither.current
     var offset by remember { mutableFloatStateOf(0f) }
@@ -80,7 +80,7 @@ fun SwipeToRemove(
             ) {
                 Row(Modifier.padding(end = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                     val tint = if (armed) colors.danger else colors.textTertiary
-                    Text(label, style = Slate.type.button, color = tint)
+                    Text(label, style = Dither.type.button, color = tint)
                     Spacer(Modifier.width(8.dp))
                     Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(20.dp), tint = tint)
                 }

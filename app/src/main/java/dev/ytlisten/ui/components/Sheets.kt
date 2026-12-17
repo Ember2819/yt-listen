@@ -63,10 +63,21 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
-import dev.ytlisten.ui.shapes.PolygonShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.theme.Motion
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.DitherDialog
+import design.dither.components.DitherSheet
+import design.dither.components.DitherTextField
+import design.dither.components.Hairline
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.SectionHeader
+import design.dither.components.drawPolygon
+import design.dither.components.pressScale
+import design.dither.shapes.PolygonShape
+import design.dither.shapes.Shapes
+import design.dither.theme.Dither
+import design.dither.theme.Motion
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.Track
@@ -82,7 +93,6 @@ import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.shareAudioFile
 import dev.ytlisten.ui.common.shareLink
 import dev.ytlisten.ui.common.url
-import dev.ytlisten.ui.theme.Slate
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.first
@@ -98,7 +108,7 @@ fun SheetAction(
     enabled: Boolean = true,
     detail: String? = null,
 ) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val tint = when {
         !enabled -> colors.textTertiary
         danger -> colors.danger
@@ -128,8 +138,8 @@ fun SheetAction(
             Icon(icon, null, Modifier.size(19.dp), tint = if (enabled) glyph else glyph.copy(alpha = 0.45f))
         }
         Spacer(Modifier.width(14.dp))
-        Text(label, Modifier.weight(1f), style = Slate.type.body, color = tint)
-        if (detail != null) Text(detail, style = Slate.type.mono, color = colors.textTertiary)
+        Text(label, Modifier.weight(1f), style = Dither.type.body, color = tint)
+        if (detail != null) Text(detail, style = Dither.type.mono, color = colors.textTertiary)
     }
 }
 
@@ -142,8 +152,8 @@ fun SheetHeader(artwork: String?, title: String, subtitle: String) {
         Artwork(artwork, Modifier.size(52.dp), PolygonShape(Shapes.Cookie9))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = Slate.type.bodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = Dither.type.bodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = Dither.type.small, color = Dither.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     Hairline(Modifier.padding(bottom = 6.dp))
@@ -156,7 +166,7 @@ fun VideoActionsSheet(video: VideoItem, onDismiss: () -> Unit, showChannelAction
     val nav = LocalNav.current
     val context = LocalContext.current
     val inLibrary = rememberInLibrary(video.id)
-    SlateSheet(onDismiss) { close ->
+    DitherSheet(onDismiss) { close ->
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             SheetHeader(video.thumbnailUrl, video.title, video.channelName)
             SheetAction(Icons.Rounded.PlayArrow, "Play now", { close { app.playNow(video) } }, detail = if (inLibrary) null else "STREAM")
@@ -225,7 +235,7 @@ fun TrackActionsSheet(
         TrackDetailsDialog(current, onDismiss)
         return
     }
-    SlateSheet(onDismiss) { close ->
+    DitherSheet(onDismiss) { close ->
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             SheetHeader(current.thumbnailUrl, current.title, current.channelName)
             if (showQueueActions) {
@@ -297,7 +307,7 @@ fun PlaylistPickerSheet(tracks: List<Track>, onDismiss: () -> Unit, onDone: () -
         onDone()
     }
 
-    SlateSheet(onDismiss) { close ->
+    DitherSheet(onDismiss) { close ->
         Column(Modifier.navigationBarsPadding()) {
             SectionHeader("Add to playlist", count = plural(tracks.size, "track"))
             SheetAction(Icons.Rounded.Add, "New playlist", { creating = true })
@@ -343,7 +353,7 @@ fun ConfirmDialog(
     onDismiss: () -> Unit,
     danger: Boolean = false,
 ) {
-    SlateModal(
+    DitherDialog(
         onDismiss,
         title,
         buttons = {
@@ -359,7 +369,7 @@ fun ConfirmDialog(
             )
         },
     ) {
-        Text(body, style = Slate.type.body, color = Slate.colors.textSecondary)
+        Text(body, style = Dither.type.body, color = Dither.colors.textSecondary)
     }
 }
 
@@ -384,7 +394,7 @@ fun NameDialog(
         onConfirm(value.trim())
         onDismiss()
     }
-    SlateModal(
+    DitherDialog(
         onDismiss,
         title,
         buttons = {
@@ -392,14 +402,14 @@ fun NameDialog(
             PillButton(confirmLabel, ::submit, Modifier.weight(1f), enabled = valid)
         },
     ) {
-        SlateTextField(value, { value = it }, placeholder, Modifier.fillMaxWidth(), focusRequester = focus, onSubmit = ::submit)
+        DitherTextField(value, { value = it }, placeholder, Modifier.fillMaxWidth(), focusRequester = focus, onSubmit = ::submit)
         val note = problem ?: hint
         if (note != null) {
             Text(
                 note,
                 Modifier.padding(top = 10.dp, start = 4.dp),
-                style = Slate.type.small,
-                color = if (problem != null) Slate.colors.danger else Slate.colors.textTertiary,
+                style = Dither.type.small,
+                color = if (problem != null) Dither.colors.danger else Dither.colors.textTertiary,
             )
         }
         LaunchedEffect(Unit) { focus.requestFocus() }
@@ -418,19 +428,19 @@ fun TrackDetailsDialog(track: Track, onDismiss: () -> Unit) {
         add("Plays" to track.playCount.toString())
         add("Video id" to track.id)
     }
-    SlateModal(
+    DitherDialog(
         onDismiss,
         "Details",
         buttons = { PillButton("Close", onDismiss, Modifier.weight(1f), PillStyle.Secondary) },
     ) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text(track.title, style = Slate.type.bodyStrong, color = Slate.colors.text)
+            Text(track.title, style = Dither.type.bodyStrong, color = Dither.colors.text)
             Spacer(Modifier.height(12.dp))
             rows.forEach { (label, value) ->
                 Hairline()
                 Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Overline(label, Modifier.width(88.dp))
-                    Text(value, Modifier.weight(1f), style = Slate.type.mono, color = Slate.colors.text)
+                    Text(value, Modifier.weight(1f), style = Dither.type.mono, color = Dither.colors.text)
                 }
             }
         }

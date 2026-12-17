@@ -1,14 +1,8 @@
 package dev.ytlisten.ui.channel
 
 import androidx.compose.material.icons.rounded.Person
-import dev.ytlisten.ui.components.SpinningOutline
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.shapes.PolygonShape
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import dev.ytlisten.ui.components.Dock
-import dev.ytlisten.ui.components.DockedBar
-import dev.ytlisten.ui.components.CircleStyle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -73,6 +67,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.CircleIconButton
+import design.dither.components.CircleStyle
+import design.dither.components.DitherSwitch
+import design.dither.components.Dock
+import design.dither.components.DockedBar
+import design.dither.components.EmptyState
+import design.dither.components.ErrorState
+import design.dither.components.Hairline
+import design.dither.components.InlineError
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.SectionHeader
+import design.dither.components.SkeletonBlock
+import design.dither.components.SkeletonKind
+import design.dither.components.SkeletonRows
+import design.dither.components.SpinningOutline
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.dither.DitherEdge
+import design.dither.dither.Illustration
+import design.dither.dither.ditherEdge
+import design.dither.dither.ditherTexture
+import design.dither.dither.rememberShimmerPhase
+import design.dither.shapes.PolygonShape
+import design.dither.shapes.Shapes
+import design.dither.theme.Dither
+import design.dither.theme.LocalDither
+import design.dither.theme.Motion
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.VideoItem
@@ -83,35 +106,12 @@ import dev.ytlisten.ui.common.OnNearEnd
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.formatCount
 import dev.ytlisten.ui.common.plural
-import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.common.shareLink
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.Avatar
-import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ConfirmDialog
-import dev.ytlisten.ui.components.EmptyState
-import dev.ytlisten.ui.components.ErrorState
-import dev.ytlisten.ui.components.Hairline
-import dev.ytlisten.ui.components.InlineError
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SkeletonBlock
-import dev.ytlisten.ui.components.SkeletonKind
-import dev.ytlisten.ui.components.SkeletonRows
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.CircleIconButton
-import dev.ytlisten.ui.components.SlateToggle
 import dev.ytlisten.ui.components.VideoActionsSheet
 import dev.ytlisten.ui.components.VideoRow
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.DitherEdge
-import dev.ytlisten.ui.dither.Illustration
-import dev.ytlisten.ui.dither.ditherEdge
-import dev.ytlisten.ui.dither.ditherTexture
-import dev.ytlisten.ui.dither.rememberShimmerPhase
-import dev.ytlisten.ui.theme.LocalDither
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Slate
 
 private val BannerHeight = 124.dp
 
@@ -123,7 +123,7 @@ fun ChannelScreen(channelId: String) {
     val nav = LocalNav.current
     val context = LocalContext.current
     val haptics = rememberHaptics()
-    val colors = Slate.colors
+    val colors = Dither.colors
     val state = rememberLazyListState()
     val bottom = LocalBottomInset.current
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -231,7 +231,7 @@ fun ChannelScreen(channelId: String) {
             exit = slideOutVertically { it } + fadeOut(),
         ) {
             DockedBar {
-                Text("${model.selection.size} selected", Modifier.weight(1f).padding(start = 12.dp), style = Slate.type.bodyStrong, maxLines = 1)
+                Text("${model.selection.size} selected", Modifier.weight(1f).padding(start = 12.dp), style = Dither.type.bodyStrong, maxLines = 1)
                 PillButton(
                     if (model.selection.size == model.videos.size) "None" else "All",
                     model::toggleAll,
@@ -263,7 +263,7 @@ private fun VideoItem.withChannel(details: ChannelDetails): VideoItem = copy(
 
 @Composable
 private fun ChannelTopBar(name: String, solid: Boolean, status: Dp, onBack: () -> Unit) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val alpha = animateFloatAsState(if (solid) 1f else 0f, label = "bar")
     Box(Modifier.fillMaxWidth().height(status + 60.dp)) {
         Column(Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }.background(colors.bg)) {
@@ -276,7 +276,7 @@ private fun ChannelTopBar(name: String, solid: Boolean, status: Dp, onBack: () -
             Text(
                 name,
                 Modifier.weight(1f).graphicsLayer { this.alpha = alpha.value },
-                style = Slate.type.title,
+                style = Dither.type.title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -293,7 +293,7 @@ private fun ChannelHeader(
     onAutoAdd: (Boolean) -> Unit,
     onShare: () -> Unit,
 ) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val channel = details.channel
     val intensity = LocalDither.current
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -325,7 +325,7 @@ private fun ChannelHeader(
                 )
             }
             Column(Modifier.offset(y = (-24).dp)) {
-                Text(channel.name, Modifier.semantics { heading() }, style = Slate.type.display, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(channel.name, Modifier.semantics { heading() }, style = Dither.type.display, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val stats = buildList {
                     if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")
                     if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
@@ -339,7 +339,7 @@ private fun ChannelHeader(
                             .padding(top = 12.dp)
                             .animateContentSize(Motion.gentle())
                             .tappable({ expanded = !expanded }, scale = 1f, onClickLabel = if (expanded) "Show less" else "Show more"),
-                        style = Slate.type.small,
+                        style = Dither.type.small,
                         color = colors.textSecondary,
                         maxLines = if (expanded) 40 else 2,
                         overflow = TextOverflow.Ellipsis,
@@ -374,11 +374,11 @@ private fun ChannelHeader(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Auto-add new uploads", style = Slate.type.bodyStrong)
-                            Text("New videos are downloaded when you refresh.", style = Slate.type.small, color = colors.textTertiary)
+                            Text("Auto-add new uploads", style = Dither.type.bodyStrong)
+                            Text("New videos are downloaded when you refresh.", style = Dither.type.small, color = colors.textTertiary)
                         }
                         Spacer(Modifier.width(12.dp))
-                        SlateToggle(enabled, null)
+                        DitherSwitch(enabled, null)
                     }
                 }
             }

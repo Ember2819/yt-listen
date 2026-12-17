@@ -2,8 +2,6 @@
 
 package dev.ytlisten.ui.home
 
-import dev.ytlisten.ui.components.rememberAppearance
-import dev.ytlisten.ui.components.appear
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +47,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.EmptyState
+import design.dither.components.LoadingIndicator
+import design.dither.components.Overline
+import design.dither.components.SectionHeader
+import design.dither.components.SkeletonKind
+import design.dither.components.SkeletonRows
+import design.dither.components.appear
+import design.dither.components.drawPolygon
+import design.dither.components.pressScale
+import design.dither.components.rememberAppearance
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.dither.Illustration
+import design.dither.dither.ditherScrollEdges
+import design.dither.dither.ditherShelfEdges
+import design.dither.shapes.PolygonShape
+import design.dither.shapes.Shapes
+import design.dither.shapes.polygonPath
+import design.dither.theme.Dither
+import design.dither.theme.Motion
+import design.dither.theme.Radius
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalApp
@@ -64,21 +83,9 @@ import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.Avatar
-import dev.ytlisten.ui.components.EmptyState
-import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.ResumeBar
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SkeletonKind
-import dev.ytlisten.ui.components.SkeletonRows
 import dev.ytlisten.ui.components.TrackActionsSheet
 import dev.ytlisten.ui.components.TrackRow
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.DitherProgressBar
-import dev.ytlisten.ui.dither.Illustration
-import dev.ytlisten.ui.dither.ditherScrollEdges
-import dev.ytlisten.ui.dither.ditherShelfEdges
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -93,15 +100,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.semantics.contentDescription
-import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.components.LoadingIndicator
-import dev.ytlisten.ui.components.drawPolygon
-import dev.ytlisten.ui.components.pressScale
-import dev.ytlisten.ui.shapes.PolygonShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.shapes.polygonPath
 import androidx.compose.ui.geometry.Size
-import dev.ytlisten.ui.theme.Motion
 import kotlinx.coroutines.launch
 
 @Composable
@@ -146,8 +145,8 @@ fun HomeScreen() {
                         LoadingIndicator(size = 48.dp, contained = true)
                     } else {
                         val path = remember { androidx.compose.ui.graphics.Path() }
-                        val wash = Slate.colors.accentWash
-                        val accent = Slate.colors.accent
+                        val wash = Dither.colors.accentWash
+                        val accent = Dither.colors.accent
                         Canvas(Modifier.size(48.dp)) {
                             drawCircle(wash)
                             val side = size.minDimension * 0.62f
@@ -311,8 +310,8 @@ private fun HomeHeader(state: HomeState?) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Overline(greeting(), color = Slate.colors.accent)
-            Text("Listen", Modifier.semantics { heading() }, style = Slate.type.display)
+            Overline(greeting(), color = Dither.colors.accent)
+            Text("Listen", Modifier.semantics { heading() }, style = Dither.type.display)
             val summary = buildList {
                 add(date)
                 if (state != null && state.trackCount > 0) {
@@ -329,7 +328,7 @@ private fun HomeHeader(state: HomeState?) {
 /** A cookie-shaped shortcut to listening stats; it turns a little further each time it is pressed. */
 @Composable
 private fun StatsButton(onClick: () -> Unit) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val haptics = rememberHaptics()
     val turn = remember { androidx.compose.animation.core.Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -376,12 +375,12 @@ private fun ContinueCard(track: Track, onClick: () -> Unit, onLongClick: () -> U
                     .padding(end = 10.dp, bottom = 12.dp)
                     .size(36.dp)
                     .clip(PolygonShape(Shapes.Cookie9))
-                    .background(Slate.colors.accent),
+                    .background(Dither.colors.accent),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = Slate.colors.onAccent) }
+            ) { Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = Dither.colors.onAccent) }
         }
         Spacer(Modifier.height(10.dp))
-        Text(track.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(track.title, style = Dither.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(3.dp))
         Overline(if (total > 0) "${formatTotal(left)} left · ${track.channelName}" else track.channelName)
         Spacer(Modifier.height(4.dp))
@@ -409,8 +408,8 @@ private fun SquareTile(track: Track, onClick: () -> Unit, onLongClick: () -> Uni
             },
         ) { Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp)) }
         Spacer(Modifier.height(10.dp))
-        Text(track.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        Text(track.channelName, style = Slate.type.monoSmall, color = Slate.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(track.title, style = Dither.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(track.channelName, style = Dither.type.monoSmall, color = Dither.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
     }
 }
@@ -426,7 +425,7 @@ private fun ChannelBubble(channel: SavedChannel, onClick: () -> Unit, modifier: 
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box {
-            Avatar(channel.avatarUrl, Modifier.size(68.dp).border(1.5.dp, Slate.colors.hairlineStrong, CircleShape))
+            Avatar(channel.avatarUrl, Modifier.size(68.dp).border(1.5.dp, Dither.colors.hairlineStrong, CircleShape))
             if (channel.autoDownload) {
                 // Marks channels whose new uploads arrive on their own.
                 Box(
@@ -434,11 +433,11 @@ private fun ChannelBubble(channel: SavedChannel, onClick: () -> Unit, modifier: 
                         .align(Alignment.BottomEnd)
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(Slate.colors.accent)
-                        .border(2.dp, Slate.colors.bg, CircleShape),
+                        .background(Dither.colors.accent)
+                        .border(2.dp, Dither.colors.bg, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Add, "Auto-adds new uploads", Modifier.size(13.dp), tint = Slate.colors.onAccent)
+                    Icon(Icons.Rounded.Add, "Auto-adds new uploads", Modifier.size(13.dp), tint = Dither.colors.onAccent)
                 }
             }
         }
@@ -446,8 +445,8 @@ private fun ChannelBubble(channel: SavedChannel, onClick: () -> Unit, modifier: 
         Text(
             channel.name,
             Modifier.padding(horizontal = 4.dp),
-            style = Slate.type.small,
-            color = Slate.colors.textSecondary,
+            style = Dither.type.small,
+            color = Dither.colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,

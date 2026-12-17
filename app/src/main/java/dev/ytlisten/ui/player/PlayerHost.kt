@@ -1,7 +1,5 @@
 package dev.ytlisten.ui.player
 
-import dev.ytlisten.ui.components.dockSideInset
-import dev.ytlisten.ui.components.Dock
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -49,11 +47,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.graphics.shapes.Morph
+import design.dither.components.Dock
+import design.dither.components.dockSideInset
+import design.dither.dither.DitherBackdrop
+import design.dither.dither.DitherSwap
+import design.dither.shapes.MorphShape
+import design.dither.shapes.Shapes
+import design.dither.theme.Dither
+import design.dither.theme.LocalReduceMotion
+import design.dither.theme.Motion
 import dev.ytlisten.ui.dither.rememberVisualizer
-import dev.ytlisten.ui.shapes.MorphShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.theme.LocalDither
-import dev.ytlisten.ui.theme.LocalReduceMotion
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.PlayerState
@@ -61,12 +64,7 @@ import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.TrackActionsSheet
-import dev.ytlisten.ui.dither.DitherBackdrop
-import dev.ytlisten.ui.dither.DitherSwap
 import dev.ytlisten.ui.dither.rememberArtSample
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -159,7 +157,7 @@ fun PlayerHost(
 
     val player = LocalDeps.current.player
     val clock = rememberPlaybackClock(player)
-    val colors = Slate.colors
+    val colors = Dither.colors
     var overlay by rememberSaveable { mutableStateOf(PlayerOverlay.None) }
 
     val showFull by remember(sheet) { derivedStateOf { sheet.progress > 0.001f } }

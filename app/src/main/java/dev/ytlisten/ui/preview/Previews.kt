@@ -14,6 +14,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import design.dither.components.AddButton
+import design.dither.components.OverlayScaffold
+import design.dither.dither.DitherIllustration
+import design.dither.dither.DitherProgressBar
+import design.dither.dither.Illustration
+import design.dither.theme.Dither
+import design.dither.theme.DitherTheme
 import dev.ytlisten.ui.ListenApp
 import dev.ytlisten.ui.channel.ChannelScreen
 import dev.ytlisten.ui.common.AppViewModel
@@ -23,11 +30,6 @@ import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.NavActions
 import dev.ytlisten.ui.common.UiDeps
-import dev.ytlisten.ui.components.AddButton
-import dev.ytlisten.ui.components.OverlayScaffold
-import dev.ytlisten.ui.dither.DitherIllustration
-import dev.ytlisten.ui.dither.DitherProgressBar
-import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.home.HomeScreen
 import dev.ytlisten.ui.library.LibraryScreen
 import dev.ytlisten.ui.player.PlayerHost
@@ -35,8 +37,6 @@ import dev.ytlisten.ui.player.PlayerSheetState
 import dev.ytlisten.ui.playlist.PlaylistScreen
 import dev.ytlisten.ui.search.SearchScreen
 import dev.ytlisten.ui.settings.SettingsScreen
-import dev.ytlisten.ui.theme.Slate
-import dev.ytlisten.ui.theme.SlateTheme
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalDensity
 
@@ -58,7 +58,7 @@ private fun PreviewHost(deps: UiDeps = remember { FakeContainer.create() }, cont
             override val viewModelStore = ViewModelStore()
         }
     }
-    SlateTheme {
+    DitherTheme {
         CompositionLocalProvider(
             LocalViewModelStoreOwner provides owner,
             LocalDeps provides deps,
@@ -66,7 +66,7 @@ private fun PreviewHost(deps: UiDeps = remember { FakeContainer.create() }, cont
             LocalNav provides NoNavigation,
             LocalBottomInset provides 0.dp,
         ) {
-            OverlayScaffold(Modifier.background(Slate.colors.bg)) { content() }
+            OverlayScaffold(Modifier.background(Dither.colors.bg)) { content() }
         }
     }
 }
@@ -127,8 +127,8 @@ private fun MiniPlayerPreview() = PreviewHost { PlayerPreviewContent(false) }
 
 @Preview(widthDp = 360, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
-private fun DitherKitPreview() = SlateTheme {
-    Column(Modifier.background(Slate.colors.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+private fun DitherKitPreview() = DitherTheme {
+    Column(Modifier.background(Dither.colors.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Illustration.entries.forEach { DitherIllustration(it) }
         DitherProgressBar({ 0.6f })
         AddButton(false, {})

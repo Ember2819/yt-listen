@@ -26,9 +26,9 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import dev.ytlisten.ui.dither.ditherTexture
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
+import design.dither.dither.ditherTexture
+import design.dither.theme.Dither
+import design.dither.theme.Radius
 import java.io.File
 
 /** Thumbnails may be remote URLs or absolute file paths. */
@@ -47,7 +47,7 @@ fun Artwork(
     /** Zoom past letterbox bars; right for square or round frames, wrong for 16:9 ones. */
     trimLetterbox: Boolean = true,
 ) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val context = LocalContext.current
     var loaded by remember(source) { mutableStateOf(false) }
     Box(

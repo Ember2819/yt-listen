@@ -1,7 +1,5 @@
 package dev.ytlisten.ui.player
 
-import dev.ytlisten.ui.components.CircleSize
-import dev.ytlisten.ui.components.CircleStyle
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,21 +31,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import design.dither.components.CircleIconButton
+import design.dither.components.CircleSize
+import design.dither.components.CircleStyle
+import design.dither.components.DitherChip
+import design.dither.components.DitherSheet
+import design.dither.components.Hairline
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.SectionHeader
+import design.dither.components.SeekBar
+import design.dither.components.rememberHaptics
+import design.dither.theme.Dither
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.formatSpeed
-import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.components.PillStyle
-import dev.ytlisten.ui.components.Chip
-import dev.ytlisten.ui.components.Hairline
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SeekBar
 import dev.ytlisten.ui.components.SheetAction
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.CircleIconButton
-import dev.ytlisten.ui.components.SlateSheet
-import dev.ytlisten.ui.theme.Slate
 import kotlin.math.roundToInt
 
 private val presets = listOf(15, 30, 45, 60)
@@ -66,13 +66,13 @@ internal fun SleepTimerSheet(state: PlayerState, onDismiss: () -> Unit) {
         haptics.confirm()
     }
 
-    SlateSheet(onDismiss) { close ->
+    DitherSheet(onDismiss) { close ->
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             SectionHeader("Sleep timer", count = if (active) "On" else null)
             if (active) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(remaining ?: "End of track", style = if (remaining != null) Slate.type.monoLarge else Slate.type.headline, color = Slate.colors.accent)
+                        Text(remaining ?: "End of track", style = if (remaining != null) Dither.type.monoLarge else Dither.type.headline, color = Dither.colors.accent)
                         Overline(if (remaining != null) "until playback pauses" else "playback pauses when this finishes")
                     }
                     PillButton("Turn off", {
@@ -97,11 +97,11 @@ internal fun SleepTimerSheet(state: PlayerState, onDismiss: () -> Unit) {
             )
             Hairline()
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Custom", Modifier.weight(1f), style = Slate.type.body)
+                Text("Custom", Modifier.weight(1f), style = Dither.type.body)
                 CircleIconButton(Icons.Rounded.Remove, "Less time", {
                     custom = (custom - 5).coerceAtLeast(5)
                 }, style = CircleStyle.Outline, size = CircleSize.S)
-                Text("$custom min", Modifier.widthIn(min = 64.dp), style = Slate.type.mono, textAlign = TextAlign.Center)
+                Text("$custom min", Modifier.widthIn(min = 64.dp), style = Dither.type.mono, textAlign = TextAlign.Center)
                 CircleIconButton(Icons.Rounded.Add, "More time", {
                     custom = (custom + 5).coerceAtMost(240)
                 }, style = CircleStyle.Outline, size = CircleSize.S)
@@ -124,13 +124,13 @@ internal fun SpeedSheet(state: PlayerState, onDismiss: () -> Unit) {
     fun toSpeed(fraction: Float) = ((MIN_SPEED + fraction * (MAX_SPEED - MIN_SPEED)) * 20).roundToInt() / 20f
     val shown = scrub?.let(::toSpeed) ?: state.speed
 
-    SlateSheet(onDismiss) { _ ->
+    DitherSheet(onDismiss) { _ ->
         Column(Modifier.navigationBarsPadding().padding(bottom = 18.dp)) {
             SectionHeader("Playback speed")
             Text(
                 formatSpeed(shown),
                 Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                style = Slate.type.monoLarge,
+                style = Dither.type.monoLarge,
                 textAlign = TextAlign.Center,
             )
             SeekBar(
@@ -154,7 +154,7 @@ internal fun SpeedSheet(state: PlayerState, onDismiss: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 speeds.forEach { speed ->
-                    Chip(formatSpeed(speed), kotlin.math.abs(state.speed - speed) < 0.01f, { player.setSpeed(speed) })
+                    DitherChip(formatSpeed(speed), kotlin.math.abs(state.speed - speed) < 0.01f, { player.setSpeed(speed) })
                 }
             }
         }

@@ -4,14 +4,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.BoxScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
-import dev.ytlisten.ui.theme.LocalReduceMotion
-import dev.ytlisten.ui.components.ToastState
-import dev.ytlisten.ui.components.ToastHost
-import dev.ytlisten.ui.components.OverlayScaffold
-import dev.ytlisten.ui.components.FloatingNav
-import dev.ytlisten.ui.components.DockScrollState
-import dev.ytlisten.ui.components.DockBackdrop
-import dev.ytlisten.ui.components.Dock
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.derivedStateOf
@@ -38,6 +30,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -64,6 +65,23 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import design.dither.components.DitherSheet
+import design.dither.components.Dock
+import design.dither.components.DockBackdrop
+import design.dither.components.DockScrollState
+import design.dither.components.FloatingNav
+import design.dither.components.NavDestination
+import design.dither.components.OverlayScaffold
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.ToastHost
+import design.dither.components.ToastState
+import design.dither.dither.DitherIllustration
+import design.dither.dither.Illustration
+import design.dither.theme.Dither
+import design.dither.theme.DitherTheme
+import design.dither.theme.LocalReduceMotion
+import design.dither.theme.Motion
 import dev.ytlisten.core.AppContainer
 import dev.ytlisten.core.Settings
 import dev.ytlisten.ui.common.AppViewModel
@@ -75,19 +93,12 @@ import dev.ytlisten.ui.common.NavActions
 import dev.ytlisten.ui.common.NotificationPermission
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.toUiDeps
-import dev.ytlisten.ui.components.PillStyle
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.SlateSheet
-import dev.ytlisten.ui.dither.DitherIllustration
-import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.player.MiniPlayerHeight
 import dev.ytlisten.ui.player.PlayerHost
 import dev.ytlisten.ui.player.PlayerSheetState
 import dev.ytlisten.ui.player.rememberPlayerSheetState
 import dev.ytlisten.ui.share.SharedLinkSheet
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Slate
-import dev.ytlisten.ui.theme.SlateTheme
+import dev.ytlisten.ui.theme.toDither
 import kotlinx.coroutines.flow.map
 
 /** Entry composable. */
@@ -103,6 +114,14 @@ fun YtListenRoot(
     ListenApp(deps, sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed)
 }
 
+/** The tabs, in the order of their indices in [tabIndexOf]. */
+private val navDestinations = listOf(
+    NavDestination("Home", Icons.Outlined.Home, Icons.Rounded.Home),
+    NavDestination("Search", Icons.Outlined.Search, Icons.Rounded.Search),
+    NavDestination("Library", Icons.Outlined.LibraryMusic, Icons.Rounded.LibraryMusic),
+    NavDestination("Settings", Icons.Outlined.Settings, Icons.Rounded.Settings),
+)
+
 /** The whole app over any [UiDeps], real or fake. */
 @Composable
 fun ListenApp(
@@ -116,7 +135,7 @@ fun ListenApp(
     startExpanded: Boolean = false,
 ) {
     val settings by remember(deps) { deps.settings.settings }.collectAsStateWithLifecycle(Settings())
-    SlateTheme(mode = settings.themeMode, palette = settings.palette, ditherIntensity = settings.ditherIntensity) {
+    DitherTheme(settings.palette.toDither(), settings.themeMode.toDither(), ditherIntensity = settings.ditherIntensity) {
         val app: AppViewModel = viewModel(factory = viewModelFactory { initializer { AppViewModel(deps) } })
         CompositionLocalProvider(LocalDeps provides deps, LocalApp provides app) {
             Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, startRoute, startExpanded)
@@ -138,7 +157,7 @@ private fun Shell(
     val controller = rememberNavController()
     val sheet = rememberPlayerSheetState()
     val focus = LocalFocusManager.current
-    val colors = Slate.colors
+    val colors = Dither.colors
 
     val nav = remember(controller, sheet, app) {
         object : NavActions {
@@ -258,7 +277,7 @@ private fun Shell(
     LaunchedEffect(app) {
         // A newer message replaces the one showing and restarts the clock.
         app.messages.collectLatest { message ->
-            val toast = toasts.show(message)
+            val toast = toasts.show(message.text, message.actionLabel, message.onAction)
             delay(message.durationMs)
             toasts.dismiss(toast)
         }
@@ -290,6 +309,7 @@ private fun Shell(
                     restingDockBottom = restingMiniBottomPx,
                 )
                 FloatingNav(
+                    navDestinations,
                     selected = tab,
                     onSelect = { index ->
                         focus.clearFocus()
@@ -385,19 +405,19 @@ private fun NotificationPrompt() {
         NotificationPermission.markAsked(context)
         visible = false
     }
-    SlateSheet(::done) { close ->
+    DitherSheet(::done) { close ->
         Column(
             Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             DitherIllustration(Illustration.Wave, size = 104.dp)
             Spacer(Modifier.height(18.dp))
-            Text("Controls where you need them", style = Slate.type.headline, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text("Controls where you need them", style = Dither.type.headline, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Spacer(Modifier.height(8.dp))
             Text(
                 "Allow notifications to pause and skip from the lock screen and to follow downloads while the app is closed.",
-                style = Slate.type.body,
-                color = Slate.colors.textSecondary,
+                style = Dither.type.body,
+                color = Dither.colors.textSecondary,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Spacer(Modifier.height(22.dp))

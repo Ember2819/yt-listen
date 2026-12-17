@@ -1,19 +1,11 @@
 package dev.ytlisten.ui.library
 
-import dev.ytlisten.ui.components.rememberAppearance
-import dev.ytlisten.ui.components.appear
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.ui.graphics.vector.ImageVector
-import dev.ytlisten.ui.components.Dock
-import dev.ytlisten.ui.components.DockedBar
-import dev.ytlisten.ui.components.CircleToggle
-import dev.ytlisten.ui.components.PopupMenu
-import dev.ytlisten.ui.components.MenuItem
-import dev.ytlisten.ui.components.CircleStyle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -84,6 +76,35 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.CircleIconButton
+import design.dither.components.CircleStyle
+import design.dither.components.CircleToggle
+import design.dither.components.DitherSheet
+import design.dither.components.DitherTextField
+import design.dither.components.Dock
+import design.dither.components.DockedBar
+import design.dither.components.EmptyState
+import design.dither.components.Hairline
+import design.dither.components.MenuItem
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.PopupMenu
+import design.dither.components.SectionHeader
+import design.dither.components.SegmentedTabs
+import design.dither.components.SkeletonKind
+import design.dither.components.SkeletonRows
+import design.dither.components.appear
+import design.dither.components.rememberAppearance
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.dither.DitherProgressBar
+import design.dither.dither.Illustration
+import design.dither.dither.ditherScrollEdges
+import design.dither.dither.ditherTexture
+import design.dither.theme.Dither
+import design.dither.theme.Motion
+import design.dither.theme.Radius
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
@@ -100,36 +121,16 @@ import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.playbackMarker
 import dev.ytlisten.ui.common.plural
-import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.common.sharePlaylist
 import dev.ytlisten.ui.common.shareTracks
-import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ChannelRow
 import dev.ytlisten.ui.components.ConfirmDialog
-import dev.ytlisten.ui.components.EmptyState
-import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.NameDialog
-import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.PlaylistPickerSheet
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SegmentedTabs
 import dev.ytlisten.ui.components.SheetAction
-import dev.ytlisten.ui.components.SkeletonKind
-import dev.ytlisten.ui.components.SkeletonRows
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.CircleIconButton
-import dev.ytlisten.ui.components.SlateSheet
-import dev.ytlisten.ui.components.SlateTextField
 import dev.ytlisten.ui.components.SwipeToRemove
 import dev.ytlisten.ui.components.TrackActionsSheet
 import dev.ytlisten.ui.components.TrackRow
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.Illustration
-import dev.ytlisten.ui.dither.ditherScrollEdges
-import dev.ytlisten.ui.dither.ditherTexture
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 
 private val tabs = listOf("Tracks", "Channels", "Playlists", "Downloads")
 
@@ -173,12 +174,12 @@ fun LibraryScreen() {
                         Text(
                             "${model.selection.size} selected",
                             Modifier.weight(1f).padding(start = 10.dp),
-                            style = Slate.type.headline,
+                            style = Dither.type.headline,
                         )
                         CircleIconButton(Icons.Rounded.DoneAll, "Select all", model::selectAll)
                     } else {
                         Column(Modifier.weight(1f)) {
-                            Text("Library", Modifier.semantics { heading() }, style = Slate.type.display)
+                            Text("Library", Modifier.semantics { heading() }, style = Dither.type.display)
                             val total = tracks?.total.orEmpty()
                             Overline(
                                 "${plural(total.size, "track")}  ·  ${formatBytes(storage)} on device",
@@ -250,7 +251,7 @@ fun LibraryScreen() {
                         haptics.confirm()
                         model.deleteSelected()
                     },
-                    tint = Slate.colors.danger,
+                    tint = Dither.colors.danger,
                     style = CircleStyle.Outline,
                     haptic = false,
                 )
@@ -311,7 +312,7 @@ private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, sel
         }
         item(key = "filter") {
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                SlateTextField(
+                DitherTextField(
                     model.query,
                     model::onQueryChange,
                     "Filter library",
@@ -414,7 +415,7 @@ private fun SortButton(selected: SortOrder, onSelect: (SortOrder) -> Unit) {
             Icons.AutoMirrored.Rounded.Sort,
             "Sort: ${selected.label}",
             { open = true },
-            tint = Slate.colors.textSecondary,
+            tint = Dither.colors.textSecondary,
             style = CircleStyle.Outline,
         )
     }
@@ -452,7 +453,7 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
                         loading = model.refreshing,
                     )
                     if (model.refreshing) {
-                        dev.ytlisten.ui.dither.DitherProgressBar({ 0f }, Modifier.padding(top = 8.dp), height = 3.dp, indeterminate = true)
+                        DitherProgressBar({ 0f }, Modifier.padding(top = 8.dp), height = 3.dp, indeterminate = true)
                     }
                 }
             }
@@ -465,13 +466,13 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
                     modifier = Modifier.animateItem(),
                     onLongClick = { menu = channel },
                 ) {
-                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${channel.name}", { menu = channel }, tint = Slate.colors.textTertiary)
+                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${channel.name}", { menu = channel }, tint = Dither.colors.textTertiary)
                 }
             }
         }
     }
     menu?.let { channel ->
-        SlateSheet({ menu = null }) { close ->
+        DitherSheet({ menu = null }) { close ->
             Column(Modifier.padding(bottom = 10.dp)) {
                 SectionHeader(channel.name)
                 SheetAction(Icons.Rounded.PersonOutline, "Open channel", { close { nav.openChannel(channel.id) } })
@@ -529,11 +530,11 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
                     PlaylistArt(members, Modifier.size(60.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(playlist.name, style = Dither.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val length = members.sumOf { it.durationSec.coerceAtLeast(0) }
                         Overline(plural(members.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "")
                     }
-                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${playlist.name}", { menu = playlist }, tint = Slate.colors.textTertiary)
+                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${playlist.name}", { menu = playlist }, tint = Dither.colors.textTertiary)
                 }
             }
         }
@@ -543,7 +544,7 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
         NameDialog("New playlist", "Create", { name -> model.createPlaylist(name) { nav.openPlaylist(it) } }, { creating = false })
     }
     menu?.let { playlist ->
-        SlateSheet({ menu = null }) { close ->
+        DitherSheet({ menu = null }) { close ->
             Column(Modifier.padding(bottom = 10.dp)) {
                 SectionHeader(playlist.name)
                 SheetAction(Icons.Rounded.Share, "Share playlist", {
@@ -623,7 +624,7 @@ private fun DownloadsTab(model: LibraryViewModel, list: TrackList?, storage: Lon
 @Composable
 private fun StorageCard(bytes: Long, count: Int) {
     val context = LocalContext.current
-    val colors = Slate.colors
+    val colors = Dither.colors
     val free = remember(bytes) { context.filesDir.usableSpace }
     val shape = RoundedCornerShape(Radius.l)
     Column(
@@ -637,9 +638,9 @@ private fun StorageCard(bytes: Long, count: Int) {
     ) {
         Overline("Storage used")
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
-            Text(formatBytes(bytes), style = Slate.type.monoLarge.copy(fontSize = Slate.type.display.fontSize))
+            Text(formatBytes(bytes), style = Dither.type.monoLarge.copy(fontSize = Dither.type.display.fontSize))
             Spacer(Modifier.weight(1f))
-            Text("${formatBytes(free)} free", Modifier.padding(bottom = 4.dp), style = Slate.type.mono, color = colors.textTertiary)
+            Text("${formatBytes(free)} free", Modifier.padding(bottom = 4.dp), style = Dither.type.mono, color = colors.textTertiary)
         }
         // Share of the space this app could ever use that it is using now.
         val share = if (bytes + free > 0) (bytes.toFloat() / (bytes + free)) else 0f

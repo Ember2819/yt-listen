@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
@@ -41,10 +40,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.graphics.shapes.Morph
-import dev.ytlisten.ui.shapes.MorphShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.theme.Motion
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.AddButton
+import design.dither.components.CircleIconButton
+import design.dither.components.CircleSize
+import design.dither.components.Equalizer
+import design.dither.components.Overline
+import design.dither.components.SelectionBox
+import design.dither.components.rememberSpin
+import design.dither.components.tappable
+import design.dither.dither.DitherProgressBar
+import design.dither.shapes.MorphShape
+import design.dither.shapes.Shapes
+import design.dither.theme.Dither
+import design.dither.theme.Motion
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
@@ -52,9 +61,6 @@ import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.formatCount
 import dev.ytlisten.ui.common.formatDuration
-import dev.ytlisten.ui.dither.DitherProgressBar
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 
 /** Live "is this saved?" state for a video, taking pending removals into account. */
 @Composable
@@ -74,27 +80,11 @@ fun DurationBadge(text: String, modifier: Modifier = Modifier) {
         text,
         modifier
             .clip(RoundedCornerShape(50))
-            .background(Slate.colors.bg.copy(alpha = 0.86f))
+            .background(Dither.colors.bg.copy(alpha = 0.86f))
             .padding(horizontal = 7.dp, vertical = 2.dp),
-        style = Slate.type.monoSmall,
-        color = Slate.colors.text,
+        style = Dither.type.monoSmall,
+        color = Dither.colors.text,
     )
-}
-
-@Composable
-fun SelectionBox(selected: Boolean, modifier: Modifier = Modifier) {
-    val colors = Slate.colors
-    val fill by animateColorAsState(if (selected) colors.accent else colors.bg.copy(alpha = 0f), label = "check")
-    Box(
-        modifier
-            .size(22.dp)
-            .clip(CircleShape)
-            .background(fill)
-            .border(Dp.Hairline, if (selected) colors.accent else colors.hairlineStrong, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(16.dp), tint = colors.onAccent)
-    }
 }
 
 @Composable
@@ -124,7 +114,7 @@ fun VideoRow(
 ) {
     val app = LocalApp.current
     val inLibrary = rememberInLibrary(video.id)
-    val colors = Slate.colors
+    val colors = Dither.colors
     val rowFill by animateColorAsState(if (selected) colors.accentWash else colors.accentWash.copy(alpha = 0f), label = "rowFill")
     Row(
         modifier
@@ -145,13 +135,13 @@ fun VideoRow(
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(video.title, style = Slate.type.bodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(video.title, style = Dither.type.bodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (showChannel) {
-                Text(video.channelName, style = Slate.type.small, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(video.channelName, style = Dither.type.small, color = colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val meta = videoMeta(video)
             if (meta.isNotEmpty()) {
-                Text(meta, style = Slate.type.monoSmall, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(meta, style = Dither.type.monoSmall, color = colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (!selectionMode) {
@@ -177,7 +167,7 @@ fun TrackRow(
     selected: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val library = LocalDeps.current.library
     val app = LocalApp.current
     val done = track.downloadState == DownloadState.DONE
@@ -215,7 +205,7 @@ fun TrackRow(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     track.title,
-                    style = Slate.type.bodyStrong,
+                    style = Dither.type.bodyStrong,
                     color = if (isCurrent) colors.accent else colors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -228,13 +218,13 @@ fun TrackRow(
                     Text(
                         if (done) track.channelName else downloadStatusText(track),
                         Modifier.weight(1f, fill = false),
-                        style = Slate.type.small,
+                        style = Dither.type.small,
                         color = if (track.downloadState == DownloadState.FAILED) colors.danger else colors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(formatDuration(track.durationSec), style = Slate.type.monoSmall, color = colors.textTertiary)
+                    Text(formatDuration(track.durationSec), style = Dither.type.monoSmall, color = colors.textTertiary)
                 }
                 if (track.downloadState == DownloadState.DOWNLOADING || track.downloadState == DownloadState.RESOLVING) {
                     DitherProgressBar(
@@ -281,11 +271,11 @@ fun ChannelRow(
             .padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(avatarUrl, Modifier.size(52.dp).border(Dp.Hairline, Slate.colors.hairlineStrong, CircleShape))
+        Avatar(avatarUrl, Modifier.size(52.dp).border(Dp.Hairline, Dither.colors.hairlineStrong, CircleShape))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = Slate.type.monoSmall, color = Slate.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, style = Dither.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = Dither.type.monoSmall, color = Dither.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
         trailing()
@@ -295,7 +285,7 @@ fun ChannelRow(
 /** Progress for long, partially heard tracks. */
 @Composable
 fun ResumeBar(fraction: Float, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(3.dp).background(Slate.colors.bg.copy(alpha = 0.75f))) {
-        DitherProgressBar({ fraction }, height = 3.dp, trackColor = Slate.colors.hairlineStrong)
+    Box(modifier.fillMaxWidth().height(3.dp).background(Dither.colors.bg.copy(alpha = 0.75f))) {
+        DitherProgressBar({ fraction }, height = 3.dp, trackColor = Dither.colors.hairlineStrong)
     }
 }

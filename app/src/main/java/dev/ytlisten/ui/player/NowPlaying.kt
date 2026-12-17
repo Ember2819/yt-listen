@@ -1,9 +1,27 @@
 package dev.ytlisten.ui.player
 
-import dev.ytlisten.ui.components.CircleToggle
-import dev.ytlisten.ui.components.CircleSize
-import dev.ytlisten.ui.components.CircleStyle
-import dev.ytlisten.ui.components.CircleButtonFrame
+import design.dither.components.AddButton
+import design.dither.components.CircleButtonFrame
+import design.dither.components.CircleIconButton
+import design.dither.components.CircleSize
+import design.dither.components.CircleStyle
+import design.dither.components.CircleToggle
+import design.dither.components.Overline
+import design.dither.components.PlayPauseIcon
+import design.dither.components.SeekBar
+import design.dither.components.drawPolygon
+import design.dither.components.pressScale
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.dither.VisualizerLevels
+import design.dither.dither.ditherTexture
+import design.dither.shapes.PolygonShape
+import design.dither.shapes.Shapes
+import design.dither.shapes.morphPath
+import design.dither.theme.Dither
+import design.dither.theme.LocalReduceMotion
+import design.dither.theme.Motion
+import design.dither.theme.Radius
 import dev.ytlisten.ui.common.plural
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Color
@@ -98,12 +116,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.semantics.Role
 import androidx.graphics.shapes.Morph
-import dev.ytlisten.ui.components.drawPolygon
-import dev.ytlisten.ui.components.pressScale
-import dev.ytlisten.ui.dither.VisualizerLevels
-import dev.ytlisten.ui.shapes.PolygonShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.shapes.morphPath
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalApp
@@ -112,20 +124,8 @@ import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.asVideo
 import dev.ytlisten.ui.common.formatMs
 import dev.ytlisten.ui.common.formatSpeed
-import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.components.AddButton
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.PlayPauseIcon
-import dev.ytlisten.ui.components.SeekBar
-import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.downloadStatusText
 import dev.ytlisten.ui.components.rememberInLibrary
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.ditherTexture
-import dev.ytlisten.ui.theme.LocalReduceMotion
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -196,9 +196,9 @@ private fun TopBar(state: PlayerState, onCollapse: () -> Unit, onOverlay: (Playe
     Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         CircleIconButton(Icons.Rounded.KeyboardArrowDown, "Collapse player", onCollapse, style = CircleStyle.Tonal, iconSize = 28.dp)
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Overline("Now playing", color = Slate.colors.textSecondary)
+            Overline("Now playing", color = Dither.colors.textSecondary)
             if (state.queue.size > 1 && state.currentIndex >= 0) {
-                Text("${state.currentIndex + 1} / ${state.queue.size}", style = Slate.type.monoSmall, color = Slate.colors.textTertiary)
+                Text("${state.currentIndex + 1} / ${state.queue.size}", style = Dither.type.monoSmall, color = Dither.colors.textTertiary)
             }
         }
         CircleIconButton(Icons.Rounded.MoreVert, "Track options", { onOverlay(PlayerOverlay.Menu) }, style = CircleStyle.Tonal)
@@ -290,14 +290,14 @@ private fun ArtSlot(
                         .fillMaxHeight()
                         .fillMaxWidth(0.42f)
                         .graphicsLayer { alpha = flash.value }
-                        .ditherTexture(Slate.colors.bg, 0.72f),
+                        .ditherTexture(Dither.colors.bg, 0.72f),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         if (flashSide < 0) "−10s" else "+10s",
-                        Modifier.clip(RoundedCornerShape(Radius.s)).background(Slate.colors.bg).padding(horizontal = 10.dp, vertical = 6.dp),
-                        style = Slate.type.mono,
-                        color = Slate.colors.text,
+                        Modifier.clip(RoundedCornerShape(Radius.s)).background(Dither.colors.bg).padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = Dither.type.mono,
+                        color = Dither.colors.text,
                     )
                 }
             }
@@ -311,7 +311,7 @@ private fun TitleBlock(track: Track, onCollapse: () -> Unit) {
     val app = LocalApp.current
     val nav = LocalNav.current
     val haptics = rememberHaptics()
-    val colors = Slate.colors
+    val colors = Dither.colors
     val saved = rememberInLibrary(track.id)
     val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(null)
     val shown = live?.takeIf { it.id == track.id } ?: track
@@ -326,7 +326,7 @@ private fun TitleBlock(track: Track, onCollapse: () -> Unit) {
             Text(
                 shown.title,
                 if (still) Modifier else Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1800, repeatDelayMillis = 1800, velocity = 36.dp),
-                style = Slate.type.headline,
+                style = Dither.type.headline,
                 maxLines = 1,
                 overflow = if (still) TextOverflow.Ellipsis else TextOverflow.Clip,
             )
@@ -346,7 +346,7 @@ private fun TitleBlock(track: Track, onCollapse: () -> Unit) {
                         onClickLabel = "Open channel",
                     )
                     .padding(vertical = 4.dp),
-                style = Slate.type.body,
+                style = Dither.type.body,
                 color = colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -424,9 +424,9 @@ private fun SeekSection(state: PlayerState, clock: PlaybackClock, levels: Visual
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-            Text(elapsed, style = Slate.type.mono, color = if (scrub != null) Slate.colors.accent else Slate.colors.textSecondary)
+            Text(elapsed, style = Dither.type.mono, color = if (scrub != null) Dither.colors.accent else Dither.colors.textSecondary)
             Spacer(Modifier.weight(1f))
-            Text(remaining, style = Slate.type.mono, color = Slate.colors.textSecondary)
+            Text(remaining, style = Dither.type.mono, color = Dither.colors.textSecondary)
         }
     }
 }
@@ -510,7 +510,7 @@ private val playMorph by lazy { Morph(Shapes.Square, Shapes.Cookie12) }
  */
 @Composable
 private fun PlayButton(state: PlayerState, size: Dp, levels: VisualizerLevels, onClick: () -> Unit) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val still = LocalReduceMotion.current
     // A rebuffer (after a seek, say) is still playing as far as the listener is concerned.
     val going = state.isPlaying || state.isBuffering
@@ -599,7 +599,7 @@ private fun BottomActions(state: PlayerState, overlay: PlayerOverlay, compact: B
             stateText = speed,
             compact = compact,
             onClick = { onOverlay(PlayerOverlay.Speed) },
-        ) { tint -> Text(speed, style = Slate.type.mono, color = tint, maxLines = 1) }
+        ) { tint -> Text(speed, style = Dither.type.mono, color = tint, maxLines = 1) }
         Action(
             "Sleep timer",
             sleep ?: "Sleep",
@@ -630,14 +630,14 @@ private fun Action(
     onClick: () -> Unit,
     content: @Composable (Color) -> Unit,
 ) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         CircleToggle(active, description, onClick, diameter = if (compact) 44.dp else 52.dp, stateText = stateText, content = content)
         if (!compact) {
             Text(
                 caption.uppercase(),
                 Modifier.padding(top = 6.dp).clearAndSetSemantics { },
-                style = Slate.type.monoSmall,
+                style = Dither.type.monoSmall,
                 color = if (active) colors.accent else colors.textTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

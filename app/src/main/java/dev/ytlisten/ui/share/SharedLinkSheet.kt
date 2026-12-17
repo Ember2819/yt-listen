@@ -39,6 +39,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.DitherSheet
+import design.dither.components.ErrorState
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.SectionHeader
+import design.dither.components.SkeletonBlock
+import design.dither.dither.rememberShimmerPhase
+import design.dither.theme.Dither
+import design.dither.theme.Motion
+import design.dither.theme.Radius
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.VideoItem
@@ -53,21 +64,10 @@ import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.Avatar
-import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.DurationBadge
-import dev.ytlisten.ui.components.ErrorState
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SkeletonBlock
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.rememberInLibrary
 import dev.ytlisten.ui.components.videoMeta
-import dev.ytlisten.ui.dither.rememberShimmerPhase
 import dev.ytlisten.ui.library.PlaylistArt
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 
 /** What a shared or pasted link points to, with the obvious next step. */
 @Composable
@@ -75,7 +75,7 @@ fun SharedLinkSheet() {
     val app = LocalApp.current
     val state by app.linkState.collectAsStateWithLifecycle()
     if (state == LinkState.Idle) return
-    SlateSheet(app::dismissLink) { close ->
+    DitherSheet(app::dismissLink) { close ->
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 18.dp)) {
             SectionHeader("From a link")
             AnimatedContent(
@@ -111,7 +111,7 @@ private fun Resolving(link: String) {
         SkeletonBlock(phase, Modifier.fillMaxWidth().aspectRatio(16f / 9f), Radius.l)
         SkeletonBlock(phase, Modifier.fillMaxWidth(0.8f).height(18.dp))
         SkeletonBlock(phase, Modifier.fillMaxWidth(0.45f).height(12.dp))
-        Text(link, style = Slate.type.monoSmall, color = Slate.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(link, style = Dither.type.monoSmall, color = Dither.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -126,9 +126,9 @@ private fun FoundVideo(video: VideoItem, note: String?, close: (() -> Unit) -> U
             DurationBadge(if (video.isLive) "LIVE" else formatDuration(video.durationSec), Modifier.align(Alignment.BottomEnd).padding(8.dp))
         }
         Spacer(Modifier.height(14.dp))
-        Text(video.title, style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(video.title, style = Dither.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
-        Text(video.channelName, style = Slate.type.body, color = Slate.colors.textSecondary)
+        Text(video.channelName, style = Dither.type.body, color = Dither.colors.textSecondary)
         val meta = listOfNotNull(videoMeta(video).takeIf { it.isNotEmpty() }, note).joinToString("  \u00b7  ")
         if (meta.isNotEmpty()) Overline(meta, Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(18.dp))
@@ -158,11 +158,11 @@ private fun FoundCollection(name: String?, items: List<VideoItem>, note: String?
     Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         PlaylistArt(tracks, Modifier.size(120.dp), Radius.l)
         Spacer(Modifier.height(14.dp))
-        Text(name ?: "Shared playlist", style = Slate.type.headline, textAlign = TextAlign.Center)
+        Text(name ?: "Shared playlist", style = Dither.type.headline, textAlign = TextAlign.Center)
         val length = items.sumOf { it.durationSec.coerceAtLeast(0) }
         Overline(plural(items.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "", Modifier.padding(top = 6.dp))
         if (note != null) {
-            Text(note, Modifier.padding(top = 4.dp), style = Slate.type.monoSmall, color = Slate.colors.textTertiary, textAlign = TextAlign.Center)
+            Text(note, Modifier.padding(top = 4.dp), style = Dither.type.monoSmall, color = Dither.colors.textTertiary, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(18.dp))
         PillButton(
@@ -184,9 +184,9 @@ private fun FoundChannel(channel: ChannelItem, close: (() -> Unit) -> Unit) {
     val channels by remember { library.channels() }.collectAsStateWithLifecycle(emptyList())
     val saved = channels.any { it.id == channel.id }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Avatar(channel.avatarUrl, Modifier.size(96.dp).border(Dp.Hairline, Slate.colors.hairlineStrong, CircleShape))
+        Avatar(channel.avatarUrl, Modifier.size(96.dp).border(Dp.Hairline, Dither.colors.hairlineStrong, CircleShape))
         Spacer(Modifier.height(14.dp))
-        Text(channel.name, style = Slate.type.headline, textAlign = TextAlign.Center)
+        Text(channel.name, style = Dither.type.headline, textAlign = TextAlign.Center)
         if (channel.subscriberCount >= 0) Overline("${formatCount(channel.subscriberCount)} subscribers", Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(18.dp))
         PillButton("Open channel", { close { nav.openChannel(channel.id) } }, Modifier.fillMaxWidth())

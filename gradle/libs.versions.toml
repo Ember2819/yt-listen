@@ -20,6 +20,7 @@ coreKtx = "1.17.0"
 youtubedl = "0.18.1"
 reorderable = "3.0.0"
 graphicsShapes = "1.0.1"
+dither = "v0.1.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -58,6 +59,7 @@ desugar = { module = "com.android.tools:desugar_jdk_libs_nio", version = "2.1.5"
 youtubedl-library = { module = "io.github.junkfood02.youtubedl-android:library", version.ref = "youtubedl" }
 youtubedl-ffmpeg = { module = "io.github.junkfood02.youtubedl-android:ffmpeg", version.ref = "youtubedl" }
 graphics-shapes = { module = "androidx.graphics:graphics-shapes", version.ref = "graphicsShapes" }
+dither-design = { module = "com.github.sifi11:dither-design", version.ref = "dither" }
 reorderable = { module = "sh.calvin.reorderable:reorderable", version.ref = "reorderable" }
 
 [plugins]

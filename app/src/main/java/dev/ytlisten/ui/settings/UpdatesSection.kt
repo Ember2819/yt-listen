@@ -38,16 +38,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.tappable
+import design.dither.dither.DitherProgressBar
+import design.dither.theme.Dither
+import design.dither.theme.Radius
 import dev.ytlisten.core.AppUpdate
 import dev.ytlisten.core.UpdateState
 import dev.ytlisten.ui.common.formatBytes
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.PillStyle
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.DitherProgressBar
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
@@ -62,7 +62,7 @@ internal fun UpdateStatusCard(
     onDismiss: () -> Unit,
     onEditRepo: () -> Unit,
 ) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val context = LocalContext.current
     val shape = RoundedCornerShape(Radius.l)
     Column(
@@ -117,10 +117,10 @@ internal fun UpdateStatusCard(
                     Text(
                         if (total > 0) "${formatBytes((total * state.progress).toLong())} of ${formatBytes(total)}" else "Downloading…",
                         Modifier.weight(1f),
-                        style = Slate.type.mono,
+                        style = Dither.type.mono,
                         color = colors.textSecondary,
                     )
-                    Text("${(state.progress * 100).roundToInt()}%", style = Slate.type.mono, color = colors.textSecondary)
+                    Text("${(state.progress * 100).roundToInt()}%", style = Dither.type.mono, color = colors.textSecondary)
                 }
                 Spacer(Modifier.height(12.dp))
                 PillButton("Cancel", onDismiss, style = PillStyle.Ghost, compact = true)
@@ -133,7 +133,7 @@ internal fun UpdateStatusCard(
                 } else {
                     Text(
                         "Downloaded and verified. Confirm the install in the system prompt; Listen restarts on the new version.",
-                        style = Slate.type.small,
+                        style = Dither.type.small,
                         color = colors.textTertiary,
                     )
                     Spacer(Modifier.height(14.dp))
@@ -160,7 +160,7 @@ internal fun UpdateStatusCard(
                 Modifier
                     .tappable({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl))) } }, role = Role.Button)
                     .padding(vertical = 8.dp),
-                style = Slate.type.small,
+                style = Dither.type.small,
                 color = colors.accent,
             )
         }
@@ -181,8 +181,8 @@ private fun InstallPermission(update: AppUpdate, onInstall: (AppUpdate) -> Unit)
     }
     Text(
         "Downloaded and verified. To install it, allow Listen to install apps — Android asks once.",
-        style = Slate.type.small,
-        color = Slate.colors.textTertiary,
+        style = Dither.type.small,
+        color = Dither.colors.textTertiary,
     )
     Spacer(Modifier.height(14.dp))
     PillButton(
@@ -207,28 +207,28 @@ private fun Status(title: String, detail: String, dot: androidx.compose.ui.graph
             Box(Modifier.size(8.dp).background(dot, CircleShape))
             Spacer(Modifier.width(10.dp))
         }
-        Text(title, style = Slate.type.bodyStrong)
+        Text(title, style = Dither.type.bodyStrong)
     }
-    Text(detail, Modifier.padding(top = 2.dp), style = Slate.type.small, color = Slate.colors.textTertiary)
+    Text(detail, Modifier.padding(top = 2.dp), style = Dither.type.small, color = Dither.colors.textTertiary)
 }
 
 @Composable
 private fun ReleaseHeader(update: AppUpdate) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).background(colors.accent, CircleShape))
         Spacer(Modifier.width(10.dp))
         Overline("Update available", color = colors.accent)
     }
     Spacer(Modifier.height(6.dp))
-    Text(update.title.ifBlank { "Listen ${update.versionName}" }, style = Slate.type.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(update.title.ifBlank { "Listen ${update.versionName}" }, style = Dither.type.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
     val published = remember(update.publishedAt) {
         update.publishedAt.takeIf { it > 0 }?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) }
     }
     Text(
         listOfNotNull("v${update.versionName}", published, update.apkSizeBytes.takeIf { it > 0 }?.let(::formatBytes)).joinToString("  ·  "),
         Modifier.padding(top = 2.dp),
-        style = Slate.type.mono,
+        style = Dither.type.mono,
         color = colors.textSecondary,
     )
 }
@@ -243,13 +243,13 @@ private fun ReleaseSummary(update: AppUpdate) {
     Text(
         notes,
         Modifier.tappable({ expanded = !expanded }, scale = 1f, role = Role.Button),
-        style = Slate.type.small,
-        color = Slate.colors.textSecondary,
+        style = Dither.type.small,
+        color = Dither.colors.textSecondary,
         maxLines = if (expanded) Int.MAX_VALUE else 6,
         overflow = TextOverflow.Ellipsis,
     )
     if (!expanded && notes.lines().size > 6) {
-        Text("Show all notes", Modifier.padding(top = 4.dp).tappable({ expanded = true }, role = Role.Button), style = Slate.type.small, color = Slate.colors.accent)
+        Text("Show all notes", Modifier.padding(top = 4.dp).tappable({ expanded = true }, role = Role.Button), style = Dither.type.small, color = Dither.colors.accent)
     }
 }
 

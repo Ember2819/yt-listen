@@ -18,17 +18,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import design.dither.dither.ditherTexture
+import design.dither.theme.Dither
+import design.dither.theme.Radius
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.components.Artwork
-import dev.ytlisten.ui.dither.ditherTexture
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 
 /** A 2×2 mosaic once there are four tracks, a single cover before that. */
 @Composable
 fun PlaylistArt(tracks: List<Track>, modifier: Modifier = Modifier, radius: Dp = Radius.s) {
     val shape = RoundedCornerShape(radius)
-    val colors = Slate.colors
+    val colors = Dither.colors
     Box(modifier.clip(shape).background(colors.raised).border(Dp.Hairline, colors.hairline, shape)) {
         when {
             tracks.isEmpty() -> Box(Modifier.fillMaxSize().ditherTexture(colors.hairlineStrong, 0.2f), contentAlignment = Alignment.Center) {

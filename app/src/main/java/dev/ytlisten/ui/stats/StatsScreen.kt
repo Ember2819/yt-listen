@@ -1,9 +1,6 @@
 package dev.ytlisten.ui.stats
 
 import kotlinx.coroutines.delay
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.components.drawPolygon
-import dev.ytlisten.ui.components.SpinningOutline
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
@@ -47,24 +44,27 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.CircleIconButton
+import design.dither.components.EmptyState
+import design.dither.components.Overline
+import design.dither.components.ScreenHeader
+import design.dither.components.SectionHeader
+import design.dither.components.SpinningOutline
+import design.dither.components.drawPolygon
+import design.dither.dither.Illustration
+import design.dither.dither.ditherTexture
+import design.dither.shapes.Shapes
+import design.dither.theme.Dither
+import design.dither.theme.LocalReduceMotion
+import design.dither.theme.Motion
+import design.dither.theme.Radius
 import dev.ytlisten.core.ListeningStats
 import dev.ytlisten.core.TopItem
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.plural
-import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.ConfirmDialog
-import dev.ytlisten.ui.components.EmptyState
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.ScreenHeader
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.dither.Illustration
-import dev.ytlisten.ui.dither.ditherTexture
-import dev.ytlisten.ui.theme.LocalReduceMotion
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -82,7 +82,7 @@ fun StatsScreen() {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Listening stats", onBack = nav::back) {
             if (stats?.isEmpty == false) {
-                CircleIconButton(Icons.Rounded.RestartAlt, "Reset stats", { confirmReset = true }, tint = Slate.colors.textSecondary)
+                CircleIconButton(Icons.Rounded.RestartAlt, "Reset stats", { confirmReset = true }, tint = Dither.colors.textSecondary)
             }
         }
         val s = stats ?: return@Column
@@ -159,34 +159,34 @@ private fun Hero(s: ListeningStats) {
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .fillMaxWidth()
             .clip(shape)
-            .background(Slate.colors.accentWash)
+            .background(Dither.colors.accentWash)
             .semantics(mergeDescendants = true) {},
     ) {
         // Two outlined shapes turn slowly in the corner of the card.
         SpinningOutline(
             Shapes.Sunny,
             Modifier.align(Alignment.CenterEnd).offset(x = 48.dp).size(180.dp),
-            color = Slate.colors.accent.copy(alpha = 0.35f),
+            color = Dither.colors.accent.copy(alpha = 0.35f),
             periodMs = 40_000,
         )
         SpinningOutline(
             Shapes.Cookie9,
             Modifier.align(Alignment.CenterEnd).offset(x = 20.dp).size(120.dp),
-            color = Slate.colors.accent.copy(alpha = 0.25f),
+            color = Dither.colors.accent.copy(alpha = 0.25f),
             periodMs = 28_000,
             reverse = true,
         )
         Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-        Overline("Minutes listened", color = Slate.colors.accent)
-        Text(minutes(s.totalMs), style = Slate.type.monoLarge)
+        Overline("Minutes listened", color = Dither.colors.accent)
+        Text(minutes(s.totalMs), style = Dither.type.monoLarge)
         Text(
             buildString {
                 if (hours >= 1) append(String.format(Locale.getDefault(), "%.1f hours", hours)).append(" · ")
                 append(plural(s.activeDays, "day"))
                 if (since != null) append(" since ").append(since)
             },
-            style = Slate.type.small,
-            color = Slate.colors.textSecondary,
+            style = Dither.type.small,
+            color = Dither.colors.textSecondary,
         )
         }
     }
@@ -211,18 +211,18 @@ private fun Tile(label: String, value: String, unit: String?, modifier: Modifier
     Column(
         modifier
             .clip(shape)
-            .background(Slate.colors.surface)
-            .border(1.dp, Slate.colors.hairline, shape)
+            .background(Dither.colors.surface)
+            .border(1.dp, Dither.colors.hairline, shape)
             .padding(horizontal = 14.dp, vertical = 12.dp)
             .semantics(mergeDescendants = true) {},
     ) {
         Overline(label)
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = Slate.type.headline, maxLines = 1)
+            Text(value, style = Dither.type.headline, maxLines = 1)
             if (unit != null) {
                 Spacer(Modifier.width(4.dp))
-                Text(unit, style = Slate.type.mono, color = Slate.colors.textTertiary, modifier = Modifier.padding(bottom = 3.dp))
+                Text(unit, style = Dither.type.mono, color = Dither.colors.textTertiary, modifier = Modifier.padding(bottom = 3.dp))
             }
         }
     }
@@ -257,7 +257,7 @@ private fun DayBars(days: List<Long>) {
                 val fraction = (settled * grown.value).coerceIn(0f, 1f)
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
                     // A hairline floor so empty days still read as days.
-                    Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(Slate.colors.hairline))
+                    Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(Dither.colors.hairline))
                     if (fraction > 0f) {
                         val shape = RoundedCornerShape(50)
                         Box(
@@ -266,8 +266,8 @@ private fun DayBars(days: List<Long>) {
                                 .fillMaxHeight(fraction)
                                 .clip(shape)
                                 .then(
-                                    if (isToday) Modifier.background(Slate.colors.accent)
-                                    else Modifier.background(Slate.colors.raised).ditherTexture(Slate.colors.accent, 0.55f),
+                                    if (isToday) Modifier.background(Dither.colors.accent)
+                                    else Modifier.background(Dither.colors.raised).ditherTexture(Dither.colors.accent, 0.55f),
                                 ),
                         )
                     }
@@ -281,8 +281,8 @@ private fun DayBars(days: List<Long>) {
                 Text(
                     d.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
                     Modifier.weight(1f),
-                    style = Slate.type.monoSmall,
-                    color = if (i == days.lastIndex) Slate.colors.text else Slate.colors.textTertiary,
+                    style = Dither.type.monoSmall,
+                    color = if (i == days.lastIndex) Dither.colors.text else Dither.colors.textTertiary,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -310,21 +310,21 @@ private fun TopRow(rank: Int, item: TopItem, detail: String) {
         Box(Modifier.width(44.dp), contentAlignment = Alignment.CenterStart) {
             if (podium != null) {
                 val path = remember { androidx.compose.ui.graphics.Path() }
-                val fill = if (rank == 1) Slate.colors.accent else Slate.colors.accentWash
+                val fill = if (rank == 1) Dither.colors.accent else Dither.colors.accentWash
                 Box(Modifier.size(34.dp).drawBehind { drawPolygon(podium, fill, path) }, contentAlignment = Alignment.Center) {
-                    Text(rank.toString(), style = Slate.type.mono, color = if (rank == 1) Slate.colors.onAccent else Slate.colors.accent)
+                    Text(rank.toString(), style = Dither.type.mono, color = if (rank == 1) Dither.colors.onAccent else Dither.colors.accent)
                 }
             } else {
-                Text(rank.toString().padStart(2, '0'), style = Slate.type.mono, color = Slate.colors.textTertiary, modifier = Modifier.padding(start = 6.dp))
+                Text(rank.toString().padStart(2, '0'), style = Dither.type.mono, color = Dither.colors.textTertiary, modifier = Modifier.padding(start = 6.dp))
             }
         }
         Column(Modifier.weight(1f)) {
-            Text(item.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.title, style = Dither.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (detail.isNotBlank()) {
-                Text(detail, style = Slate.type.small, color = Slate.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = Dither.type.small, color = Dither.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.width(12.dp))
-        Text("${minutes(item.listenedMs)} min", style = Slate.type.mono, color = Slate.colors.textSecondary)
+        Text("${minutes(item.listenedMs)} min", style = Dither.type.mono, color = Dither.colors.textSecondary)
     }
 }

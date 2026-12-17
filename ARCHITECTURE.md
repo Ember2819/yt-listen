@@ -9,7 +9,7 @@ No API keys anywhere — everything goes through key-less backends with fallback
 |---|---|---|
 | Contracts | `core/Models.kt`, `core/Contracts.kt`, `core/AppContainer.kt` | orchestrator (ask before changing; additive changes OK — note them in the hand-off) |
 | Engine | `core/EngineFactory.kt`, `data/`, `extract/`, `download/`, `playback/`, `update/`, `YtListenApp.kt`, `AndroidManifest.xml` | engine agent |
-| UI | `ui/**`, `MainActivity.kt`, `res/font`, `res/drawable` (except launcher icon) | UI agent |
+| UI | `ui/**`, `MainActivity.kt`, `res/drawable` (except launcher icon) | UI agent |
 | Build | `gradle/libs.versions.toml`, `app/build.gradle.kts` | either, additive only |
 
 ## Toolchain (pinned — do not bump)
@@ -24,6 +24,17 @@ UI → `AppContainer` (`search`, `library`, `player`, `settings`) → engine.
 resolves an audio stream through the extractor fallback chain, downloads it to app storage, and updates the row.
 `player` is a facade over a Media3 `MediaController` connected to `PlaybackService` (MediaSessionService), so
 playback survives screen-off and shows the native media notification / lockscreen / quick-settings player.
+
+## UI kit
+Theme, type and fonts, shapes, the dither layer and the generic components (buttons, sheets, dialogs, nav, toasts, seek
+bar, …) come from [Dither](https://github.com/Sifi11/dither-design) (`design.dither.*`), through JitPack. The version is
+pinned as `dither` in `gradle/libs.versions.toml`. Change a generic component there, not here. `ui/` keeps what is about Listen:
+
+- `ui/theme/Palettes.kt` maps the stored theme and palette settings to Dither's.
+- `ui/components/`: track, video and channel rows, download status, action sheets, swipe to remove, and `Artwork`, which
+  loads with Coil, crossfades and trims YouTube's letterbox bars (Dither's takes a painter and develops it in).
+- `ui/dither/`: `ArtSampler` loads artwork and picks the player backdrop's hue; `rememberVisualizer` feeds Dither's
+  `VisualizerLevels` from `core/AudioSpectrum`.
 
 ## Spotify, SoundCloud and Pandora links
 Listen only searches YouTube. A link from another music service is read for its song list (title, artists, length).

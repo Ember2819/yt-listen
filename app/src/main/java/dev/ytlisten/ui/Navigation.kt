@@ -19,6 +19,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
+import design.dither.theme.Dither
 import dev.ytlisten.ui.channel.ChannelScreen
 import dev.ytlisten.ui.home.HomeScreen
 import dev.ytlisten.ui.library.LibraryScreen
@@ -26,8 +27,6 @@ import dev.ytlisten.ui.playlist.PlaylistScreen
 import dev.ytlisten.ui.search.SearchScreen
 import dev.ytlisten.ui.settings.SettingsScreen
 import dev.ytlisten.ui.stats.StatsScreen
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Slate
 import kotlinx.serialization.Serializable
 
 @Serializable data object HomeRoute
@@ -68,7 +67,7 @@ fun NavHostController.popToTab(index: Int): Boolean = popBackStack(tabRoutes[ind
 
 @Composable
 private fun Page(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Slate.colors.bg)) { content() }
+    Box(Modifier.fillMaxSize().background(Dither.colors.bg)) { content() }
 }
 
 private val pushed: (androidx.navigation.NavDestination) -> Boolean = { tabIndexOf(it) == null }

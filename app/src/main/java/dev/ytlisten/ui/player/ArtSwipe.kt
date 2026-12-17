@@ -6,7 +6,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
-import dev.ytlisten.ui.theme.Motion
+import design.dither.theme.Motion
 
 /** Horizontal displacement of the large artwork while swiping between tracks. */
 @Stable

@@ -1,7 +1,5 @@
 package dev.ytlisten.ui.search
 
-import dev.ytlisten.ui.components.rememberAppearance
-import dev.ytlisten.ui.components.appear
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -69,6 +67,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.CircleIconButton
+import design.dither.components.DitherChip
+import design.dither.components.DitherTextField
+import design.dither.components.EmptyState
+import design.dither.components.ErrorState
+import design.dither.components.Hairline
+import design.dither.components.InlineError
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.SectionHeader
+import design.dither.components.SkeletonKind
+import design.dither.components.SkeletonRows
+import design.dither.components.appear
+import design.dither.components.rememberAppearance
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.dither.Illustration
+import design.dither.dither.ditherScrollEdges
+import design.dither.dither.ditherTexture
+import design.dither.theme.Dither
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
@@ -82,27 +100,9 @@ import dev.ytlisten.ui.common.OnNearEnd
 import dev.ytlisten.ui.common.OnReselect
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.formatCount
-import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.components.Chip
 import dev.ytlisten.ui.components.ChannelRow
-import dev.ytlisten.ui.components.EmptyState
-import dev.ytlisten.ui.components.ErrorState
-import dev.ytlisten.ui.components.Hairline
-import dev.ytlisten.ui.components.InlineError
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SkeletonKind
-import dev.ytlisten.ui.components.SkeletonRows
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.CircleIconButton
-import dev.ytlisten.ui.components.SlateTextField
 import dev.ytlisten.ui.components.VideoActionsSheet
 import dev.ytlisten.ui.components.VideoRow
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.Illustration
-import dev.ytlisten.ui.dither.ditherScrollEdges
-import dev.ytlisten.ui.dither.ditherTexture
-import dev.ytlisten.ui.theme.Slate
 
 private enum class SearchMode { Idle, Suggesting, Results }
 
@@ -145,7 +145,7 @@ fun SearchScreen() {
     val bottom = max(LocalBottomInset.current, ime)
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        SlateTextField(
+        DitherTextField(
             value = model.query,
             onValueChange = model::onQueryChange,
             placeholder = "Search or paste a link",
@@ -160,9 +160,9 @@ fun SearchScreen() {
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Chip("All", model.filter == SearchFilter.ALL, { model.selectFilter(SearchFilter.ALL) })
-            Chip("Videos", model.filter == SearchFilter.VIDEOS, { model.selectFilter(SearchFilter.VIDEOS) })
-            Chip("Channels", model.filter == SearchFilter.CHANNELS, { model.selectFilter(SearchFilter.CHANNELS) })
+            DitherChip("All", model.filter == SearchFilter.ALL, { model.selectFilter(SearchFilter.ALL) })
+            DitherChip("Videos", model.filter == SearchFilter.VIDEOS, { model.selectFilter(SearchFilter.VIDEOS) })
+            DitherChip("Channels", model.filter == SearchFilter.CHANNELS, { model.selectFilter(SearchFilter.CHANNELS) })
         }
         Hairline()
         ClipboardBanner(onOpen = {
@@ -205,7 +205,7 @@ private fun ClipboardBanner(onOpen: (String) -> Unit) {
     var shown by remember { mutableStateOf("") }
     LaunchedEffect(focused) { if (focused) link = ClipboardMemory.peek(context) }
     link?.let { shown = it }
-    val colors = Slate.colors
+    val colors = Dither.colors
 
     AnimatedVisibility(link != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val shape = RoundedCornerShape(24.dp)
@@ -221,10 +221,10 @@ private fun ClipboardBanner(onOpen: (String) -> Unit) {
         ) {
             Box(Modifier.width(6.dp).fillMaxHeight().ditherTexture(colors.accent, 0.5f))
             Column(Modifier.weight(1f).padding(start = 14.dp, top = 12.dp, bottom = 12.dp)) {
-                Text("Link on your clipboard", style = Slate.type.bodyStrong)
+                Text("Link on your clipboard", style = Dither.type.bodyStrong)
                 Text(
                     shown.substringAfter("://").removePrefix("www."),
-                    style = Slate.type.monoSmall,
+                    style = Dither.type.monoSmall,
                     color = colors.textTertiary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -250,7 +250,7 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
     val recents by model.recents.collectAsStateWithLifecycle()
     val state = rememberLazyListState()
     TopThenFocus(state)
-    val colors = Slate.colors
+    val colors = Dither.colors
     LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(state), state, PaddingValues(bottom = bottom + 16.dp)) {
         val list = recents ?: return@LazyColumn
         if (list.isEmpty()) {
@@ -278,7 +278,7 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
                 ) {
                     Icon(Icons.Rounded.History, null, Modifier.size(19.dp), tint = colors.textTertiary)
                     Spacer(Modifier.width(16.dp))
-                    Text(text, Modifier.weight(1f), style = Slate.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(text, Modifier.weight(1f), style = Dither.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     CircleIconButton(Icons.Rounded.NorthWest, "Edit this search", { model.onQueryChange("$text ") }, tint = colors.textTertiary, iconSize = 17.dp)
                 }
             }
@@ -289,7 +289,7 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
 @Composable
 private fun Suggestions(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit) {
     val suggestions by model.suggestions.collectAsStateWithLifecycle()
-    val colors = Slate.colors
+    val colors = Dither.colors
     val typed = model.query.trim()
     val rows = remember(typed, suggestions) { (listOf(typed) + suggestions).filter { it.isNotEmpty() }.distinct() }
     val state = rememberLazyListState()
@@ -316,7 +316,7 @@ private fun Suggestions(model: SearchViewModel, bottom: Dp, onPick: (String) -> 
                         } else append(text)
                     }
                 }
-                Text(label, Modifier.weight(1f), style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label, Modifier.weight(1f), style = Dither.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 CircleIconButton(Icons.Rounded.NorthWest, "Fill in $text", { model.onQueryChange("$text ") }, tint = colors.textTertiary, iconSize = 17.dp)
             }
         }
@@ -394,7 +394,7 @@ private fun ChannelResult(channel: ChannelItem, saved: Boolean, modifier: Modifi
         if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
     }.joinToString(" · ").ifEmpty { "Channel" }.uppercase()
     ChannelRow(channel.name, channel.avatarUrl, subtitle, { nav.openChannel(channel.id) }, modifier) {
-        Chip(if (saved) "Saved" else "Save", saved, {
+        DitherChip(if (saved) "Saved" else "Save", saved, {
             if (saved) nav.openChannel(channel.id) else app.saveChannel(channel)
         }, Modifier.padding(end = 10.dp))
     }

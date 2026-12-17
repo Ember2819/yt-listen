@@ -34,10 +34,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import design.dither.components.tappable
+import design.dither.theme.Dither
+import design.dither.theme.LocalReduceMotion
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Track
-import dev.ytlisten.ui.theme.LocalReduceMotion
-import dev.ytlisten.ui.theme.Slate
 import kotlin.math.roundToInt
 
 fun downloadStatusText(track: Track): String = when (track.downloadState) {
@@ -66,7 +67,7 @@ private fun rememberSpin(): State<Float> {
  */
 @Composable
 fun DownloadIndicator(track: Track, onRetry: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     if (track.downloadState == DownloadState.DONE) {
         Box(modifier.size(24.dp), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.DownloadDone, "Downloaded", Modifier.size(16.dp), tint = colors.textTertiary)

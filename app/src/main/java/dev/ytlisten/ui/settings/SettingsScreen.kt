@@ -21,6 +21,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import design.dither.R as DitherR
+import design.dither.components.DitherSheet
+import design.dither.components.DitherSwitch
+import design.dither.components.Hairline
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.ScreenHeader
+import design.dither.components.SectionHeader
+import design.dither.components.SeekBar
+import design.dither.components.SegmentedTabs
+import design.dither.components.drawPolygon
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.dither.DitherBackdrop
+import design.dither.dither.DitherEdge
+import design.dither.dither.DitherProgressBar
+import design.dither.dither.ditherEdge
+import design.dither.shapes.Shapes
+import design.dither.theme.Dither
+import design.dither.theme.DitherColors
+import design.dither.theme.LocalDither
+import design.dither.theme.Motion
+import design.dither.theme.Radius
+import design.dither.theme.blackened
+import design.dither.theme.label
+import design.dither.theme.variant
 import dev.ytlisten.ui.common.OnReselect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,7 +73,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.ytlisten.R
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ColorPalette
 import dev.ytlisten.core.ThemeMode
@@ -57,38 +83,13 @@ import dev.ytlisten.ui.common.NotificationPermission
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.plural
-import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ConfirmDialog
-import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.NameDialog
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.ScreenHeader
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SeekBar
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.SlateSheet
-import dev.ytlisten.ui.components.SlateToggle
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.DitherBackdrop
-import dev.ytlisten.ui.dither.DitherProgressBar
-import dev.ytlisten.ui.dither.ditherEdge
-import dev.ytlisten.ui.dither.DitherEdge
 import dev.ytlisten.ui.dither.rememberArtSample
-import dev.ytlisten.ui.theme.LocalDither
-import dev.ytlisten.ui.theme.Radius
+import dev.ytlisten.ui.theme.toDither
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.graphicsLayer
-import dev.ytlisten.ui.components.drawPolygon
-import dev.ytlisten.ui.components.rememberSpin
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.components.SegmentedTabs
-import dev.ytlisten.ui.theme.Slate
-import dev.ytlisten.ui.theme.blackened
-import dev.ytlisten.ui.theme.label
-import dev.ytlisten.ui.theme.variant
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.semantics.contentDescription
@@ -123,15 +124,15 @@ fun SettingsScreen() {
                     set { it.copy(downloadOnWifiOnly = on) }
                 }
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-                    Text("Audio quality", style = Slate.type.bodyStrong)
+                    Text("Audio quality", style = Dither.type.bodyStrong)
                     Text(
                         when (current.audioQuality) {
                             AudioQuality.BEST -> "The highest quality on offer. Largest files."
                             AudioQuality.BALANCED -> "Good sound at a moderate size."
                             AudioQuality.DATA_SAVER -> "Smallest files, for tight storage or data."
                         },
-                        style = Slate.type.small,
-                        color = Slate.colors.textTertiary,
+                        style = Dither.type.small,
+                        color = Dither.colors.textTertiary,
                     )
                     Spacer(Modifier.height(10.dp))
                     Segments(
@@ -157,7 +158,7 @@ fun SettingsScreen() {
             }
             Group("Appearance") {
                 Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-                    Text("Theme", style = Slate.type.bodyStrong)
+                    Text("Theme", style = Dither.type.bodyStrong)
                     Text(
                         when (current.themeMode) {
                             ThemeMode.SYSTEM -> "Follows the system's light or dark setting."
@@ -165,8 +166,8 @@ fun SettingsScreen() {
                             ThemeMode.DARK -> "Always dark."
                             ThemeMode.BLACK -> "Dark on true black, easy on OLED screens."
                         },
-                        style = Slate.type.small,
-                        color = Slate.colors.textTertiary,
+                        style = Dither.type.small,
+                        color = Dither.colors.textTertiary,
                     )
                     Spacer(Modifier.height(10.dp))
                     Segments(listOf("System", "Light", "Dark", "Black"), current.themeMode.ordinal) { index ->
@@ -193,7 +194,7 @@ fun SettingsScreen() {
             Group("Storage") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(formatBytes(storage.bytes), style = Slate.type.monoLarge.copy(fontSize = Slate.type.display.fontSize))
+                        Text(formatBytes(storage.bytes), style = Dither.type.monoLarge.copy(fontSize = Dither.type.display.fontSize))
                         Overline(plural(storage.downloaded.size, "downloaded track"))
                     }
                     PillButton("Clear downloads", { confirmClear = true }, style = PillStyle.Danger, enabled = storage.downloaded.isNotEmpty())
@@ -275,10 +276,10 @@ fun SettingsScreen() {
         )
     }
     if (license) {
-        val text = remember { context.resources.openRawResource(R.raw.font_license_ofl).bufferedReader().use { it.readText() } }
-        SlateSheet({ license = false }) { _ ->
+        val text = remember { context.resources.openRawResource(DitherR.raw.font_license_ofl).bufferedReader().use { it.readText() } }
+        DitherSheet({ license = false }) { _ ->
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
-                Text(text, style = Slate.type.monoSmall, color = Slate.colors.textSecondary)
+                Text(text, style = Dither.type.monoSmall, color = Dither.colors.textSecondary)
             }
         }
     }
@@ -286,7 +287,7 @@ fun SettingsScreen() {
 
 @Composable
 private fun Group(title: String, content: @Composable () -> Unit) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val shape = RoundedCornerShape(Radius.xl)
     SectionHeader(title, Modifier.padding(top = 14.dp))
     Column(
@@ -317,11 +318,11 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = Slate.type.bodyStrong)
-            Text(detail, style = Slate.type.small, color = Slate.colors.textTertiary)
+            Text(title, style = Dither.type.bodyStrong)
+            Text(detail, style = Dither.type.small, color = Dither.colors.textTertiary)
         }
         Spacer(Modifier.width(16.dp))
-        SlateToggle(checked, null)
+        DitherSwitch(checked, null)
     }
 }
 
@@ -336,12 +337,12 @@ private fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trai
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = Slate.type.bodyStrong)
-            Text(detail, style = Slate.type.small, color = Slate.colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, style = Dither.type.bodyStrong)
+            Text(detail, style = Dither.type.small, color = Dither.colors.textTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) {
             Spacer(Modifier.width(16.dp))
-            Text(trailing, style = Slate.type.mono, color = Slate.colors.textSecondary)
+            Text(trailing, style = Dither.type.mono, color = Dither.colors.textSecondary)
         }
     }
 }
@@ -353,16 +354,16 @@ private fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Uni
 
 @Composable
 private fun PalettePicker(selected: ColorPalette, mode: ThemeMode, onSelect: (ColorPalette) -> Unit) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-        Text("Palette", style = Slate.type.bodyStrong)
-        Text("Colors for the whole app, in light and dark.", style = Slate.type.small, color = colors.textTertiary)
+        Text("Palette", style = Dither.type.bodyStrong)
+        Text("Colors for the whole app, in light and dark.", style = Dither.type.small, color = colors.textTertiary)
         Spacer(Modifier.height(10.dp))
         ColorPalette.entries.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { palette ->
-                    val swatch = palette.variant(colors.isDark).let { if (mode == ThemeMode.BLACK) it.blackened() else it }
-                    PaletteTile(palette.label, swatch, palette == selected, Modifier.weight(1f)) { onSelect(palette) }
+                    val swatch = palette.toDither().variant(colors.isDark).let { if (mode == ThemeMode.BLACK) it.blackened() else it }
+                    PaletteTile(palette.toDither().label, swatch, palette == selected, Modifier.weight(1f)) { onSelect(palette) }
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -373,12 +374,12 @@ private fun PalettePicker(selected: ColorPalette, mode: ThemeMode, onSelect: (Co
 @Composable
 private fun PaletteTile(
     label: String,
-    swatch: dev.ytlisten.ui.theme.SlateColors,
+    swatch: DitherColors,
     active: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val colors = Slate.colors
+    val colors = Dither.colors
     val shape = RoundedCornerShape(Radius.l)
     val edge by animateColorAsState(if (active) colors.accent else colors.hairline, label = "paletteEdge")
     Column(
@@ -414,7 +415,7 @@ private fun PaletteTile(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(label, style = Slate.type.button, color = swatch.text, maxLines = 1)
+        Text(label, style = Dither.type.button, color = swatch.text, maxLines = 1)
     }
 }
 
@@ -423,7 +424,7 @@ private fun DitherSetting(saved: Float, onSave: (Float) -> Unit) {
     var local by remember { mutableFloatStateOf(saved) }
     var scrubbing by remember { mutableStateOf(false) }
     LaunchedEffect(saved) { if (!scrubbing) local = saved }
-    val colors = Slate.colors
+    val colors = Dither.colors
     val focused = LocalWindowInfo.current.isWindowFocused
     val sample = rememberArtSample(null, "dither-preview")
     val shape = RoundedCornerShape(Radius.l)
@@ -450,10 +451,10 @@ private fun DitherSetting(saved: Float, onSave: (Float) -> Unit) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Dither intensity", Modifier.weight(1f), style = Slate.type.bodyStrong)
+            Text("Dither intensity", Modifier.weight(1f), style = Dither.type.bodyStrong)
             Text(
                 if (snap(local) == 0f) "Off" else "${(local * 100).roundToInt()}%",
-                style = Slate.type.mono,
+                style = Dither.type.mono,
                 color = colors.textSecondary,
             )
         }
@@ -489,8 +490,8 @@ private fun NotificationRow() {
     Hairline(Modifier.padding(top = 14.dp))
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Notifications are off", style = Slate.type.bodyStrong)
-            Text("Needed for playback controls and download progress.", style = Slate.type.small, color = Slate.colors.textTertiary)
+            Text("Notifications are off", style = Dither.type.bodyStrong)
+            Text("Needed for playback controls and download progress.", style = Dither.type.small, color = Dither.colors.textTertiary)
         }
         Spacer(Modifier.width(12.dp))
         PillButton("Allow", { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }, style = PillStyle.Secondary)

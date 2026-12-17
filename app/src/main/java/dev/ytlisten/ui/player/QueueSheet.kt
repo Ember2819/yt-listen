@@ -38,24 +38,24 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import design.dither.components.DitherSheet
+import design.dither.components.Equalizer
+import design.dither.components.Hairline
+import design.dither.components.SectionHeader
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.dither.ditherScrollEdges
+import design.dither.theme.Dither
+import design.dither.theme.Motion
+import design.dither.theme.Radius
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.formatDuration
 import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.plural
-import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.Artwork
-import dev.ytlisten.ui.components.Equalizer
-import dev.ytlisten.ui.components.Hairline
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SwipeToRemove
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.ditherScrollEdges
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Radius
-import dev.ytlisten.ui.theme.Slate
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
@@ -74,7 +74,7 @@ private fun entriesOf(queue: List<Track>): List<QueueEntry> {
 internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     val player = LocalDeps.current.player
     val haptics = rememberHaptics()
-    val colors = Slate.colors
+    val colors = Dither.colors
     var entries by remember { mutableStateOf(entriesOf(state.queue)) }
     var dragged by remember { mutableStateOf<String?>(null) }
     var dragFrom by remember { mutableIntStateOf(-1) }
@@ -87,7 +87,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     }
     val currentKey = entriesOf(state.queue).getOrNull(state.currentIndex)?.key
 
-    SlateSheet(onDismiss) { _ ->
+    DitherSheet(onDismiss) { _ ->
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f)) {
             val ahead = state.queue.drop(state.currentIndex.coerceAtLeast(0)).sumOf { it.durationSec.coerceAtLeast(0) }
             SectionHeader("Queue", count = plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} ahead" else "")
@@ -142,14 +142,14 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         entry.track.title,
-                                        style = Slate.type.bodyStrong,
+                                        style = Dither.type.bodyStrong,
                                         color = if (isCurrent) colors.accent else colors.text,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         "${entry.track.channelName}  ·  ${formatDuration(entry.track.durationSec)}",
-                                        style = Slate.type.small,
+                                        style = Dither.type.small,
                                         color = colors.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,

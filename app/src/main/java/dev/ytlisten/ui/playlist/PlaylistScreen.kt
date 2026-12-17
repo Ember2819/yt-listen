@@ -1,8 +1,5 @@
 package dev.ytlisten.ui.playlist
 
-import dev.ytlisten.ui.components.rememberAppearance
-import dev.ytlisten.ui.components.appear
-import dev.ytlisten.ui.components.CircleStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +40,26 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import design.dither.components.CircleIconButton
+import design.dither.components.CircleStyle
+import design.dither.components.DitherSheet
+import design.dither.components.DitherTextField
+import design.dither.components.EmptyState
+import design.dither.components.Overline
+import design.dither.components.PillButton
+import design.dither.components.PillStyle
+import design.dither.components.ScreenHeader
+import design.dither.components.SectionHeader
+import design.dither.components.SelectionBox
+import design.dither.components.SkeletonKind
+import design.dither.components.SkeletonRows
+import design.dither.components.appear
+import design.dither.components.rememberAppearance
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.dither.Illustration
+import design.dither.dither.ditherScrollEdges
+import design.dither.theme.Dither
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
@@ -54,31 +71,14 @@ import dev.ytlisten.ui.common.formatDuration
 import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.playbackMarker
 import dev.ytlisten.ui.common.plural
-import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.common.sharePlaylist
 import dev.ytlisten.ui.components.Artwork
-import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ConfirmDialog
-import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.NameDialog
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.ScreenHeader
-import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SelectionBox
-import dev.ytlisten.ui.components.SkeletonKind
-import dev.ytlisten.ui.components.SkeletonRows
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.CircleIconButton
-import dev.ytlisten.ui.components.SlateSheet
-import dev.ytlisten.ui.components.SlateTextField
 import dev.ytlisten.ui.components.SwipeToRemove
 import dev.ytlisten.ui.components.TrackActionsSheet
 import dev.ytlisten.ui.components.TrackRow
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.Illustration
-import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.library.PlaylistArt
-import dev.ytlisten.ui.theme.Slate
 
 @Composable
 fun PlaylistScreen(playlistId: Long) {
@@ -103,9 +103,9 @@ fun PlaylistScreen(playlistId: Long) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("", onBack = nav::back) {
             if (playlist != null) {
-                CircleIconButton(Icons.Rounded.Share, "Share playlist", { sharePlaylist(context, playlist.name, state?.tracks.orEmpty()) }, tint = Slate.colors.textSecondary)
-                CircleIconButton(Icons.Rounded.DriveFileRenameOutline, "Rename playlist", { renaming = true }, tint = Slate.colors.textSecondary)
-                CircleIconButton(Icons.Rounded.DeleteOutline, "Delete playlist", { deleting = true }, tint = Slate.colors.textSecondary)
+                CircleIconButton(Icons.Rounded.Share, "Share playlist", { sharePlaylist(context, playlist.name, state?.tracks.orEmpty()) }, tint = Dither.colors.textSecondary)
+                CircleIconButton(Icons.Rounded.DriveFileRenameOutline, "Rename playlist", { renaming = true }, tint = Dither.colors.textSecondary)
+                CircleIconButton(Icons.Rounded.DeleteOutline, "Delete playlist", { deleting = true }, tint = Dither.colors.textSecondary)
             }
         }
         val appearance = rememberAppearance()
@@ -122,7 +122,7 @@ fun PlaylistScreen(playlistId: Long) {
                         PlaylistArt(tracks, Modifier.size(112.dp), radius = 12.dp)
                         Spacer(Modifier.width(18.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(playlist.name, style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Text(playlist.name, style = Dither.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             val length = tracks.sumOf { it.durationSec.coerceAtLeast(0) }
                             Overline(
                                 plural(tracks.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "",
@@ -192,18 +192,18 @@ private fun AddTracksSheet(state: PlaylistState, model: PlaylistViewModel, onDis
     val visible = state.library.filter {
         query.isBlank() || it.title.contains(query.trim(), true) || it.channelName.contains(query.trim(), true)
     }
-    SlateSheet(onDismiss) { close ->
+    DitherSheet(onDismiss) { close ->
         Column(Modifier.navigationBarsPadding()) {
             SectionHeader("Add tracks", count = "${members.size} in playlist", actionLabel = "Done", onAction = { close {} })
-            SlateTextField(query, { query = it }, "Filter library", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), leading = Icons.Rounded.Search, height = 44.dp)
+            DitherTextField(query, { query = it }, "Filter library", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), leading = Icons.Rounded.Search, height = 44.dp)
             LazyColumn(Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 460.dp)) {
                 if (visible.isEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 if (state.library.isEmpty()) "Your library is empty." else "Nothing matches.",
-                                style = Slate.type.body,
-                                color = Slate.colors.textSecondary,
+                                style = Dither.type.body,
+                                color = Dither.colors.textSecondary,
                             )
                         }
                     }
@@ -223,8 +223,8 @@ private fun AddTracksSheet(state: PlaylistState, model: PlaylistViewModel, onDis
                         Artwork(track.thumbnailUrl, Modifier.size(44.dp))
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(track.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${track.channelName}  ·  ${formatDuration(track.durationSec)}", style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.title, style = Dither.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${track.channelName}  ·  ${formatDuration(track.durationSec)}", style = Dither.type.small, color = Dither.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.width(12.dp))
                         SelectionBox(inside)

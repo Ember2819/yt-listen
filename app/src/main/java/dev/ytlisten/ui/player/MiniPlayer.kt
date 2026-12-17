@@ -46,19 +46,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import dev.ytlisten.ui.theme.LocalReduceMotion
+import design.dither.components.CircleButtonFrame
+import design.dither.components.CircleIconButton
+import design.dither.components.CircleSize
+import design.dither.components.CircleStyle
+import design.dither.components.PlayPauseIcon
+import design.dither.components.rememberHaptics
+import design.dither.components.tappable
+import design.dither.theme.Dither
+import design.dither.theme.LocalReduceMotion
+import design.dither.theme.Motion
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalDeps
-import dev.ytlisten.ui.common.rememberHaptics
-import dev.ytlisten.ui.components.CircleButtonFrame
-import dev.ytlisten.ui.components.CircleIconButton
-import dev.ytlisten.ui.components.CircleSize
-import dev.ytlisten.ui.components.CircleStyle
-import dev.ytlisten.ui.components.PlayPauseIcon
-import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.theme.Motion
-import dev.ytlisten.ui.theme.Slate
 import kotlin.math.abs
 
 /**
@@ -74,7 +74,7 @@ internal fun MiniPlayer(
     modifier: Modifier = Modifier,
 ) {
     val player = LocalDeps.current.player
-    val colors = Slate.colors
+    val colors = Dither.colors
     val haptics = rememberHaptics()
     var offset by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableFloatStateOf(1f) }
@@ -121,10 +121,10 @@ internal fun MiniPlayer(
                     },
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(track.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.title, style = Dither.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     if (state.isBuffering) "Buffering…" else track.channelName,
-                    style = Slate.type.small,
+                    style = Dither.type.small,
                     color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
