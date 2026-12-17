@@ -1,0 +1,387 @@
+package dev.ytlisten.extract
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import dev.ytlisten.core.AlbumSort
+import dev.ytlisten.core.AudioQuality
+import dev.ytlisten.core.NavidromeId
+import dev.ytlisten.core.NavidromeRepository
+import dev.ytlisten.core.NavidromeServer
+import dev.ytlisten.core.ServerAlbum
+import dev.ytlisten.core.ServerArtist
+import dev.ytlisten.core.ServerCollection
+import dev.ytlisten.core.ServerPlaylist
+import dev.ytlisten.core.ServerSearchResults
+import dev.ytlisten.core.VideoItem
+import dev.ytlisten.data.safe
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
+
+/**
+ * A signed-in Navidrome (Subsonic) account. Requests are signed with `t = md5(password + salt)` and `s = salt`, so the
+ * password itself is never kept. Servers that can't check tokens (LDAP or reverse-proxy sign-in) get the password
+ * hex-encoded as `p=enc:…` instead, which Subsonic defines for them: then [salt] is empty and [token] is that value.
+ */
+data class NavidromeAccount(val url: String, val user: String, val salt: String, val token: String) {
+    val server: NavidromeServer
+        get() = NavidromeServer(url, user, url.toHttpUrlOrNull()?.host ?: url)
+
+    /** `<url>/rest/<method>` with the sign-in and [params]. */
+    fun endpoint(method: String, params: Map<String, String> = emptyMap()): HttpUrl {
+        val base = requireNotNull("$url/rest/$method".toHttpUrlOrNull()) { "Not a server address: $url" }
+        return base.newBuilder().apply {
+            addQueryParameter("u", user)
+            if (salt.isEmpty()) {
+                addQueryParameter("p", token)
+            } else {
+                addQueryParameter("t", token)
+                addQueryParameter("s", salt)
+            }
+            addQueryParameter("v", Subsonic.API_VERSION)
+            addQueryParameter("c", Subsonic.CLIENT)
+            addQueryParameter("f", "json")
+            params.forEach { (k, v) -> addQueryParameter(k, v) }
+        }.build()
+    }
+
+    fun coverUrl(coverArt: String?, size: Int = 600): String? =
+        coverArt?.takeIf { it.isNotBlank() }?.let { endpoint("getCoverArt", mapOf("id" to it, "size" to "$size")).toString() }
+
+    companion object {
+        /** An account signed with a fresh salt. */
+        fun withToken(url: String, user: String, password: String, salt: String = ByteArray(8).also(SecureRandom()::nextBytes).hex()) =
+            NavidromeAccount(url, user, salt, md5(password + salt))
+
+        /** An account for servers that only take the password (Subsonic error 41). */
+        fun withPassword(url: String, user: String, password: String) =
+            NavidromeAccount(url, user, "", "enc:" + password.toByteArray().hex())
+
+        private fun md5(s: String) = MessageDigest.getInstance("MD5").digest(s.toByteArray()).hex()
+        private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+    }
+}
+
+/** An error the server answered with: [code] is Subsonic's (40 wrong sign-in, 41 no token sign-in, 70 not found…). */
+class SubsonicException(val code: Int, message: String) : IOException(message)
+
+object Subsonic {
+    const val API_VERSION = "1.16.1"
+    const val CLIENT = "Listen"
+
+    /**
+     * Turns what a listener types into the server's base address: adds a scheme (http for local addresses, https
+     * otherwise), and drops a trailing slash, `/rest` or the web player's `/app/#/…`, which people tend to paste.
+     * Returns null when it isn't an address.
+     */
+    fun normalizeUrl(input: String): String? {
+        var s = input.trim().substringBefore('#').trimEnd('/')
+        if (s.isEmpty() || ' ' in s) return null
+        if (!s.contains("://")) s = (if (isLocal(s.substringBefore('/').substringBefore(':'))) "http://" else "https://") + s
+        val url = s.toHttpUrlOrNull() ?: return null
+        val segments = url.pathSegments.filter { it.isNotEmpty() }.toMutableList()
+        while (segments.lastOrNull() == "app" || segments.lastOrNull() == "rest") segments.removeAt(segments.lastIndex)
+        val path = segments.joinToString("/")
+        return "${url.scheme}://${url.host}" + (if (url.port != HttpUrl.defaultPort(url.scheme)) ":${url.port}" else "") +
+            (if (path.isEmpty()) "" else "/$path")
+    }
+
+    private fun isLocal(host: String): Boolean {
+        val h = host.lowercase()
+        if (h == "localhost" || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa") || '.' !in h) return true
+        val parts = h.split('.').mapNotNull { it.toIntOrNull() }
+        if (parts.size != 4) return false
+        return parts[0] == 10 || parts[0] == 127 || (parts[0] == 192 && parts[1] == 168) ||
+            (parts[0] == 172 && parts[1] in 16..31) || (parts[0] == 100 && parts[1] in 64..127) // the last: Tailscale
+    }
+
+    /** The `subsonic-response` of a call, or a [SubsonicException] when the server reports a failure. */
+    suspend fun call(account: NavidromeAccount, method: String, params: Map<String, String> = emptyMap()): JsonObject {
+        val url = account.endpoint(method, params)
+        val root = try {
+            Http.client.getJson(url.toString())
+        } catch (e: HttpStatusException) {
+            throw when (e.code) {
+                401, 403 -> SubsonicException(40, "The server refused the sign-in")
+                404 -> SubsonicException(0, "No Navidrome or Subsonic server at that address")
+                else -> e
+            }
+        } catch (e: IOException) {
+            if (e.message == "Invalid JSON response") throw SubsonicException(0, "No Navidrome or Subsonic server at that address")
+            throw e
+        }
+        val response = root.obj()?.objAt("subsonic-response") ?: throw SubsonicException(0, "No Navidrome or Subsonic server at that address")
+        if (response.str("status") != "ok") {
+            val error = response.objAt("error")
+            val code = error?.long("code")?.toInt() ?: 0
+            throw SubsonicException(code, friendly(code, error?.str("message")))
+        }
+        return response
+    }
+
+    private fun friendly(code: Int, message: String?) = when (code) {
+        40 -> "Wrong username or password"
+        41 -> "The server doesn't accept token sign-in"
+        50 -> "This account isn't allowed to do that"
+        70 -> "The server doesn't have that any more"
+        else -> message ?: "The server reported an error ($code)"
+    }
+
+    // ---- parsing ----------------------------------------------------------------------------
+
+    private fun JsonObject.list(key: String): List<JsonObject> = when (val v = this[key]) {
+        is JsonArray -> v.mapNotNull { it.obj() }
+        is JsonObject -> listOf(v) // some servers send a lone item as an object
+        else -> emptyList()
+    }
+
+    fun song(o: JsonObject, account: NavidromeAccount): VideoItem? {
+        val id = o.str("id")?.let(NavidromeId::of) ?: return null
+        if (o.bool("isVideo") == true) return null
+        return VideoItem(
+            id = id,
+            title = o.str("title") ?: o.str("name") ?: return null,
+            channelName = o.str("artist") ?: o.str("displayArtist") ?: o.str("album") ?: "Unknown artist",
+            channelId = null,
+            durationSec = o.long("duration") ?: -1,
+            thumbnailUrl = account.coverUrl(o.str("coverArt") ?: o.str("albumId")),
+        )
+    }
+
+    fun songs(parent: JsonObject?, key: String, account: NavidromeAccount): List<VideoItem> =
+        parent?.list(key).orEmpty().mapNotNull { song(it, account) }
+
+    fun album(o: JsonObject, account: NavidromeAccount): ServerAlbum? {
+        return ServerAlbum(
+            id = o.str("id") ?: return null,
+            name = o.str("name") ?: o.str("title") ?: o.str("album") ?: return null,
+            artist = o.str("artist") ?: o.str("displayArtist") ?: "",
+            artistId = o.str("artistId"),
+            year = o.long("year")?.toInt()?.takeIf { it > 0 },
+            songCount = o.long("songCount")?.toInt() ?: 0,
+            durationSec = o.long("duration") ?: 0,
+            coverUrl = account.coverUrl(o.str("coverArt") ?: o.str("id"), 400),
+        )
+    }
+
+    fun albums(parent: JsonObject?, key: String, account: NavidromeAccount) = parent?.list(key).orEmpty().mapNotNull { album(it, account) }
+
+    fun artist(o: JsonObject, account: NavidromeAccount): ServerArtist? {
+        return ServerArtist(
+            id = o.str("id") ?: return null,
+            name = o.str("name") ?: return null,
+            albumCount = o.long("albumCount")?.toInt() ?: 0,
+            coverUrl = o.str("artistImageUrl") ?: account.coverUrl(o.str("coverArt") ?: o.str("id"), 300),
+        )
+    }
+
+    fun artists(parent: JsonObject?, key: String, account: NavidromeAccount) = parent?.list(key).orEmpty().mapNotNull { artist(it, account) }
+
+    fun playlist(o: JsonObject, account: NavidromeAccount): ServerPlaylist? {
+        return ServerPlaylist(
+            id = o.str("id") ?: return null,
+            name = o.str("name") ?: return null,
+            songCount = o.long("songCount")?.toInt() ?: 0,
+            durationSec = o.long("duration") ?: 0,
+            coverUrl = account.coverUrl(o.str("coverArt"), 400),
+            owner = o.str("owner"),
+        )
+    }
+
+    fun playlists(parent: JsonObject?, key: String, account: NavidromeAccount) = parent?.list(key).orEmpty().mapNotNull { playlist(it, account) }
+
+    fun indexedArtists(response: JsonObject, account: NavidromeAccount): List<ServerArtist> =
+        response.objAt("artists")?.list("index").orEmpty().flatMap { artists(it, "artist", account) }
+}
+
+private val Context.navidromeStore: DataStore<Preferences> by preferencesDataStore(
+    name = "navidrome",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+
+/** Keeps the sign-in in its own file, which backups leave out (see `res/xml/backup_rules.xml`). */
+class NavidromeStore(context: Context) {
+    private val store = context.applicationContext.navidromeStore
+
+    private object K {
+        val url = stringPreferencesKey("url")
+        val user = stringPreferencesKey("user")
+        val salt = stringPreferencesKey("salt")
+        val token = stringPreferencesKey("token")
+    }
+
+    val account: Flow<NavidromeAccount?> = store.data
+        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
+        .map { p ->
+            val url = p.safe(K.url) ?: return@map null
+            val user = p.safe(K.user) ?: return@map null
+            val token = p.safe(K.token) ?: return@map null
+            NavidromeAccount(url, user, p.safe(K.salt).orEmpty(), token)
+        }
+        .distinctUntilChanged()
+
+    suspend fun current(): NavidromeAccount? = account.first()
+
+    suspend fun save(account: NavidromeAccount?) {
+        store.edit { p ->
+            if (account == null) {
+                p.clear()
+            } else {
+                p[K.url] = account.url
+                p[K.user] = account.user
+                p[K.salt] = account.salt
+                p[K.token] = account.token
+            }
+        }
+    }
+}
+
+/**
+ * Streams [NavidromeId] songs from the signed-in server. Best and Balanced play the file as the server keeps it (FLAC
+ * included, which ExoPlayer plays); Data saver asks the server to transcode to 128 kbps MP3.
+ */
+class NavidromeBackend(private val store: NavidromeStore) : StreamBackend {
+    override val name = "Navidrome"
+
+    override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
+        val songId = requireNotNull(NavidromeId.songId(videoId)) { "Not a Navidrome song: $videoId" }
+        val account = store.current() ?: throw IOException("Not signed in to a Navidrome server")
+        val song = Subsonic.call(account, "getSong", mapOf("id" to songId)).objAt("song")
+            ?: throw SubsonicException(70, "The server doesn't have that song any more")
+        val transcode = quality == AudioQuality.DATA_SAVER
+        val params = if (transcode) mapOf("id" to songId, "format" to "mp3", "maxBitRate" to "128") else mapOf("id" to songId, "format" to "raw")
+        val suffix = song.str("suffix")?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9]{1,5}")) }
+        val mime = song.str("contentType") ?: "audio/mpeg"
+        return ResolvedStream(
+            url = account.endpoint("stream", params).toString(),
+            mimeType = if (transcode) "audio/mpeg" else mime,
+            ext = if (transcode) "mp3" else suffix ?: AudioPicker.extForMime(mime, "mp3"),
+            bitrate = if (transcode) 128_000 else (song.long("bitRate")?.toInt() ?: 0) * 1000,
+            contentLength = if (transcode) -1 else song.long("size") ?: -1,
+            headers = emptyMap(),
+            source = "$name · ${account.server.name}",
+            backend = name,
+            title = song.str("title"),
+            channelName = song.str("artist"),
+            durationSec = song.long("duration") ?: -1,
+            thumbnailUrl = account.coverUrl(song.str("coverArt") ?: song.str("albumId")),
+            // Signed with the account rather than by time; kept short so a sign-out or new server takes effect soon.
+            lifetimeMs = 30 * 60_000L,
+        )
+    }
+
+    /** Tells the server a song was played, so its play counts and "recently played" stay right. Best effort. */
+    suspend fun scrobble(videoId: String) {
+        val songId = NavidromeId.songId(videoId) ?: return
+        val account = store.current() ?: return
+        runCatching { Subsonic.call(account, "scrobble", mapOf("id" to songId, "submission" to "true")) }
+    }
+}
+
+class SubsonicNavidromeRepository(private val store: NavidromeStore) : NavidromeRepository {
+    override val server: Flow<NavidromeServer?> = store.account.map { it?.server }.distinctUntilChanged()
+
+    private suspend fun account() = store.current() ?: throw IOException("Not signed in to a Navidrome server")
+
+    override suspend fun connect(url: String, user: String, password: String): NavidromeServer {
+        val base = Subsonic.normalizeUrl(url) ?: throw IOException("That isn't a server address")
+        val name = user.trim()
+        if (name.isEmpty()) throw IOException("Enter your username")
+        var account = NavidromeAccount.withToken(base, name, password)
+        try {
+            Subsonic.call(account, "ping")
+        } catch (e: SubsonicException) {
+            if (e.code != 41) throw e
+            account = NavidromeAccount.withPassword(base, name, password)
+            Subsonic.call(account, "ping")
+        }
+        store.save(account)
+        return account.server
+    }
+
+    override suspend fun disconnect() = store.save(null)
+
+    override suspend fun albums(sort: AlbumSort, offset: Int, size: Int): List<ServerAlbum> {
+        val a = account()
+        val r = Subsonic.call(a, "getAlbumList2", mapOf("type" to sort.api, "size" to "$size", "offset" to "$offset"))
+        return Subsonic.albums(r.objAt("albumList2"), "album", a)
+    }
+
+    override suspend fun artists(): List<ServerArtist> {
+        val a = account()
+        return Subsonic.indexedArtists(Subsonic.call(a, "getArtists"), a)
+    }
+
+    override suspend fun playlists(): List<ServerPlaylist> {
+        val a = account()
+        return Subsonic.playlists(Subsonic.call(a, "getPlaylists").objAt("playlists"), "playlist", a)
+    }
+
+    override suspend fun album(id: String): ServerCollection {
+        val a = account()
+        val o = Subsonic.call(a, "getAlbum", mapOf("id" to id)).objAt("album") ?: throw SubsonicException(70, "Album not found")
+        val album = Subsonic.album(o, a)
+        val subtitle = listOfNotNull(album?.artist?.takeIf { it.isNotBlank() }, album?.year?.toString()).joinToString("  ·  ")
+        return ServerCollection(album?.name ?: "Album", subtitle, a.coverUrl(o.str("coverArt") ?: id), Subsonic.songs(o, "song", a))
+    }
+
+    override suspend fun artist(id: String): ServerCollection {
+        val a = account()
+        val o = Subsonic.call(a, "getArtist", mapOf("id" to id)).objAt("artist") ?: throw SubsonicException(70, "Artist not found")
+        val albums = Subsonic.albums(o, "album", a).sortedByDescending { it.year ?: 0 }
+        // Their songs, album by album, newest first (capped, so a huge discography stays one quick load).
+        val songs = coroutineScope {
+            albums.take(MAX_ARTIST_ALBUMS).map { entry -> async { runCatching { album(entry.id).songs }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+        }
+        val count = albums.size
+        return ServerCollection(
+            name = o.str("name") ?: "Artist",
+            subtitle = if (count == 1) "1 album" else "$count albums",
+            coverUrl = o.str("artistImageUrl") ?: a.coverUrl(o.str("coverArt") ?: id),
+            songs = songs,
+            albums = albums,
+        )
+    }
+
+    override suspend fun playlist(id: String): ServerCollection {
+        val a = account()
+        val o = Subsonic.call(a, "getPlaylist", mapOf("id" to id)).objAt("playlist") ?: throw SubsonicException(70, "Playlist not found")
+        val p = Subsonic.playlist(o, a)
+        return ServerCollection(p?.name ?: "Playlist", p?.owner?.let { "By $it" } ?: "", p?.coverUrl, Subsonic.songs(o, "entry", a))
+    }
+
+    override suspend fun randomSongs(size: Int): List<VideoItem> {
+        val a = account()
+        return Subsonic.songs(Subsonic.call(a, "getRandomSongs", mapOf("size" to "$size")).objAt("randomSongs"), "song", a)
+    }
+
+    private companion object {
+        const val MAX_ARTIST_ALBUMS = 12
+    }
+
+    override suspend fun search(query: String): ServerSearchResults {
+        val q = query.trim()
+        if (q.isEmpty()) return ServerSearchResults()
+        val a = account()
+        val r = Subsonic.call(a, "search3", mapOf("query" to q, "artistCount" to "8", "albumCount" to "12", "songCount" to "40")).objAt("searchResult3")
+        return ServerSearchResults(Subsonic.artists(r, "artist", a), Subsonic.albums(r, "album", a), Subsonic.songs(r, "song", a))
+    }
+}

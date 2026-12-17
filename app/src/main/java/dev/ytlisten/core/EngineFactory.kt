@@ -11,4 +11,5 @@ object EngineFactory {
     fun player(context: Context, library: LibraryRepository, settings: SettingsRepository): PlayerController = Engine.get(context).player
 
     fun updates(context: Context, settings: SettingsRepository): UpdateManager = Engine.get(context).updates
+    fun navidrome(context: Context): NavidromeRepository = Engine.get(context).navidrome
 }

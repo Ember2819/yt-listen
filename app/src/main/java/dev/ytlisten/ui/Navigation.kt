@@ -23,7 +23,11 @@ import dev.ytlisten.ui.channel.ChannelScreen
 import dev.ytlisten.ui.home.HomeScreen
 import dev.ytlisten.ui.library.LibraryScreen
 import dev.ytlisten.ui.playlist.PlaylistScreen
+import dev.ytlisten.ui.common.ServerItem
+import dev.ytlisten.ui.common.ServerItemKind
 import dev.ytlisten.ui.search.SearchScreen
+import dev.ytlisten.ui.server.ServerItemScreen
+import dev.ytlisten.ui.server.ServerScreen
 import dev.ytlisten.ui.settings.SettingsScreen
 import dev.ytlisten.ui.stats.StatsScreen
 import dev.ytlisten.ui.theme.Motion
@@ -43,6 +47,11 @@ import kotlinx.serialization.Serializable
 @Serializable data class PlaylistRoute(val id: Long)
 
 @Serializable data object StatsRoute
+
+@Serializable data object ServerRoute
+
+/** [kind] is a [ServerItemKind]'s name. */
+@Serializable data class ServerItemRoute(val kind: String, val id: String)
 
 private val tabRoutes = listOf<Any>(HomeRoute, SearchRoute, LibraryRoute, SettingsRoute)
 
@@ -108,5 +117,10 @@ fun ListenNavHost(controller: NavHostController, modifier: Modifier = Modifier) 
         composable<ChannelRoute> { entry -> Page { ChannelScreen(entry.toRoute<ChannelRoute>().id) } }
         composable<PlaylistRoute> { entry -> Page { PlaylistScreen(entry.toRoute<PlaylistRoute>().id) } }
         composable<StatsRoute> { Page { StatsScreen() } }
+        composable<ServerRoute> { Page { ServerScreen() } }
+        composable<ServerItemRoute> { entry ->
+            val route = entry.toRoute<ServerItemRoute>()
+            Page { ServerItemScreen(ServerItem(ServerItemKind.valueOf(route.kind), route.id)) }
+        }
     }
 }

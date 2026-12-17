@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.common
 
+import dev.ytlisten.core.isShareable
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -94,7 +95,9 @@ fun shareLink(context: Context, title: String, url: String) {
  * Shares a playlist as its name followed by `watch_videos` links, which YouTube opens as playlists, and the links of
  * its SoundCloud tracks, in the playlist's order. Listen offers to save the whole thing back as a playlist (see [YouTubeLinks.collection]).
  */
-fun sharePlaylist(context: Context, name: String, tracks: List<Track>) {
+fun sharePlaylist(context: Context, name: String, all: List<Track>) {
+    // Songs on a private server have no public link, so they're left out.
+    val tracks = all.filter { isShareable(it.id) }
     if (tracks.isEmpty()) return
     val length = tracks.sumOf { it.durationSec.coerceAtLeast(0) }
     val text = buildString {
@@ -106,7 +109,8 @@ fun sharePlaylist(context: Context, name: String, tracks: List<Track>) {
 }
 
 /** Shares one track as its link, or several as a list of titles and links. */
-fun shareTracks(context: Context, tracks: List<Track>) {
+fun shareTracks(context: Context, all: List<Track>) {
+    val tracks = all.filter { isShareable(it.id) }
     when (tracks.size) {
         0 -> return
         1 -> shareLink(context, tracks[0].title, tracks[0].url)

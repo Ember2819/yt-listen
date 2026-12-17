@@ -23,6 +23,7 @@
 - Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
 - Search itself only searches YouTube
 - Downloads audio to your device for offline playback
+- Or stream your own music from a Navidrome (or any Subsonic) server instead of keeping it on the phone: Settings → Navidrome, or the server button in Library. Browse albums, artists and playlists, search, and shuffle the whole server; plays count on the server too
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer
 - Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp

@@ -64,6 +64,33 @@ interface LibraryRepository {
     suspend fun clearListeningStats()
 }
 
+/**
+ * The listener's own Navidrome server (any Subsonic-compatible server works), for streaming their music instead of
+ * keeping it on the phone. Songs come back as [VideoItem]s with [NavidromeId]s, which the player streams from the
+ * server. Nothing is uploaded: the Subsonic API can only read the server's library.
+ */
+interface NavidromeRepository {
+    /** The server signed in to, or null. */
+    val server: Flow<NavidromeServer?>
+
+    /**
+     * Checks the address and sign-in with the server and keeps them. The password itself is never stored, only the
+     * salted token Subsonic signs requests with. Throws with a message for the listener when it fails.
+     */
+    suspend fun connect(url: String, user: String, password: String): NavidromeServer
+    suspend fun disconnect()
+
+    suspend fun albums(sort: AlbumSort, offset: Int = 0, size: Int = 40): List<ServerAlbum>
+    suspend fun artists(): List<ServerArtist>
+    suspend fun playlists(): List<ServerPlaylist>
+    suspend fun album(id: String): ServerCollection
+    suspend fun artist(id: String): ServerCollection
+    suspend fun playlist(id: String): ServerCollection
+    suspend fun search(query: String): ServerSearchResults
+    /** Songs picked at random from the whole server, for shuffling everything. */
+    suspend fun randomSongs(size: Int = 100): List<VideoItem>
+}
+
 /** Thin facade over the Media3 MediaController. Safe to call from the main thread. */
 interface PlayerController {
     val state: StateFlow<PlayerState>

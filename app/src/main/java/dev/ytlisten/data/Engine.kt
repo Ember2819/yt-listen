@@ -5,6 +5,9 @@ import dev.ytlisten.core.PlayerController
 import dev.ytlisten.download.DownloadScheduler
 import dev.ytlisten.extract.ChainSearchRepository
 import dev.ytlisten.extract.InvidiousBackend
+import dev.ytlisten.extract.NavidromeBackend
+import dev.ytlisten.extract.NavidromeStore
+import dev.ytlisten.extract.SubsonicNavidromeRepository
 import dev.ytlisten.extract.NewPipeBackend
 import dev.ytlisten.extract.PipedBackend
 import dev.ytlisten.extract.StreamResolver
@@ -33,7 +36,10 @@ class Engine private constructor(context: Context) {
     val piped: PipedBackend by lazy { PipedBackend(app, settings) }
     val invidious: InvidiousBackend by lazy { InvidiousBackend(app) }
     val ytDlp: YtDlpBackend by lazy { YtDlpBackend(app) }
-    val resolver: StreamResolver by lazy { StreamResolver(settings, newPipe, piped, invidious, ytDlp) }
+    val navidromeStore: NavidromeStore by lazy { NavidromeStore(app) }
+    val navidromeBackend: NavidromeBackend by lazy { NavidromeBackend(navidromeStore) }
+    val navidrome: SubsonicNavidromeRepository by lazy { SubsonicNavidromeRepository(navidromeStore) }
+    val resolver: StreamResolver by lazy { StreamResolver(settings, newPipe, piped, invidious, ytDlp, navidrome = navidromeBackend) }
     val search: ChainSearchRepository by lazy { ChainSearchRepository(newPipe, piped, invidious, resolver) }
 
     val downloads: DownloadScheduler by lazy { DownloadScheduler(app, settings) }
