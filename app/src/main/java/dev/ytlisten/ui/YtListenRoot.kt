@@ -242,8 +242,9 @@ private fun Shell(
         }
     }
 
-    val hasPlayer by remember(deps) { deps.player.state.map { it.current != null } }
-        .collectAsStateWithLifecycle(deps.player.state.value.current != null)
+    val playerState = deps.player.state
+    val hasPlayer by remember(playerState) { playerState.map { it.current != null } }
+        .collectAsStateWithLifecycle(remember(playerState) { playerState.value.current != null })
 
     // With nothing to play there is no sheet to be open (the tab bar must not stay tucked away).
     LaunchedEffect(hasPlayer) { if (!hasPlayer && sheet.expanded) sheet.collapse() }
