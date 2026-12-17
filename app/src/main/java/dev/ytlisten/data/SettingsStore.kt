@@ -19,7 +19,7 @@ import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.ThemeMode
-import dev.ytlisten.core.WallpaperBlur
+import dev.ytlisten.core.WallpaperStyle
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -47,6 +47,13 @@ internal fun <T> Preferences.safe(key: Preferences.Key<T>): T? = try {
     null
 }
 
+internal fun readWallpaperBlur(amount: Float?, previous: String?): Float =
+    amount?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: when (previous) {
+        "SOFT" -> 0.09f
+        "STRONG" -> 0.65f
+        else -> Settings().wallpaperBlur
+    }
+
 class DataStoreSettingsRepository(context: Context) : SettingsRepository {
     private val store = context.applicationContext.settingsStore
 
@@ -60,7 +67,9 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
         val dither = floatPreferencesKey("dither_intensity")
         val themeMode = stringPreferencesKey("theme_mode")
         val visualizer = booleanPreferencesKey("player_visualizer")
-        val blur = stringPreferencesKey("wallpaper_blur")
+        val legacyBlur = stringPreferencesKey("wallpaper_blur")
+        val blur = floatPreferencesKey("wallpaper_blur_amount")
+        val wallpaperStyle = stringPreferencesKey("wallpaper_style")
         val palette = stringPreferencesKey("color_palette")
         val skipSilence = booleanPreferencesKey("skip_silence")
         val normalize = booleanPreferencesKey("normalize_volume")
@@ -80,7 +89,9 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             ditherIntensity = p.safe(K.dither)?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: d.ditherIntensity,
             themeMode = p.safe(K.themeMode)?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.themeMode,
             visualizer = p.safe(K.visualizer) ?: d.visualizer,
-            wallpaperBlur = p.safe(K.blur)?.let { name -> WallpaperBlur.entries.firstOrNull { it.name == name } } ?: d.wallpaperBlur,
+            wallpaperBlur = readWallpaperBlur(p.safe(K.blur), p.safe(K.legacyBlur)),
+            wallpaperStyle = p.safe(K.wallpaperStyle)?.let { name -> WallpaperStyle.entries.firstOrNull { it.name == name } }
+                ?: d.wallpaperStyle,
             palette = p.safe(K.palette)?.let { runCatching { ColorPalette.valueOf(it) }.getOrNull() } ?: d.palette,
             skipSilence = p.safe(K.skipSilence) ?: d.skipSilence,
             normalizeVolume = p.safe(K.normalize) ?: d.normalizeVolume,
@@ -107,7 +118,8 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             p[K.themeMode] = n.themeMode.name
             p[K.palette] = n.palette.name
             p[K.visualizer] = n.visualizer
-            p[K.blur] = n.wallpaperBlur.name
+            p[K.blur] = n.wallpaperBlur
+            p[K.wallpaperStyle] = n.wallpaperStyle.name
             p[K.skipSilence] = n.skipSilence
             p[K.normalize] = n.normalizeVolume
             p[K.loopQueue] = n.loopQueue

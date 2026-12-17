@@ -84,6 +84,8 @@ import dev.ytlisten.ui.player.PlayerHost
 import dev.ytlisten.ui.player.PlayerSheetState
 import dev.ytlisten.ui.player.rememberPlayerSheetState
 import dev.ytlisten.ui.share.SharedLinkSheet
+import dev.ytlisten.ui.server.ConnectServerSheet
+import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.LocalVisualizerEnabled
 import dev.ytlisten.ui.theme.LocalWallpaper
@@ -128,7 +130,7 @@ fun ListenApp(
         LaunchedEffect(app) {
             attempt { app.wallpaper.load(context) }.onFailure { app.message("Couldn’t load your wallpaper") }
         }
-        val wallpaper = rememberWallpaper(app.wallpaper.source, settings.wallpaperBlur)
+        val wallpaper = rememberWallpaper(app.wallpaper, settings.wallpaperStyle, settings.wallpaperBlur)
         CompositionLocalProvider(
             LocalDeps provides deps,
             LocalApp provides app,
@@ -155,7 +157,8 @@ private fun Shell(
     val sheet = rememberPlayerSheetState()
     val focus = LocalFocusManager.current
     val colors = Slate.colors
-
+    val server by app.serverStatus.collectAsStateWithLifecycle()
+    var connecting by rememberSaveable { mutableStateOf(false) }
     val nav = remember(controller, sheet, app) {
         object : NavActions {
             override fun openChannel(channelId: String) {
@@ -188,7 +191,8 @@ private fun Shell(
 
             override fun openServer() {
                 sheet.collapse()
-                controller.navigate(ServerRoute) { launchSingleTop = true }
+                if (app.serverStatus.value is ServerStatus.Connected) controller.switchTab(SERVER_TAB)
+                else connecting = true
             }
 
             override fun openServerItem(item: ServerItem) {
@@ -207,7 +211,17 @@ private fun Shell(
     val entry by controller.currentBackStackEntryAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val rootTab = entry?.destination?.let(::tabIndexOf)
-    LaunchedEffect(rootTab) { if (rootTab != null) tab = rootTab }
+    LaunchedEffect(entry) {
+        if (rootTab != null) tab = rootTab
+        else if (entry?.destination?.hasRoute<ServerItemRoute>() == true) tab = SERVER_TAB
+    }
+    LaunchedEffect(server) {
+        if (server == ServerStatus.None) {
+            // Forget saved album, mix and search state before a different account can sign in.
+            controller.popBackStack(ServerRoute, inclusive = true)
+            controller.clearBackStack(ServerRoute)
+        }
+    }
 
     // Tapping the "update available" notification lands on Settings → Updates.
     val graphReady = entry != null
@@ -320,6 +334,7 @@ private fun Shell(
                 )
                 FloatingNav(
                     selected = tab,
+                    hasServer = server is ServerStatus.Connected,
                     onSelect = { index ->
                         focus.clearFocus()
                         dock.show()
@@ -341,6 +356,7 @@ private fun Shell(
                         .then(if (sheet.expanded || imeOpen) Modifier.clearAndSetSemantics {} else Modifier),
                 )
                 SharedLinkSheet()
+                if (connecting) ConnectServerSheet({ connecting = false }) { controller.switchTab(SERVER_TAB) }
                 NotificationPrompt()
             }
         }

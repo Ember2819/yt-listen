@@ -16,13 +16,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,8 +47,10 @@ import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.playbackMarker
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.components.Artwork
+import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.ErrorState
+import dev.ytlisten.ui.components.NameDialog
 import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
@@ -57,10 +63,10 @@ import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.theme.Slate
 
-/** An album, artist or playlist on the server: its songs, ready to play from the server. */
+/** Songs from a server album, artist, playlist or generated mix. */
 @Composable
 fun ServerItemScreen(item: ServerItem) {
-    val model = depsViewModel(key = "server:${item.kind}:${item.id}") { deps, _ -> ServerItemViewModel(item, deps) }
+    val model = depsViewModel(key = "server:${item.kind}:${item.id}") { deps, app -> ServerItemViewModel(item, deps, app) }
     val app = LocalApp.current
     val nav = LocalNav.current
     val player = LocalDeps.current.player
@@ -68,22 +74,36 @@ fun ServerItemScreen(item: ServerItem) {
     val listState = rememberLazyListState()
     val bottom = LocalBottomInset.current
     var menu by remember { mutableStateOf<VideoItem?>(null) }
+    val mix = model.mix
+    val state = model.state
+    val readySongs = (state as? Load.Ready)?.value?.songs.orEmpty()
+    val tracks = remember(readySongs) { readySongs.map { it.asStreamTrack() } }
+    var naming by rememberSaveable { mutableStateOf(false) }
+    if (naming && mix != null && state is Load.Ready) {
+        NameDialog("Save to Navidrome", "Save", model::save, { naming = false },
+            initial = mix.title, hint = "Creates a new playlist on your server with these songs in this order.")
+    }
 
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("", onBack = nav::back)
+        ScreenHeader(if (mix != null) "Made for you" else "", onBack = nav::back) {
+            if (mix != null) {
+                CircleIconButton(Icons.Rounded.Refresh, "Generate another mix", model::load,
+                    enabled = !model.saving && state !is Load.Loading)
+            }
+        }
         LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(listState), listState, PaddingValues(bottom = bottom + 8.dp)) {
-            when (val state = model.state) {
+            when (state) {
                 Load.Loading -> item { SkeletonRows(SkeletonKind.Track, 8) }
                 is Load.Failed -> item { ErrorState(state.message, model::load, title = "Couldn't reach the server") }
                 is Load.Ready -> {
                     val collection = state.value
                     val songs = collection.songs
-                    val tracks = songs.map { it.asStreamTrack() }
                     item(key = "header") {
                         Column(Modifier.padding(horizontal = 20.dp)) {
                             Row(verticalAlignment = Alignment.Bottom) {
                                 val shape = if (item.kind == ServerItemKind.ARTIST) CircleShape else RoundedCornerShape(12.dp)
-                                Artwork(collection.coverUrl, Modifier.size(112.dp), shape)
+                                if (mix != null) MixArt(mix, Modifier.size(112.dp))
+                                else Artwork(collection.coverUrl, Modifier.size(112.dp), shape)
                                 Spacer(Modifier.width(18.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(collection.name, style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -105,11 +125,15 @@ fun ServerItemScreen(item: ServerItem) {
                                 }
                             }
                             Spacer(Modifier.height(18.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                PillButton("Play", { app.play(tracks) }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, enabled = tracks.isNotEmpty())
-                                PillButton(
+                            if (tracks.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                PillButton("Play", { app.play(tracks) }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow)
+                                if (mix != null) {
+                                    val saved = model.savedName != null
+                                    PillButton(if (saved) "Saved" else "Save", { naming = true }, Modifier.weight(1f),
+                                        PillStyle.Secondary, if (saved) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                        enabled = !saved, loading = model.saving)
+                                } else PillButton(
                                     "Shuffle", { app.play(tracks, shuffle = true) }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Shuffle,
-                                    enabled = tracks.isNotEmpty(),
                                 )
                             }
                         }
@@ -120,7 +144,7 @@ fun ServerItemScreen(item: ServerItem) {
                     }
                     item(key = "songsHeader") { SectionHeader("Songs", Modifier.padding(top = 10.dp)) }
                     if (songs.isEmpty()) {
-                        item(key = "empty") { EmptyState(Illustration.Stack, "No songs", "There's nothing to play here yet.") }
+                        item(key = "empty") { EmptyState(Illustration.Stack, "No songs", mix?.empty ?: "There's nothing to play here yet.") }
                     }
                     itemsIndexed(songs, key = { index, song -> "$index:${song.id}" }) { index, song ->
                         ServerSongRow(

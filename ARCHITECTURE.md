@@ -68,6 +68,11 @@ queue, library and stats treat them like any other track. `StreamResolver` sends
 which returns a signed `/rest/stream` URL (the original file, or 128 kbps MP3 on Data saver). Adding a server song
 to the library downloads it from the server like any other track. Plays are scrobbled back to the server.
 
+The connected server has its own tab. `core/ServerMix.kt` sequences up to 25 distinct server songs
+from random tracks, starred tracks, frequent albums or the newest albums. Previewing and regenerating
+a mix are read-only. Save checks the account again and calls `createPlaylist` with the ordered song IDs.
+Disconnecting clears the tab’s saved back stack, including mix previews.
+
 - The password is never stored: requests carry `t = md5(password + salt)` and `s = salt`, per the Subsonic API.
   Servers that refuse tokens (error 41, e.g. LDAP sign-in) get the hex-encoded password (`p=enc:…`) instead.
 - The sign-in lives in its own DataStore file (`navidrome.preferences_pb`), excluded from backups

@@ -11,8 +11,6 @@ import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.plural
-import dev.ytlisten.ui.server.ServerStatus
-import dev.ytlisten.ui.server.serverStatus
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -56,7 +54,7 @@ class SettingsViewModel(private val deps: UiDeps, private val app: AppViewModel)
 
     fun dismissUpdate() = deps.updates.dismiss()
 
-    val server: StateFlow<ServerStatus> = deps.serverStatus(viewModelScope)
+    val server = app.serverStatus
 
     fun disconnectServer() = app.perform("Couldn't disconnect") {
         deps.navidrome.disconnect()

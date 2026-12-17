@@ -10,16 +10,20 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.ytlisten.core.AlbumSort
 import dev.ytlisten.core.AudioQuality
+import dev.ytlisten.core.MIX_SIZE
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.NavidromeRepository
 import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.ServerAlbum
 import dev.ytlisten.core.ServerArtist
 import dev.ytlisten.core.ServerCollection
+import dev.ytlisten.core.ServerMix
 import dev.ytlisten.core.ServerPlaylist
 import dev.ytlisten.core.ServerSearchResults
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.sequenceMix
 import dev.ytlisten.data.safe
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -28,6 +32,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
@@ -115,9 +120,22 @@ object Subsonic {
 
     /** The `subsonic-response` of a call, or a [SubsonicException] when the server reports a failure. */
     suspend fun call(account: NavidromeAccount, method: String, params: Map<String, String> = emptyMap()): JsonObject {
-        val url = account.endpoint(method, params)
+        return request(account.endpoint(method, params))
+    }
+
+    internal fun newPlaylistUrl(account: NavidromeAccount, name: String, songIds: List<String>): HttpUrl {
+        require(name.isNotBlank() && songIds.size in 1..MIX_SIZE)
+        val url = account.endpoint("createPlaylist", mapOf("name" to name.trim())).newBuilder()
+        for (id in songIds) url.addQueryParameter("songId", requireNotNull(NavidromeId.songId(id)))
+        return url.build()
+    }
+
+    // A lost response to a write must not cause a second playlist to be created.
+    private val writeClient by lazy { Http.client.newBuilder().retryOnConnectionFailure(false).build() }
+
+    internal suspend fun request(url: HttpUrl, write: Boolean = false): JsonObject {
         val root = try {
-            Http.client.getJson(url.toString())
+            (if (write) writeClient else Http.client).getJson(url.toString())
         } catch (e: HttpStatusException) {
             throw when (e.code) {
                 401, 403 -> SubsonicException(40, "The server refused the sign-in")
@@ -319,8 +337,9 @@ class SubsonicNavidromeRepository(private val store: NavidromeStore) : Navidrome
 
     override suspend fun disconnect() = store.save(null)
 
-    override suspend fun albums(sort: AlbumSort, offset: Int, size: Int): List<ServerAlbum> {
-        val a = account()
+    override suspend fun albums(sort: AlbumSort, offset: Int, size: Int) = albums(account(), sort, offset, size)
+
+    private suspend fun albums(a: NavidromeAccount, sort: AlbumSort, offset: Int, size: Int): List<ServerAlbum> {
         val r = Subsonic.call(a, "getAlbumList2", mapOf("type" to sort.api, "size" to "$size", "offset" to "$offset"))
         return Subsonic.albums(r.objAt("albumList2"), "album", a)
     }
@@ -335,8 +354,9 @@ class SubsonicNavidromeRepository(private val store: NavidromeStore) : Navidrome
         return Subsonic.playlists(Subsonic.call(a, "getPlaylists").objAt("playlists"), "playlist", a)
     }
 
-    override suspend fun album(id: String): ServerCollection {
-        val a = account()
+    override suspend fun album(id: String) = album(account(), id)
+
+    private suspend fun album(a: NavidromeAccount, id: String): ServerCollection {
         val o = Subsonic.call(a, "getAlbum", mapOf("id" to id)).objAt("album") ?: throw SubsonicException(70, "Album not found")
         val album = Subsonic.album(o, a)
         val subtitle = listOfNotNull(album?.artist?.takeIf { it.isNotBlank() }, album?.year?.toString()).joinToString("  ·  ")
@@ -368,9 +388,35 @@ class SubsonicNavidromeRepository(private val store: NavidromeStore) : Navidrome
         return ServerCollection(p?.name ?: "Playlist", p?.owner?.let { "By $it" } ?: "", p?.coverUrl, Subsonic.songs(o, "entry", a))
     }
 
-    override suspend fun randomSongs(size: Int): List<VideoItem> {
-        val a = account()
+    override suspend fun randomSongs(size: Int) = randomSongs(account(), size)
+
+    private suspend fun randomSongs(a: NavidromeAccount, size: Int): List<VideoItem> {
         return Subsonic.songs(Subsonic.call(a, "getRandomSongs", mapOf("size" to "$size")).objAt("randomSongs"), "song", a)
+    }
+
+    private suspend fun accountFor(server: NavidromeServer) = account().also {
+        if (it.server != server) throw IOException("The server changed. Open the mix again.")
+    }
+
+    override suspend fun mix(kind: ServerMix, server: NavidromeServer): List<VideoItem> = withContext(Dispatchers.Default) {
+        val a = accountFor(server)
+        val pools = when (kind) {
+            ServerMix.RANDOM -> listOf(randomSongs(a, 100))
+            ServerMix.STARRED -> listOf(Subsonic.songs(Subsonic.call(a, "getStarred2").objAt("starred2"), "song", a))
+            ServerMix.REPEAT, ServerMix.FRESH -> {
+                val sort = if (kind == ServerMix.REPEAT) AlbumSort.FREQUENT else AlbumSort.NEWEST
+                // Bound both fan-out and the amount of work on large libraries.
+                albums(a, sort, 0, 9).distinctBy { it.id }.take(9).chunked(3).flatMap { group ->
+                    group.map { async { album(a, it.id).songs } }.awaitAll()
+                }
+            }
+        }
+        sequenceMix(pools)
+    }
+
+    override suspend fun saveMix(server: NavidromeServer, name: String, songIds: List<String>) {
+        val url = Subsonic.newPlaylistUrl(accountFor(server), name, songIds)
+        Subsonic.request(url, write = true)
     }
 
     private companion object {

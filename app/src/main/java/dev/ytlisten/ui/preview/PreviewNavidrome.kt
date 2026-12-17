@@ -6,6 +6,7 @@ import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.ServerAlbum
 import dev.ytlisten.core.ServerArtist
 import dev.ytlisten.core.ServerCollection
+import dev.ytlisten.core.ServerMix
 import dev.ytlisten.core.ServerPlaylist
 import dev.ytlisten.core.ServerSearchResults
 import dev.ytlisten.core.VideoItem
@@ -33,4 +34,6 @@ class PreviewNavidrome : NavidromeRepository {
     override suspend fun playlist(id: String): ServerCollection = throw IOException("No server")
     override suspend fun search(query: String) = ServerSearchResults()
     override suspend fun randomSongs(size: Int) = emptyList<VideoItem>()
+    override suspend fun mix(kind: ServerMix, server: NavidromeServer) = emptyList<VideoItem>()
+    override suspend fun saveMix(server: NavidromeServer, name: String, songIds: List<String>) = throw IOException("No server")
 }

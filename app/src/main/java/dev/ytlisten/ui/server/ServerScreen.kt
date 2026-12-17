@@ -18,20 +18,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,12 +41,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.AlbumSort
 import dev.ytlisten.core.ServerAlbum
+import dev.ytlisten.core.ServerMix
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.ui.SERVER_TAB
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.OnNearEnd
+import dev.ytlisten.ui.common.OnReselect
 import dev.ytlisten.ui.common.PlaybackMarker
 import dev.ytlisten.ui.common.ServerItem
 import dev.ytlisten.ui.common.ServerItemKind
@@ -75,19 +77,16 @@ import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.theme.Slate
 
-private val sections = listOf("Albums", "Artists", "Playlists")
+private val sections = ServerSection.entries.map { it.label }
 
-/** The listener's Navidrome library, or the invitation to connect one. */
+/** The listener's Navidrome tab. Sign-in is handled by the app shell. */
 @Composable
 fun ServerScreen() {
     val model = depsViewModel { deps, app -> ServerViewModel(deps, app) }
     val status by model.status.collectAsStateWithLifecycle()
-    val nav = LocalNav.current
-    var connecting by rememberSaveable { mutableStateOf(false) }
-
     Column(Modifier.fillMaxSize()) {
         val connected = status as? ServerStatus.Connected
-        ScreenHeader(connected?.server?.name ?: "Navidrome", onBack = nav::back) {
+        ScreenHeader("Navidrome", large = true) {
             if (connected != null) {
                 CircleIconButton(Icons.Rounded.Refresh, "Reload", model::refresh, tint = Slate.colors.textSecondary)
                 CircleIconButton(Icons.Rounded.Shuffle, "Shuffle songs from the server", model::shuffleAll, enabled = !model.shuffling)
@@ -95,18 +94,10 @@ fun ServerScreen() {
         }
         when (status) {
             ServerStatus.Unknown -> SkeletonRows(SkeletonKind.Track, 6, Modifier.padding(top = 12.dp))
-            ServerStatus.None -> EmptyState(
-                Illustration.Signal,
-                "Stream from your own server",
-                "Connect a Navidrome or Subsonic server to play your music from it, with nothing stored on this phone.",
-                Modifier.padding(top = 24.dp),
-                actionLabel = "Connect a server",
-                onAction = { connecting = true },
-            )
+            ServerStatus.None -> Unit
             is ServerStatus.Connected -> ServerLibrary(model)
         }
     }
-    if (connecting) ConnectServerSheet({ connecting = false })
 }
 
 @Composable
@@ -130,11 +121,12 @@ private fun ServerLibrary(model: ServerViewModel) {
                 SearchResults(model) { menu = it }
             } else {
                 Column(Modifier.fillMaxSize()) {
-                    SegmentedTabs(sections, model.section, model::selectSection)
+                    SegmentedTabs(sections, model.section.ordinal, { model.selectSection(ServerSection.entries[it]) })
                     when (model.section) {
-                        0 -> AlbumsSection(model)
-                        1 -> ArtistsSection(model)
-                        else -> PlaylistsSection(model)
+                        ServerSection.MIXES -> MixesSection(model)
+                        ServerSection.ALBUMS -> AlbumsSection(model)
+                        ServerSection.ARTISTS -> ArtistsSection(model)
+                        ServerSection.PLAYLISTS -> PlaylistsSection(model)
                     }
                 }
             }
@@ -146,6 +138,7 @@ private fun ServerLibrary(model: ServerViewModel) {
 @Composable
 private fun ServerList(content: LazyListScope.() -> Unit) {
     val state = rememberLazyListState()
+    OnReselect(SERVER_TAB) { state.animateScrollToItem(0) }
     val bottom = LocalBottomInset.current
     LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(state), state, PaddingValues(bottom = bottom + 8.dp), content = content)
 }
@@ -160,9 +153,36 @@ private fun <T> LazyListScope.loaded(load: Load<T>, kind: SkeletonKind, retry: (
 }
 
 @Composable
+private fun MixesSection(model: ServerViewModel) {
+    val nav = LocalNav.current
+    ServerList {
+        item { SectionHeader("Made for you", Modifier.padding(top = 8.dp)) }
+        items(ServerMix.entries.chunked(2)) { row ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { kind ->
+                    MixTile(kind, Modifier.weight(1f)) {
+                        nav.openServerItem(ServerItem(ServerItemKind.MIX, kind.name))
+                    }
+                }
+            }
+        }
+        item {
+            SectionHeader(model.sort.label, Modifier.padding(top = 10.dp), actionLabel = "Albums",
+                onAction = { model.selectSection(ServerSection.ALBUMS) })
+        }
+        loaded(model.albums, SkeletonKind.Track, model::loadAlbums) { albums ->
+            albumGrid(albums.take(4)) { nav.openServerItem(ServerItem(ServerItemKind.ALBUM, it.id)) }
+            if (albums.isEmpty()) item { EmptyState(Illustration.Disc, "No albums yet", "New albums will appear here.") }
+        }
+    }
+}
+
+@Composable
 private fun AlbumsSection(model: ServerViewModel) {
     val nav = LocalNav.current
     val state = rememberLazyListState()
+    OnReselect(SERVER_TAB) { state.animateScrollToItem(0) }
     val bottom = LocalBottomInset.current
     val albums = (model.albums as? Load.Ready)?.value.orEmpty()
     OnNearEnd(state, albums.size) { model.loadMoreAlbums() }
@@ -217,7 +237,10 @@ private fun PlaylistsSection(model: ServerViewModel) {
     val nav = LocalNav.current
     ServerList {
         loaded(model.playlists, SkeletonKind.Track, model::loadPlaylists) { list ->
-            if (list.isEmpty()) item(key = "empty") { EmptyState(Illustration.Stack, "No playlists", "Playlists made on the server show up here.") }
+            if (list.isEmpty()) item(key = "empty") {
+                EmptyState(Illustration.Stack, "No playlists yet", "Save a mix to listen to it here and on your other devices.",
+                    actionLabel = "Browse mixes", onAction = { model.selectSection(ServerSection.MIXES) })
+            }
             items(list, key = { it.id }) { playlist ->
                 Row(
                     Modifier

@@ -27,7 +27,8 @@ import coil3.request.allowHardware
 import coil3.size.Precision
 import coil3.size.Scale
 import coil3.toBitmap
-import dev.ytlisten.core.WallpaperBlur
+import dev.ytlisten.core.WallpaperStyle
+import kotlin.math.roundToInt
 import java.io.File
 import java.io.FileNotFoundException
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,7 @@ val LocalVisualizerEnabled = compositionLocalOf { true }
  * if a provider goes away or the device runs out of space.
  */
 class Wallpaper {
+    var previewBlur by mutableStateOf<Float?>(null)
     private val lock = Mutex()
     private var loaded = false
     var source by mutableStateOf<Bitmap?>(null)
@@ -101,17 +103,24 @@ class Wallpaper {
     }
 }
 
+internal fun blurRadius(shortSide: Int, amount: Float): Int =
+    if (amount <= 0f) 0 else (shortSide * 0.1f * amount.coerceAtMost(1f)).roundToInt().coerceAtLeast(1)
+
+private val wallpaperWorker = Dispatchers.Default.limitedParallelism(1)
+
 @Composable
-fun rememberWallpaper(source: Bitmap?, blur: WallpaperBlur): ImageBitmap? {
+fun rememberWallpaper(wallpaper: Wallpaper, style: WallpaperStyle, blur: Float): ImageBitmap? {
+    val source = when (style) {
+        WallpaperStyle.NONE -> null
+        WallpaperStyle.PHOTO -> wallpaper.source
+        else -> rememberPreset(style, 480)
+    }
     if (source == null) return null
-    val image by produceState<ImageBitmap?>(null, source, blur) {
-        value = withContext(Dispatchers.Default) {
-            val radius = when (blur) {
-                WallpaperBlur.SOFT -> 0.009f
-                WallpaperBlur.MEDIUM -> 0.028f
-                WallpaperBlur.STRONG -> 0.065f
-            }
-            blurred(source, (minOf(source.width, source.height) * radius).toInt().coerceAtLeast(1)).asImageBitmap()
+    val radius = blurRadius(minOf(source.width, source.height), wallpaper.previewBlur ?: blur)
+    // Process each distinct radius at most once per drag step. Cancel queued work while scrubbing.
+    val image by produceState<ImageBitmap?>(null, source, radius) {
+        value = withContext(wallpaperWorker) {
+            (if (radius == 0) source else blurred(source, radius)).asImageBitmap()
         }
     }
     return image
@@ -122,7 +131,7 @@ fun WallpaperBackground(image: ImageBitmap, modifier: Modifier = Modifier) {
     val colors = Slate.colors
     Box(modifier.fillMaxSize()) {
         Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.fillMaxSize().background(colors.bg.copy(alpha = if (colors.isDark) 0.74f else 0.79f)))
+        Box(Modifier.fillMaxSize().background(colors.bg.copy(alpha = if (colors.isDark) 0.67f else 0.77f)))
     }
 }
 

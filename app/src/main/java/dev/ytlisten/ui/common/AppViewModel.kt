@@ -18,6 +18,7 @@ import dev.ytlisten.extract.MusicLinkException
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.YouTubeLinks
 import dev.ytlisten.ui.theme.Wallpaper
+import dev.ytlisten.ui.server.serverStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -90,6 +91,7 @@ val Track.url: String get() = sourceUrl(id)
  */
 class AppViewModel(private val deps: UiDeps) : ViewModel() {
     val wallpaper = Wallpaper()
+    val serverStatus = deps.serverStatus(viewModelScope)
     private val library = deps.library
     private val player = deps.player
 
