@@ -85,6 +85,8 @@ import dev.ytlisten.ui.components.rememberSpin
 import dev.ytlisten.ui.shapes.Shapes
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.components.SegmentedTabs
+import dev.ytlisten.ui.server.ConnectServerSheet
+import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.blackened
 import dev.ytlisten.ui.theme.label
@@ -106,6 +108,9 @@ fun SettingsScreen() {
     var editingRepo by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     var license by rememberSaveable { mutableStateOf(false) }
+    var connecting by rememberSaveable { mutableStateOf(false) }
+    var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
+    val server by model.server.collectAsStateWithLifecycle()
     val bottom = LocalBottomInset.current
     val nav = LocalNav.current
 
@@ -190,6 +195,20 @@ fun SettingsScreen() {
                     { editingPiped = true },
                 )
             }
+            Group("Navidrome") {
+                when (val s = server) {
+                    is ServerStatus.Connected -> {
+                        ValueRow("Browse ${s.server.name}", "Signed in as ${s.server.user}. Songs stream from the server.", nav::openServer, trailing = "›")
+                        ValueRow("Disconnect", "Signs out of the server. Songs you added to your library stay.", { confirmDisconnect = true })
+                    }
+                    else -> ValueRow(
+                        "Connect a server",
+                        "Stream your own music from Navidrome or any Subsonic server, with nothing stored on this phone.",
+                        { connecting = true },
+                        trailing = "›",
+                    )
+                }
+            }
             Group("Storage") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -262,6 +281,17 @@ fun SettingsScreen() {
             error = { if (it.isBlank() || model.parseRepo(it) != null) null else "Enter owner/repo or a github.com link." },
             onConfirm = model::setUpdateRepo,
             onDismiss = { editingRepo = false },
+        )
+    }
+    if (connecting) ConnectServerSheet({ connecting = false })
+    if (confirmDisconnect) {
+        ConfirmDialog(
+            "Disconnect from the server?",
+            "Its songs stop playing until you connect again. Songs you added to your library stay downloaded.",
+            "Disconnect",
+            model::disconnectServer,
+            { confirmDisconnect = false },
+            danger = true,
         )
     }
     if (confirmClear) {

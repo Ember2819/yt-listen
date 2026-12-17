@@ -9,6 +9,7 @@ import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.SearchRepository
 import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.MusicService
@@ -72,7 +73,8 @@ object Chain {
 
 /**
  * Resolves a playable audio URL for a video through NewPipe → Piped → Invidious → yt-dlp, with a short-lived cache.
- * A SoundCloud track ([SoundCloudId]) only ever resolves through [soundCloud].
+ * A SoundCloud track ([SoundCloudId]) only ever resolves through [soundCloud], and a song on the listener's Navidrome
+ * server ([NavidromeId]) only through [navidrome].
  */
 class StreamResolver(
     private val settings: SettingsRepository,
@@ -81,6 +83,7 @@ class StreamResolver(
     private val invidious: InvidiousBackend,
     val ytDlp: YtDlpBackend,
     private val soundCloud: SoundCloudBackend = SoundCloudBackend(),
+    private val navidrome: NavidromeBackend? = null,
 ) {
     private val cache = ConcurrentHashMap<String, ResolvedStream>()
 
@@ -97,15 +100,18 @@ class StreamResolver(
                 if (c.backend !in exclude && c.expiresAt > System.currentTimeMillis()) return c
             }
         }
-        // SoundCloud tracks have one source, so a rejected URL is retried there with a fresh one rather than excluded.
-        val backends = if (SoundCloudId.isTrack(videoId)) listOf(soundCloud) else buildList<StreamBackend> {
+        // SoundCloud tracks and server songs have one source, so a rejected URL is retried there with a fresh one
+        // rather than excluded.
+        val backends = if (SoundCloudId.isTrack(videoId)) listOf(soundCloud)
+        else if (NavidromeId.isSong(videoId)) listOfNotNull(navidrome)
+        else buildList<StreamBackend> {
             add(newPipe); add(piped); add(invidious)
             if (s.enableYtDlpFallback) add(ytDlp)
         }.filter { it.name !in exclude }
         val (stream, _) = Chain.firstSuccess("resolve $videoId", backends, timeoutMs = {
             when (it) {
                 is YtDlpBackend -> 120_000L // first run unpacks Python
-                is NewPipeBackend, is SoundCloudBackend -> 25_000L
+                is NewPipeBackend, is SoundCloudBackend, is NavidromeBackend -> 25_000L
                 else -> 40_000L // instance rotation tries several instances
             }
         }) { it.resolve(videoId, q) }

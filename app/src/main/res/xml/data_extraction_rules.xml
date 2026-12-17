@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cloud backups and device transfers (Android 12 and newer) leave out the Navidrome sign-in. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="datastore/navidrome.preferences_pb" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="datastore/navidrome.preferences_pb" />
+    </device-transfer>
+</data-extraction-rules>

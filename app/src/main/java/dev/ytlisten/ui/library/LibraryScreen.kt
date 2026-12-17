@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -185,6 +186,8 @@ fun LibraryScreen() {
                                 Modifier.padding(top = 2.dp),
                             )
                         }
+                        // Music streamed from the listener's own server lives one tap away.
+                        CircleIconButton(Icons.Rounded.Dns, "Navidrome server", nav::openServer, style = CircleStyle.Tonal)
                     }
                 }
             }

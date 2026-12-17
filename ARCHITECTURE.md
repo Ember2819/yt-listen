@@ -50,6 +50,22 @@ regular YouTube video search, and `extract/TrackMatcher.kt` picks the upload of 
 length within seconds; no unasked-for live/cover/sped-up versions). The matches are ordinary `VideoItem`s, so the
 shared-link sheet, library, downloads and player treat them like any YouTube video.
 
+## Navidrome (Subsonic) servers
+`extract/Navidrome.kt` lets the listener stream their own music from a Navidrome server (or any Subsonic-API server)
+instead of downloading it. `NavidromeRepository` (`core/Contracts.kt`) signs in and browses albums, artists, playlists
+and search results; songs come back as ordinary `VideoItem`s with `nd.<song id>` ids (`NavidromeId`), so the player,
+queue, library and stats treat them like any other track. `StreamResolver` sends those ids to `NavidromeBackend`,
+which returns a signed `/rest/stream` URL (the original file, or 128 kbps MP3 on Data saver). Adding a server song
+to the library downloads it from the server like any other track. Plays are scrobbled back to the server.
+
+- The password is never stored: requests carry `t = md5(password + salt)` and `s = salt`, per the Subsonic API.
+  Servers that refuse tokens (error 41, e.g. LDAP sign-in) get the hex-encoded password (`p=enc:…`) instead.
+- The sign-in lives in its own DataStore file (`navidrome.preferences_pb`), excluded from backups
+  (`res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`).
+- `usesCleartextTraffic` is on so `http://` servers on a home network or VPN work; everything else Listen talks to is
+  HTTPS anyway.
+- Server songs have no public link, so share and copy-link actions hide them (`isShareable`).
+
 ## Updates & releases
 `update/` implements `UpdateManager` against GitHub Releases of a public repo set in Settings (no API key).
 APKs are only installed if they are the same package, signed with the same key, and a higher versionCode.

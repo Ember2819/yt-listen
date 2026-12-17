@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.components
 
+import dev.ytlisten.core.isShareable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -171,13 +172,15 @@ fun VideoActionsSheet(video: VideoItem, onDismiss: () -> Unit, showChannelAction
             if (channelId != null && showChannelAction) {
                 SheetAction(Icons.Rounded.PersonOutline, "Open channel", { close { nav.openChannel(channelId) } })
             }
-            SheetAction(Icons.Rounded.Link, "Copy link", {
-                close {
-                    ClipboardMemory.copy(context, video.title, video.url)
-                    app.message("Link copied")
-                }
-            })
-            SheetAction(Icons.Rounded.Share, "Share", { close { shareLink(context, video.title, video.url) } })
+            if (isShareable(video.id)) {
+                SheetAction(Icons.Rounded.Link, "Copy link", {
+                    close {
+                        ClipboardMemory.copy(context, video.title, video.url)
+                        app.message("Link copied")
+                    }
+                })
+                SheetAction(Icons.Rounded.Share, "Share", { close { shareLink(context, video.title, video.url) } })
+            }
             Spacer(Modifier.height(10.dp))
         }
     }
@@ -246,13 +249,15 @@ fun TrackActionsSheet(
             if (channelId != null) {
                 SheetAction(Icons.Rounded.PersonOutline, "Open channel", { close { nav.openChannel(channelId) } })
             }
-            SheetAction(Icons.Rounded.Link, "Copy link", {
-                close {
-                    ClipboardMemory.copy(context, current.title, current.url)
-                    app.message("Link copied")
-                }
-            })
-            SheetAction(Icons.Rounded.Share, "Share link", { close { shareLink(context, current.title, current.url) } })
+            if (isShareable(current.id)) {
+                SheetAction(Icons.Rounded.Link, "Copy link", {
+                    close {
+                        ClipboardMemory.copy(context, current.title, current.url)
+                        app.message("Link copied")
+                    }
+                })
+                SheetAction(Icons.Rounded.Share, "Share link", { close { shareLink(context, current.title, current.url) } })
+            }
             if (current.downloadState == DownloadState.DONE) {
                 SheetAction(Icons.Rounded.MusicNote, "Share audio file", {
                     close { scope.launch { shareAudioFile(context, current) } }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.data.Storage
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.await
@@ -26,7 +27,7 @@ object Thumbnails {
         val out = storage.thumbFile(videoId)
         val sq = storage.squareThumbFile(videoId)
         if (out.exists() && sq.exists()) return out
-        val candidates = if (SoundCloudId.isTrack(videoId)) listOfNotNull(fallbackUrl) else listOfNotNull(
+        val candidates = if (SoundCloudId.isTrack(videoId) || NavidromeId.isSong(videoId)) listOfNotNull(fallbackUrl) else listOfNotNull(
             "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
             "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
             "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",

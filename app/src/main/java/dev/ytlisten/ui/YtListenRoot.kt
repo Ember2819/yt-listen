@@ -72,6 +72,7 @@ import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.NavActions
+import dev.ytlisten.ui.common.ServerItem
 import dev.ytlisten.ui.common.NotificationPermission
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.toUiDeps
@@ -168,6 +169,17 @@ private fun Shell(
             override fun openLibrary(tab: Int) {
                 app.libraryTab.value = tab
                 controller.switchTab(2)
+            }
+
+            override fun openServer() {
+                sheet.collapse()
+                controller.navigate(ServerRoute) { launchSingleTop = true }
+            }
+
+            override fun openServerItem(item: ServerItem) {
+                sheet.collapse()
+                focus.clearFocus()
+                controller.navigate(ServerItemRoute(item.kind.name, item.id))
             }
 
             override fun back() {

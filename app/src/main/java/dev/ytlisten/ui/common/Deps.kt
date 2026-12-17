@@ -11,10 +11,12 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.ytlisten.core.AppContainer
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.NavidromeRepository
 import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.SearchRepository
 import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.UpdateManager
+import dev.ytlisten.ui.preview.PreviewNavidrome
 import dev.ytlisten.ui.preview.PreviewUpdateManager
 
 /**
@@ -28,9 +30,12 @@ class UiDeps(
     val player: PlayerController,
     /** In-app updater (GitHub Releases). Defaults to an inert fake so previews need not pass one. */
     val updates: UpdateManager = PreviewUpdateManager(),
+    /** The listener's Navidrome server. Defaults to a fake that is never signed in. */
+    val navidrome: NavidromeRepository = PreviewNavidrome(),
 )
 
-fun AppContainer.toUiDeps() = UiDeps(settings = settings, search = search, library = library, player = player, updates = updates)
+fun AppContainer.toUiDeps() =
+    UiDeps(settings = settings, search = search, library = library, player = player, updates = updates, navidrome = navidrome)
 
 val LocalDeps = staticCompositionLocalOf<UiDeps> { error("UiDeps not provided") }
 val LocalApp = staticCompositionLocalOf<AppViewModel> { error("AppViewModel not provided") }
@@ -46,6 +51,9 @@ interface NavActions {
     fun openStats()
     fun openSearch()
     fun openLibrary(tab: Int)
+    /** The Navidrome server's library (or the invitation to connect one). */
+    fun openServer()
+    fun openServerItem(item: ServerItem)
     fun back()
 }
 
@@ -59,3 +67,8 @@ inline fun <reified VM : ViewModel> depsViewModel(
     val app = LocalApp.current
     return viewModel(key = key, factory = viewModelFactory { initializer { create(deps, app) } })
 }
+
+/** An album, artist or playlist on the Navidrome server, as a navigation target. */
+enum class ServerItemKind { ALBUM, ARTIST, PLAYLIST }
+
+data class ServerItem(val kind: ServerItemKind, val id: String)

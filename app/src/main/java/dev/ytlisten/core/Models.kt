@@ -24,12 +24,31 @@ object SoundCloudId {
     fun url(id: String): String? = ID.matchEntire(id)?.destructured?.let { (artist, track) -> "https://soundcloud.com/$artist/$track" }
 }
 
+/**
+ * Ids of songs streamed from the listener's own Navidrome (Subsonic) server: `nd.<song id>`. Navidrome's ids are
+ * letters and digits, so they stay apart from YouTube's (no dot) and SoundCloud's (`sc.` and two parts).
+ */
+object NavidromeId {
+    private val ID = Regex("^nd\\.([A-Za-z0-9_-]{1,120})$")
+
+    /** The id of a server song, or null when [songId] can't make one. */
+    fun of(songId: String): String? = "nd.$songId".takeIf { isSong(it) }
+
+    fun isSong(id: String) = ID.matches(id)
+
+    /** The server's own id of the song, or null when [id] isn't a Navidrome song's. */
+    fun songId(id: String): String? = ID.matchEntire(id)?.groupValues?.get(1)
+}
+
+/** Items that have a public page to link to. Songs on a private Navidrome server don't. */
+fun isShareable(id: String): Boolean = !NavidromeId.isSong(id)
+
 /** The public page of a saved or playable item: its SoundCloud track or its YouTube video. */
 fun sourceUrl(id: String): String = SoundCloudId.url(id) ?: "https://www.youtube.com/watch?v=$id"
 
 /** A YouTube video as it appears in search results / channel listings, or a SoundCloud track. */
 data class VideoItem(
-    val id: String,              // 11-char YouTube video id, or a SoundCloudId
+    val id: String,              // 11-char YouTube video id, a SoundCloudId or a NavidromeId
     val title: String,
     val channelName: String,
     val channelId: String?,      // "UC..." when known
@@ -82,6 +101,52 @@ data class MusicLinkMatches(
     val total: Int,
     val direct: Int = 0,
 )
+
+/** A Navidrome server the app is signed in to. [name] is what to call it: its host. */
+data class NavidromeServer(val url: String, val user: String, val name: String)
+
+/** An album on the Navidrome server. [coverUrl] already carries the sign-in, so it loads like any image. */
+data class ServerAlbum(
+    val id: String,
+    val name: String,
+    val artist: String,
+    val artistId: String?,
+    val year: Int?,
+    val songCount: Int,
+    val durationSec: Long,
+    val coverUrl: String?,
+)
+
+data class ServerArtist(val id: String, val name: String, val albumCount: Int, val coverUrl: String?)
+
+data class ServerPlaylist(val id: String, val name: String, val songCount: Int, val durationSec: Long, val coverUrl: String?, val owner: String?)
+
+/** What a server album, playlist or artist holds. Songs are [VideoItem]s with [NavidromeId]s, ready to play. */
+data class ServerCollection(
+    val name: String,
+    val subtitle: String,
+    val coverUrl: String?,
+    val songs: List<VideoItem>,
+    /** An artist's albums; empty for albums and playlists. */
+    val albums: List<ServerAlbum> = emptyList(),
+)
+
+data class ServerSearchResults(
+    val artists: List<ServerArtist> = emptyList(),
+    val albums: List<ServerAlbum> = emptyList(),
+    val songs: List<VideoItem> = emptyList(),
+) {
+    val isEmpty: Boolean get() = artists.isEmpty() && albums.isEmpty() && songs.isEmpty()
+}
+
+/** How to list the server's albums; [api] is the Subsonic name. */
+enum class AlbumSort(val label: String, val api: String) {
+    NEWEST("Recently added", "newest"),
+    RECENT("Recently played", "recent"),
+    FREQUENT("Most played", "frequent"),
+    RANDOM("Random", "random"),
+    NAME("A–Z", "alphabeticalByName"),
+}
 
 /** Opaque pagination token; null = no more pages. */
 data class Page<T>(val items: List<T>, val nextPage: Any?)

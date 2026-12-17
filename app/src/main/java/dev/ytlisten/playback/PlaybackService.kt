@@ -374,6 +374,8 @@ class PlaybackService : MediaLibraryService() {
             engine.library.markPlayed(id)
             runCatching { engine.library.recordListening(id, title, channel, ms = 0, plays = 1) }
                 .onFailure { Log.w(TAG, "Couldn't record a play", it) }
+            // Songs from the listener's server count there too.
+            engine.navidromeBackend.scrobble(id)
         }
     }
 

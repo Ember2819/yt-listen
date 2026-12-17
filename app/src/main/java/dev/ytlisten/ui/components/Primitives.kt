@@ -48,6 +48,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -208,6 +211,11 @@ fun SlateTextField(
     onSubmit: () -> Unit = {},
     onFocus: (Boolean) -> Unit = {},
     height: Dp = 48.dp,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    /** Hides what is typed and turns off suggestions. */
+    password: Boolean = false,
+    /** Off for addresses and usernames, which the keyboard would otherwise "fix". */
+    autoCorrect: Boolean = true,
 ) {
     val colors = Slate.colors
     var focused by remember { mutableStateOf(false) }
@@ -227,7 +235,12 @@ fun SlateTextField(
         singleLine = true,
         textStyle = Slate.type.body.copy(color = colors.text),
         cursorBrush = SolidColor(colors.accent),
-        keyboardOptions = KeyboardOptions(imeAction = imeAction),
+        keyboardOptions = KeyboardOptions(
+            imeAction = imeAction,
+            keyboardType = if (password) KeyboardType.Password else keyboardType,
+            autoCorrectEnabled = autoCorrect && !password,
+        ),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardActions = KeyboardActions(onAny = { onSubmit() }),
         decorationBox = { inner ->
             Row(

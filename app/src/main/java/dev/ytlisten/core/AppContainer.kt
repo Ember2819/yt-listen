@@ -13,4 +13,5 @@ class AppContainer(context: Context) {
     val library: LibraryRepository by lazy { EngineFactory.library(app, settings) }
     val player: PlayerController by lazy { EngineFactory.player(app, library, settings) }
     val updates: UpdateManager by lazy { EngineFactory.updates(app, settings) }
+    val navidrome: NavidromeRepository by lazy { EngineFactory.navidrome(app) }
 }

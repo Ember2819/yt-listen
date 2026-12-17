@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backups (Android 11 and older) leave out the Navidrome sign-in. -->
+<full-backup-content>
+    <exclude domain="file" path="datastore/navidrome.preferences_pb" />
+</full-backup-content>

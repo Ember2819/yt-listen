@@ -47,6 +47,8 @@ private object NoNavigation : NavActions {
     override fun openStats() = Unit
     override fun openSearch() = Unit
     override fun openLibrary(tab: Int) = Unit
+    override fun openServer() = Unit
+    override fun openServerItem(item: dev.ytlisten.ui.common.ServerItem) = Unit
     override fun back() = Unit
 }
 
