@@ -47,6 +47,8 @@ import dev.ytlisten.ui.components.CircleSize
 import dev.ytlisten.ui.components.CircleStyle
 import dev.ytlisten.ui.components.PlayPauseIcon
 import dev.ytlisten.ui.components.tappable
+import dev.ytlisten.ui.dither.rememberProgressDots
+import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 import kotlin.math.abs
@@ -136,8 +138,11 @@ internal fun MiniPlayer(
             }
             CircleIconButton(Icons.Rounded.SkipNext, "Next track", player::next, size = CircleSize.S, iconSize = 26.dp)
         }
+        val dither = LocalDitherAccents.current
+        val dots = if (dither > 0f) rememberProgressDots(colors.accent) else null
         Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp).height(2.dp)) {
             drawRect(colors.hairlineStrong)
+            if (dots != null) drawRect(dots, alpha = 0.4f * dither)
             drawRect(colors.accent, size = Size(size.width * clock.fraction, size.height))
         }
     }

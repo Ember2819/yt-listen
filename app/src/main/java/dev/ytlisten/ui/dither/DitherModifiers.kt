@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.ui.theme.LocalDither
+import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Slate
 import kotlin.math.max
@@ -101,7 +102,7 @@ fun Modifier.ditherScrollEdges(
 
 /** Horizontal variant for shelves. */
 fun Modifier.ditherShelfEdges(state: ScrollableState, width: Dp = 24.dp): Modifier = composed {
-    val intensity = LocalDither.current
+    val intensity = LocalDitherAccents.current
     val fill = Slate.colors.bg
     Modifier
         .ditherEdge(DitherEdge.Left, fill, width, intensity) { state.canScrollBackward }
@@ -123,6 +124,13 @@ fun DitherFade(modifier: Modifier = Modifier, color: Color = Slate.colors.bg, he
 fun Modifier.ditherTexture(color: Color, density: Float): Modifier = drawWithCache {
     val brush = tileBrush(DitherTiles.density(color.toArgb(), fineCellPx(), density))
     onDrawBehind { drawRect(brush) }
+}
+
+/** A finer grid for the two- and four-dp playback tracks. */
+@Composable
+internal fun rememberProgressDots(color: Color): ShaderBrush {
+    val cell = with(LocalDensity.current) { 1.dp.roundToPx().coerceAtLeast(1) }
+    return remember(color, cell) { tileBrush(DitherTiles.density(color.toArgb(), cell, 0.5f)) }
 }
 
 /** 0..1 phase shared by a group of skeleton blocks. Static when animations are removed. */

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -84,6 +85,7 @@ import dev.ytlisten.ui.components.TrackActionsSheet
 import dev.ytlisten.ui.components.TrackRow
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.Illustration
+import dev.ytlisten.ui.dither.ditherShelfEdges
 import dev.ytlisten.ui.library.PlaylistArt
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
@@ -192,7 +194,7 @@ fun HomeScreen() {
                             if (home.channels.isNotEmpty()) {
                                 item("channels") {
                                     ShelfTitle("Your channels", "See all") { nav.openLibrary(1) }
-                                    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    HomeShelf {
                                         items(home.channels, key = { it.id }) { channel ->
                                             Column(Modifier.width(106.dp).tappable({ nav.openChannel(channel.id) }),
                                                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -355,11 +357,23 @@ private fun ShelfTitle(title: String, action: String? = null, onAction: () -> Un
 }
 
 @Composable
+private fun HomeShelf(content: LazyListScope.() -> Unit) {
+    val state = rememberLazyListState()
+    LazyRow(
+        modifier = Modifier.ditherShelfEdges(state, width = 18.dp),
+        state = state,
+        contentPadding = PaddingValues(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        content = content,
+    )
+}
+
+@Composable
 private fun TrackShelf(tracks: List<Track>, playing: PlaybackMarker, onMenu: (Track) -> Unit, resume: Boolean = false) {
     val app = LocalApp.current
     val colors = Slate.colors
     val shape = RoundedCornerShape(Radius.xs)
-    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    HomeShelf {
         itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
             val width = if (resume) 212.dp else 148.dp
             Column(

@@ -27,6 +27,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
@@ -35,7 +38,13 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import dev.ytlisten.ui.dither.DitherEdge
+import dev.ytlisten.ui.dither.DitherTiles
+import dev.ytlisten.ui.dither.fineCellPx
+import dev.ytlisten.ui.dither.tileBrush
+import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.Slate
+import kotlin.math.roundToInt
 
 /** Measurements shared by everything that floats at the bottom of the screen. */
 object Dock {
@@ -106,7 +115,7 @@ fun DockedBar(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
         modifier
             // It is drawn with the screen, beneath the dock's backdrop, so it brings its own,
             // reaching down to meet the other.
-            .dockBackdrop(colors.bg, lip = 6.dp, below = Dock.Gap + 1.dp)
+            .dockBackdrop(colors.bg, LocalDitherAccents.current, lip = 6.dp, below = Dock.Gap + 1.dp)
             .padding(horizontal = Dock.Margin)
             .widthIn(max = Dock.MaxWidth)
             .fillMaxWidth()
@@ -126,17 +135,27 @@ fun DockedBar(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
  */
 private fun Modifier.dockBackdrop(
     color: Color,
+    dither: Float,
     lip: Dp = 0.dp,
     below: Dp = 0.dp,
     ramp: Dp = Dock.Ramp,
 ): Modifier = drawWithCache {
     val top = -lip.toPx()
     val fade = Brush.verticalGradient(listOf(color.copy(alpha = 0f), color), top - ramp.toPx(), top)
+    val cell = fineCellPx()
+    val cells = (ramp.toPx() / cell).roundToInt()
+    val dots = if (dither > 0f && cells >= 2) {
+        tileBrush(DitherTiles.ramp(color.toArgb(), cell, cells, DitherEdge.Bottom), y = TileMode.Clamp)
+    } else null
     val left = -size.width
     val width = size.width * 3
     onDrawBehind {
         drawRect(color, Offset(left, top), Size(width, size.height - top + below.toPx()))
         if (ramp > 0.dp) drawRect(fade, Offset(left, top - ramp.toPx()), Size(width, ramp.toPx()))
+        if (dots != null) {
+            val height = (cells * cell).toFloat()
+            translate(left, top - height) { drawRect(dots, size = Size(width, height), alpha = 0.78f * dither) }
+        }
     }
 }
 
@@ -153,7 +172,7 @@ fun DockBackdrop(height: Dp, ramp: Dp, modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .height(height)
             // Runs past the bottom edge so nothing shows through while the strip slides.
-            .dockBackdrop(colors.bg, below = height, ramp = ramp)
+            .dockBackdrop(colors.bg, LocalDitherAccents.current, below = height, ramp = ramp)
             .pointerInput(Unit) { detectTapGestures { } },
     )
 }

@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.ui.common.rememberHaptics
+import dev.ytlisten.ui.dither.rememberProgressDots
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 import kotlin.math.max
@@ -44,8 +45,10 @@ fun SeekBar(
     onScrub: (Float?) -> Unit = {},
     enabled: Boolean = true,
     accent: Color = Slate.colors.accent,
+    dither: Float = 0f,
 ) {
     val colors = Slate.colors
+    val dots = if (dither > 0f) rememberProgressDots(accent) else null
     val haptics = rememberHaptics()
     var held by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
@@ -118,10 +121,16 @@ fun SeekBar(
                     val played = if (enabled) accent else colors.textTertiary
                     val radius = (5.5.dp + 3.dp * grow.value).toPx()
                     drawLine(colors.hairlineStrong, Offset(pad, mid), Offset(pad + span, mid), thickness, StrokeCap.Round)
+                    if (dots != null) {
+                        drawLine(dots, Offset(pad, mid), Offset(pad + span, mid), thickness, StrokeCap.Round, alpha = 0.22f * dither)
+                    }
                     val loaded = buffered().coerceIn(0f, 1f)
                     if (loaded > value) {
-                        drawLine(colors.textTertiary, Offset(x, mid), Offset(pad + loaded * span, mid),
-                            thickness, StrokeCap.Round, alpha = 0.55f)
+                        val end = Offset(pad + loaded * span, mid)
+                        drawLine(colors.textTertiary, Offset(x, mid), end, thickness, StrokeCap.Round, alpha = 0.55f * (1f - dither))
+                        if (dots != null) {
+                            drawLine(dots, Offset(x, mid), end, thickness, StrokeCap.Round, alpha = 0.54f * dither)
+                        }
                     }
                     if (value > 0f) drawLine(played, Offset(pad, mid), Offset(x, mid), thickness, StrokeCap.Round)
                     if (enabled) drawCircle(accent, radius, Offset(x, mid))

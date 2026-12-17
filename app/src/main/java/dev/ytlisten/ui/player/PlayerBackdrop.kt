@@ -14,19 +14,30 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.ui.dither.ArtSample
+import dev.ytlisten.ui.dither.DitherTiles
 import dev.ytlisten.ui.dither.VisualizerLevels
+import dev.ytlisten.ui.dither.fineCellPx
+import dev.ytlisten.ui.dither.tileBrush
+import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.LocalWallpaper
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.WallpaperBackground
+import kotlin.math.roundToInt
 
 /** A static, pre-blurred base and a separate spectrum layer. Neither needs a platform shader. */
 @Composable
@@ -58,13 +69,21 @@ internal fun PlayerBackdrop(
             0.70f to colors.bg.copy(alpha = 0.78f),
             1f to colors.bg.copy(alpha = 0.96f),
         )))
-        Spectrum(levels, slot, tint)
+        Spectrum(levels, slot, tint, sample)
     }
 }
 
 @Composable
-private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
+private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color, sample: ArtSample?) {
     val colors = Slate.colors
+    val dither = LocalDitherAccents.current
+    val density = LocalDensity.current
+    val cell = with(density) { 2.dp.roundToPx().coerceAtLeast(1) }
+    val halo = if (dither > 0f && sample != null) {
+        val cover = (slot.width / cell).roundToInt().coerceAtLeast(1)
+        val reach = minOf(cover / 2, with(density) { (96.dp.toPx() / cell).roundToInt() }).coerceAtLeast(1)
+        rememberDitherHalo(sample, cover, reach)
+    } else null
     Box(Modifier.fillMaxSize().drawWithCache {
         val landscape = size.width > size.height
         val width = if (landscape) size.width * 0.5f else size.width
@@ -72,6 +91,9 @@ private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
         val light = Brush.radialGradient(listOf(tint, tint.copy(alpha = 0f)), Offset.Zero, radius)
         val accent = Brush.radialGradient(listOf(colors.accent, colors.accent.copy(alpha = 0f)), Offset.Zero, radius)
         val trace = Brush.horizontalGradient(listOf(tint, lerp(tint, colors.accent, 0.5f), colors.accent), endX = width)
+        val ink = lerp(tint, colors.accent, 0.35f)
+        val haloTint = halo?.let { ColorFilter.tint(ink) }
+        val stipple = if (dither > 0f) tileBrush(DitherTiles.density(ink.toArgb(), fineCellPx(), 0.25f)) else null
         val path = Path()
         val front = Stroke(1.45.dp.toPx())
         val trailing = Stroke(0.85.dp.toPx())
@@ -98,6 +120,18 @@ private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
             glow(light, 0f, slot.center.y, low)
             glow(accent, slot.center.x, slot.top + slot.height * 0.16f, mid)
             glow(light, width, slot.center.y, high)
+            if (halo != null) {
+                // Keep the grid fixed to device pixels. Only its brightness follows the bass.
+                val side = halo.width * cell
+                drawImage(
+                    halo,
+                    dstOffset = IntOffset((slot.center.x - side / 2f).roundToInt(), (slot.center.y - side / 2f).roundToInt()),
+                    dstSize = IntSize(side, side),
+                    colorFilter = haloTint,
+                    alpha = dither * (0.32f + 0.24f * low),
+                    filterQuality = FilterQuality.None,
+                )
+            }
             for (line in levels.traces.indices.reversed()) {
                 val values = levels.traces[line]
                 val presence = (values.max() * 4f).coerceAtMost(1f)
@@ -118,6 +152,12 @@ private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
                 path.lineTo(width, y)
                 drawPath(path, trace, alpha = presence * (if (line == 0) 0.82f else 0.44f - line * 0.057f),
                     style = if (line == 0) front else trailing)
+                if (line == 0 && stipple != null) {
+                    path.lineTo(width, floor)
+                    path.lineTo(0f, floor)
+                    path.close()
+                    drawPath(path, stipple, alpha = 0.32f * presence * dither)
+                }
             }
         }
     })

@@ -100,6 +100,7 @@ import dev.ytlisten.ui.components.SeekBar
 import dev.ytlisten.ui.components.downloadStatusText
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.ditherTexture
+import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Radius
@@ -409,6 +410,7 @@ private fun SeekSection(clock: PlaybackClock) {
             onScrub = { scrub = it },
             description = "Playback position",
             enabled = duration > 0,
+            dither = LocalDitherAccents.current,
         )
         val elapsed by remember(clock) {
             derivedStateOf { formatMs(scrub?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs) }

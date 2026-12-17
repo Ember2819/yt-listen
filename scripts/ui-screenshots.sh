@@ -85,4 +85,7 @@ sleep 6
 adb shell screenrecord --time-limit 8 --bit-rate 6000000 /sdcard/player.mp4 || true
 adb pull /sdcard/player.mp4 "$OUT/14-now-playing.mp4" >/dev/null 2>&1 || true
 
+capture 15-dither-player 10 --es screen player --ez dither true
+capture 16-dither-home 6 --es screen home --es theme light --ez dither true
+
 ls -l "$OUT"

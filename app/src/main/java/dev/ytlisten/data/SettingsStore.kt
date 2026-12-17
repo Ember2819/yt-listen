@@ -65,6 +65,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
         val wifiOnly = booleanPreferencesKey("download_wifi_only")
         val quality = stringPreferencesKey("audio_quality")
         val dither = floatPreferencesKey("dither_intensity")
+        val ditherAccents = booleanPreferencesKey("dither_accents")
         val themeMode = stringPreferencesKey("theme_mode")
         val visualizer = booleanPreferencesKey("player_visualizer")
         val legacyBlur = stringPreferencesKey("wallpaper_blur")
@@ -87,6 +88,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             downloadOnWifiOnly = p.safe(K.wifiOnly) ?: d.downloadOnWifiOnly,
             audioQuality = p.safe(K.quality)?.let { runCatching { AudioQuality.valueOf(it) }.getOrNull() } ?: d.audioQuality,
             ditherIntensity = p.safe(K.dither)?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: d.ditherIntensity,
+            ditherAccents = p.safe(K.ditherAccents) ?: d.ditherAccents,
             themeMode = p.safe(K.themeMode)?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: d.themeMode,
             visualizer = p.safe(K.visualizer) ?: d.visualizer,
             wallpaperBlur = readWallpaperBlur(p.safe(K.blur), p.safe(K.legacyBlur)),
@@ -115,6 +117,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             p[K.wifiOnly] = n.downloadOnWifiOnly
             p[K.quality] = n.audioQuality.name
             p[K.dither] = n.ditherIntensity
+            p[K.ditherAccents] = n.ditherAccents
             p[K.themeMode] = n.themeMode.name
             p[K.palette] = n.palette.name
             p[K.visualizer] = n.visualizer

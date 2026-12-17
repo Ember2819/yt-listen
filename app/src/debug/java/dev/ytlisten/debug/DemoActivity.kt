@@ -25,7 +25,7 @@ import dev.ytlisten.ui.preview.FakeContainer
  *
  *   adb shell am start -n dev.ytlisten.debug/dev.ytlisten.debug.DemoActivity \
  *     --es screen <home|search|library|settings|stats|channel|playlist|player|empty> \
- *     [--es theme <system|light|dark|black>] [--es palette <SLATE|GRAPHITE|...>]
+ *     [--es theme <system|light|dark|black>] [--es palette <SLATE|GRAPHITE|...>] [--ez dither true]
  */
 class DemoActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,7 +42,8 @@ class DemoActivity : ComponentActivity() {
             else -> ThemeMode.DARK
         }
         val palette = intent.getStringExtra("palette")?.let { name -> ColorPalette.entries.firstOrNull { it.name == name } } ?: ColorPalette.SLATE
-        val deps = FakeContainer.create(this, empty = screen == "empty", settings = Settings(themeMode = theme, palette = palette))
+        val settings = Settings(themeMode = theme, palette = palette, ditherAccents = intent.getBooleanExtra("dither", false))
+        val deps = FakeContainer.create(this, empty = screen == "empty", settings = settings)
         val route: Any = when (screen) {
             "search" -> SearchRoute
             "library" -> LibraryRoute

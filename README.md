@@ -27,6 +27,7 @@
 - Open **Navidrome → Mixes** for a random selection, favourites, most-played albums or recent additions. Refresh for a new mix, play it immediately or save it as a playlist on your server. Mixes use only your server’s songs
 - Home shortcuts for recent listening and playlists, with filters for favourites, playlists and offline tracks
 - A live frequency spectrum in Now playing, drawn from playback audio without microphone access
+- Turn on **Settings → Appearance → Dither accents** for a pixel halo around the cover, shading under the spectrum and textured fades on Home and above the bottom bar. Adjust the strength with **Dither intensity**
 - Nine colour palettes in System, Light, Dark or Black mode. In **Settings → Appearance**, choose your own photo or a built-in wallpaper and adjust blur from 0 to 100%
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer

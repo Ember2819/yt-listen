@@ -161,6 +161,12 @@ fun SettingsScreen() {
                     else "Show the live audio spectrum in Now playing.",
                     current.visualizer,
                 ) { on -> set { it.copy(visualizer = on) } }
+                ToggleRow(
+                    "Dither accents",
+                    if (current.ditherAccents && current.ditherIntensity == 0f) "Raise Dither intensity below to see the effects."
+                    else "Add pixel shading to Now playing, progress bars and scrolling edges.",
+                    current.ditherAccents,
+                ) { on -> set { it.copy(ditherAccents = on) } }
                 DitherSetting(current.ditherIntensity) { value -> set { it.copy(ditherIntensity = value) } }
             }
             group("Downloads") {

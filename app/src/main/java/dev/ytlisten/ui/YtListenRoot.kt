@@ -124,7 +124,12 @@ fun ListenApp(
     startExpanded: Boolean = false,
 ) {
     val settings by remember(deps) { deps.settings.settings }.collectAsStateWithLifecycle(Settings())
-    SlateTheme(mode = settings.themeMode, palette = settings.palette, ditherIntensity = settings.ditherIntensity) {
+    SlateTheme(
+        mode = settings.themeMode,
+        palette = settings.palette,
+        ditherIntensity = settings.ditherIntensity,
+        ditherAccents = settings.ditherAccents,
+    ) {
         val app: AppViewModel = viewModel(factory = viewModelFactory { initializer { AppViewModel(deps) } })
         val context = LocalContext.current.applicationContext
         LaunchedEffect(app) {

@@ -31,6 +31,11 @@ playback, then `AudioSpectrum` interpolates the levels audible at draw time. The
 and delayed traces on a Compose Canvas. With the player closed, paused, covered by a player sheet or in the background,
 or with animations disabled, the tap only advances its clock. The sample-data activity supplies synthetic levels.
 
+`Settings.ditherAccents` opts the player, Home shelves and dock into extra Bayer textures. It defaults to off.
+The theme passes the existing dither intensity to those surfaces only when enabled. The player creates a small
+mask from the blurred artwork off the main thread. Bass changes its opacity at draw time using the same spectrum
+levels, so the halo stays still when the visualizer is inactive.
+
 `Settings` stores the palette, mode, blur strength and visualizer preference. A picked photo is downsampled to at
 most 480 pixels on its longest edge and saved in the app's no-backup directory. The UI shares a bitmap blurred off
 the main thread. No persistent access to the original is needed.

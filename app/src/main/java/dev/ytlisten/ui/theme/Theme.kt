@@ -42,6 +42,9 @@ private val LocalSlateType = staticCompositionLocalOf { SlateType() }
 /** 0 = dithering off, 1 = full. Mirrors [dev.ytlisten.core.Settings.ditherIntensity]. */
 val LocalDither = compositionLocalOf { 1f }
 
+/** Extra textures are opt-in, independent of the app's existing illustrations and fades. */
+val LocalDitherAccents = compositionLocalOf { 0f }
+
 /** True when the system "remove animations" setting (animator duration scale 0) is on. */
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
@@ -80,6 +83,7 @@ fun SlateTheme(
     mode: ThemeMode = ThemeMode.SYSTEM,
     palette: ColorPalette = ColorPalette.SLATE,
     ditherIntensity: Float = 1f,
+    ditherAccents: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val systemDark = isSystemInDarkTheme()
@@ -99,10 +103,12 @@ fun SlateTheme(
         }
     }
 
+    val intensity = ditherIntensity.coerceIn(0f, 1f)
     CompositionLocalProvider(
         LocalSlateColors provides colors,
         LocalSlateType provides type,
-        LocalDither provides ditherIntensity.coerceIn(0f, 1f),
+        LocalDither provides intensity,
+        LocalDitherAccents provides if (ditherAccents) intensity else 0f,
         LocalReduceMotion provides reduceMotion,
     ) {
         val scheme = remember(colors) { colors.toMaterial() }

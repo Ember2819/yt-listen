@@ -137,6 +137,8 @@ data class Settings(
     val wallpaperBlur: Float = 0.28f,
     // Existing installs with a private photo keep it. With no photo this uses the theme background.
     val wallpaperStyle: WallpaperStyle = WallpaperStyle.PHOTO,
+    /** Opt in to extra player and navigation textures at the existing dither intensity. */
+    val ditherAccents: Boolean = false,
 )
 enum class WallpaperStyle(val label: String) {
     NONE("None"), PHOTO("Photo"), ECLIPSE("Eclipse"), DUNES("Dunes"), TIDE("Tide"), PRISM("Prism")
