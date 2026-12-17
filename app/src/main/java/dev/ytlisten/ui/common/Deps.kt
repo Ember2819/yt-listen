@@ -69,6 +69,6 @@ inline fun <reified VM : ViewModel> depsViewModel(
 }
 
 /** An album, artist or playlist on the Navidrome server, as a navigation target. */
-enum class ServerItemKind { ALBUM, ARTIST, PLAYLIST }
+enum class ServerItemKind { ALBUM, ARTIST, PLAYLIST, MIX }
 
 data class ServerItem(val kind: ServerItemKind, val id: String)

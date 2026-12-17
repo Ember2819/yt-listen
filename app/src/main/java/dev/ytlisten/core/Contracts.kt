@@ -67,7 +67,7 @@ interface LibraryRepository {
 /**
  * The listener's own Navidrome server (any Subsonic-compatible server works), for streaming their music instead of
  * keeping it on the phone. Songs come back as [VideoItem]s with [NavidromeId]s, which the player streams from the
- * server. Nothing is uploaded: the Subsonic API can only read the server's library.
+ * server. Saving a mix sends a playlist name and the server’s own song IDs.
  */
 interface NavidromeRepository {
     /** The server signed in to, or null. */
@@ -89,6 +89,10 @@ interface NavidromeRepository {
     suspend fun search(query: String): ServerSearchResults
     /** Songs picked at random from the whole server, for shuffling everything. */
     suspend fun randomSongs(size: Int = 100): List<VideoItem>
+    /** Build a preview without writing to the server. */
+    suspend fun mix(kind: ServerMix, server: NavidromeServer): List<VideoItem>
+    /** Create a new server playlist in preview order, only on the original account. */
+    suspend fun saveMix(server: NavidromeServer, name: String, songIds: List<String>)
 }
 
 /** Thin facade over the Media3 MediaController. Safe to call from the main thread. */
@@ -130,9 +134,13 @@ data class Settings(
     val autoCheckUpdates: Boolean = true,
     val includePrereleases: Boolean = false,
     val visualizer: Boolean = true,
-    val wallpaperBlur: WallpaperBlur = WallpaperBlur.MEDIUM,
+    val wallpaperBlur: Float = 0.28f,
+    // Existing installs with a private photo keep it. With no photo this uses the theme background.
+    val wallpaperStyle: WallpaperStyle = WallpaperStyle.PHOTO,
 )
-enum class WallpaperBlur { SOFT, MEDIUM, STRONG }
+enum class WallpaperStyle(val label: String) {
+    NONE("None"), PHOTO("Photo"), ECLIPSE("Eclipse"), DUNES("Dunes"), TIDE("Tide"), PRISM("Prism")
+}
 enum class AudioQuality { BEST, BALANCED, DATA_SAVER }
 
 /** Light or dark. BLACK is dark with true-black backgrounds, for OLED screens. Names are persisted. */

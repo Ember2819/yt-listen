@@ -46,7 +46,9 @@ import kotlinx.serialization.Serializable
 /** [kind] is a [ServerItemKind]'s name. */
 @Serializable data class ServerItemRoute(val kind: String, val id: String)
 
-private val tabRoutes = listOf<Any>(HomeRoute, SearchRoute, LibraryRoute, SettingsRoute)
+// Tab IDs stay stable when the optional server destination appears or disappears.
+internal const val SERVER_TAB = 4
+private val tabRoutes = listOf<Any>(HomeRoute, SearchRoute, LibraryRoute, SettingsRoute, ServerRoute)
 
 /** The floating-nav index a destination is the root of, or null for pushed screens. */
 fun tabIndexOf(destination: androidx.navigation.NavDestination): Int? = when {
@@ -54,6 +56,7 @@ fun tabIndexOf(destination: androidx.navigation.NavDestination): Int? = when {
     destination.hasRoute<SearchRoute>() -> 1
     destination.hasRoute<LibraryRoute>() -> 2
     destination.hasRoute<SettingsRoute>() -> 3
+    destination.hasRoute<ServerRoute>() -> SERVER_TAB
     else -> null
 }
 

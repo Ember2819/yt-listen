@@ -30,11 +30,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -45,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -62,7 +65,7 @@ import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ColorPalette
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.ThemeMode
-import dev.ytlisten.core.WallpaperBlur
+import dev.ytlisten.core.WallpaperStyle
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalNav
@@ -85,10 +88,10 @@ import dev.ytlisten.ui.components.SegmentedTabs
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SlateToggle
 import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.server.ConnectServerSheet
 import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.LocalWallpaper
+import dev.ytlisten.ui.theme.rememberPreset
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.blackened
@@ -107,6 +110,7 @@ fun SettingsScreen() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) app.perform("Couldn’t open that image. Try another photo.") {
             app.wallpaper.replace(context.applicationContext, uri)
+            model.update { it.copy(wallpaperStyle = WallpaperStyle.PHOTO) }
         }
     }
     val update by model.update.collectAsStateWithLifecycle()
@@ -114,7 +118,6 @@ fun SettingsScreen() {
     var editingRepo by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     var license by rememberSaveable { mutableStateOf(false) }
-    var connecting by rememberSaveable { mutableStateOf(false) }
     var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
     val server by model.server.collectAsStateWithLifecycle()
     val bottom = LocalBottomInset.current
@@ -141,10 +144,14 @@ fun SettingsScreen() {
                     set { it.copy(palette = palette) }
                 }
                 WallpaperSetting(
-                    current.wallpaperBlur,
+                    current.wallpaperStyle, current.wallpaperBlur,
+                    select = { style -> set { it.copy(wallpaperStyle = style) } },
                     choose = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     remove = {
-                        app.perform("Couldn’t remove the wallpaper") { app.wallpaper.replace(context.applicationContext, null) }
+                        app.perform("Couldn’t remove the wallpaper") {
+                            app.wallpaper.replace(context.applicationContext, null)
+                            model.update { it.copy(wallpaperStyle = WallpaperStyle.NONE) }
+                        }
                     },
                     onBlur = { blur -> set { it.copy(wallpaperBlur = blur) } },
                 )
@@ -212,7 +219,7 @@ fun SettingsScreen() {
                     else -> ValueRow(
                         "Connect a server",
                         "Stream your own music from Navidrome or any Subsonic server, with nothing stored on this phone.",
-                        { connecting = true },
+                        nav::openServer,
                         trailing = "›",
                     )
                 }
@@ -291,7 +298,6 @@ fun SettingsScreen() {
             onDismiss = { editingRepo = false },
         )
     }
-    if (connecting) ConnectServerSheet({ connecting = false })
     if (confirmDisconnect) {
         ConfirmDialog(
             "Disconnect from the server?",
@@ -442,27 +448,78 @@ private fun PaletteTile(
 }
 
 @Composable
-private fun WallpaperSetting(blur: WallpaperBlur, choose: () -> Unit, remove: () -> Unit, onBlur: (WallpaperBlur) -> Unit) {
+private fun WallpaperSetting(
+    style: WallpaperStyle,
+    blur: Float,
+    select: (WallpaperStyle) -> Unit,
+    choose: () -> Unit,
+    remove: () -> Unit,
+    onBlur: (Float) -> Unit,
+) {
     val wallpaper = LocalApp.current.wallpaper
+    val photo = wallpaper.source
+    val active = if (style == WallpaperStyle.PHOTO && photo == null) WallpaperStyle.NONE else style
     val preview = LocalWallpaper.current
     val colors = Slate.colors
-    val hasPhoto = wallpaper.source != null
+    val shape = RoundedCornerShape(Radius.s)
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text("Wallpaper", style = Slate.type.bodyStrong)
-        Text("Blur a photo behind your library and player.", style = Slate.type.small, color = colors.textSecondary)
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (preview != null) Image(preview, null, Modifier.size(48.dp).clip(RoundedCornerShape(Radius.xs)), contentScale = ContentScale.Crop)
-            PillButton(
-                if (hasPhoto) "Change" else "Choose photo", choose, Modifier.weight(1f), PillStyle.Secondary,
-                icon = if (hasPhoto) null else Icons.Rounded.PhotoLibrary,
-                loading = wallpaper.busy, compact = true,
-            )
-            if (hasPhoto) PillButton("Remove", remove, style = PillStyle.Ghost, enabled = !wallpaper.busy, compact = true)
+        Spacer(Modifier.height(10.dp))
+        WallpaperStyle.entries.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { option ->
+                    val selectedOption = option == active
+                    val thumbnail = when (option) {
+                        WallpaperStyle.NONE -> null
+                        WallpaperStyle.PHOTO -> photo?.asImageBitmap()
+                        else -> rememberPreset(option, 160)?.asImageBitmap()
+                    }
+                    val image = if (selectedOption && option != WallpaperStyle.NONE) preview ?: thumbnail else thumbnail
+                    Column(Modifier.weight(1f).clip(shape).background(colors.raised)
+                        .border(if (selectedOption) 1.5.dp else Dp.Hairline,
+                            if (selectedOption) colors.accent else colors.hairline, shape)
+                        .tappable({
+                            if (option == WallpaperStyle.PHOTO && photo == null) choose() else select(option)
+                        }, enabled = !wallpaper.busy, role = Role.RadioButton)
+                        .semantics { selected = selectedOption },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.fillMaxWidth().height(62.dp).background(colors.high), contentAlignment = Alignment.Center) {
+                            if (image != null) {
+                                Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            } else if (option == WallpaperStyle.NONE || option == WallpaperStyle.PHOTO) {
+                                Icon(if (option == WallpaperStyle.NONE) Icons.Rounded.Block else Icons.Rounded.PhotoLibrary,
+                                    null, Modifier.size(23.dp), tint = colors.textSecondary)
+                            }
+                            if (selectedOption) {
+                                Icon(Icons.Rounded.Check, null, Modifier.align(Alignment.TopEnd).padding(6.dp)
+                                    .size(18.dp).background(colors.accent, CircleShape).padding(2.dp), tint = colors.onAccent)
+                            }
+                        }
+                        Text(if (option == WallpaperStyle.PHOTO && photo == null) "Add photo" else option.label,
+                            Modifier.padding(vertical = 5.dp), style = Slate.type.small, maxLines = 1)
+                    }
+                }
+            }
         }
-        if (hasPhoto) {
-            Text("Blur", Modifier.padding(top = 12.dp), style = Slate.type.bodyStrong)
-            Segments(listOf("Soft", "Medium", "Strong"), blur.ordinal) { onBlur(WallpaperBlur.entries[it]) }
+        if (active == WallpaperStyle.PHOTO) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton("Change photo", choose, Modifier.weight(1f), PillStyle.Secondary, loading = wallpaper.busy, compact = true)
+                PillButton("Remove", remove, style = PillStyle.Ghost, enabled = !wallpaper.busy, compact = true)
+            }
+        }
+        if (active != WallpaperStyle.NONE) {
+            DisposableEffect(wallpaper) { onDispose { wallpaper.previewBlur = null } }
+            val amount = wallpaper.previewBlur ?: blur
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Wallpaper blur", Modifier.weight(1f), style = Slate.type.bodyStrong)
+                Text("${(amount * 100).roundToInt()}%", style = Slate.type.mono, color = colors.textSecondary)
+            }
+            SeekBar(
+                fraction = { amount }, description = "Wallpaper blur",
+                onScrub = { wallpaper.previewBlur = it },
+                onSeek = onBlur,
+            )
         }
     }
 }

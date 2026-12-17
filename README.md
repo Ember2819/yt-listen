@@ -23,10 +23,11 @@
 - Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
 - Search itself only searches YouTube
 - Downloads audio to your device for offline playback
-- Or stream your own music from a Navidrome (or any Subsonic) server instead of keeping it on the phone: Settings → Navidrome, or the server button in Library. Browse albums, artists and playlists, search, and shuffle the whole server; plays count on the server too
+- Connect a Navidrome or Subsonic server in **Settings → Navidrome** to unlock its own tab. Browse albums, artists and playlists, search your server, or shuffle the whole collection
+- Open **Navidrome → Mixes** for a random selection, favourites, most-played albums or recent additions. Refresh for a new mix, play it immediately or save it as a playlist on your server. Mixes use only your server’s songs
 - Home shortcuts for recent listening and playlists, with filters for favourites, playlists and offline tracks
 - A live frequency spectrum in Now playing, drawn from playback audio without microphone access
-- Nine colour palettes in System, Light, Dark or Black mode. Pick a photo in **Settings → Appearance** for a blurred background across the app
+- Nine colour palettes in System, Light, Dark or Black mode. In **Settings → Appearance**, choose your own photo or a built-in wallpaper and adjust blur from 0 to 100%
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer
 - Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp

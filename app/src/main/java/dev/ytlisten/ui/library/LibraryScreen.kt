@@ -128,6 +128,7 @@ import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.dither.ditherTexture
+import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
@@ -153,6 +154,7 @@ fun LibraryScreen() {
     val focus = LocalFocusManager.current
     val context = LocalContext.current
     val tab by app.libraryTab.collectAsStateWithLifecycle()
+    val server by app.serverStatus.collectAsStateWithLifecycle()
     val tracks by model.tracks.collectAsStateWithLifecycle()
     val storage by model.storage.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf<Track?>(null) }
@@ -186,8 +188,9 @@ fun LibraryScreen() {
                                 Modifier.padding(top = 2.dp),
                             )
                         }
-                        // Music streamed from the listener's own server lives one tap away.
-                        CircleIconButton(Icons.Rounded.Dns, "Navidrome server", nav::openServer, style = CircleStyle.Tonal)
+                        if (server == ServerStatus.None) {
+                            CircleIconButton(Icons.Rounded.Dns, "Connect to Navidrome", nav::openServer, style = CircleStyle.Tonal)
+                        }
                     }
                 }
             }
