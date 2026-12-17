@@ -26,20 +26,26 @@ resolves an audio stream through the extractor fallback chain, downloads it to a
 playback survives screen-off and shows the native media notification / lockscreen / quick-settings player.
 
 ## Spotify, SoundCloud and Pandora links
-Listen only plays, downloads and searches YouTube. A link from another music service is read for its song list
-(title, artists, length) and each song is found on YouTube; nothing is streamed from, or searched on, the other
-service. `extract/MusicLinks.kt` finds the first such link in a piece of text (`MusicLinks.find`, used by the
-clipboard banner, the share sheet and the search box), and one `MusicLinkSource` per service reads it, with no
-login or key:
+Listen only searches YouTube. A link from another music service is read for its song list (title, artists, length).
+SoundCloud tracks then play and download from SoundCloud; every other song is found on YouTube, and nothing is
+streamed from, or searched on, the other services. `extract/MusicLinks.kt` finds the first such link in a piece of
+text (`MusicLinks.find`, used by the clipboard banner, the share sheet and the search box), and one `MusicLinkSource`
+per service reads it, with no login or key:
 
 - `extract/Spotify.kt`: Spotify's public embed page (`open.spotify.com/embed/<kind>/<id>`). Playlists list at most
   their first 100 songs, artists their top 10. Spotify's audio is DRM-protected.
-- `extract/SoundCloud.kt`: NewPipeExtractor's SoundCloud service, for metadata only. Sets read up to 100 songs, an
-  artist page their 20 newest uploads. Uploads titled "Artist - Title" are split into artist and title.
+- `extract/SoundCloud.kt`: NewPipeExtractor's SoundCloud service. Sets read up to 100 songs, an artist page their 20
+  newest uploads. For matching on YouTube, uploads titled "Artist - Title" are split into artist and title.
 - `extract/Pandora.kt`: the catalog data (`window._store`) in Pandora's public song, album, artist and playlist
   pages. Stations are radio, not lists, so they aren't read. Pandora only serves listeners in the US.
 
-`SearchRepository.resolveMusicLink` then looks each song up on YouTube Music's song search, falling back to the
+SoundCloud tracks have ids of the form `sc.<artist>.<track>` (`SoundCloudId`), next to YouTube's 11-character ids, so
+they need no database change. `StreamResolver` sends them to `extract/SoundCloudBackend.kt` only, which returns an MP3
+file or an HLS playlist (AAC or MP3). `playback/TrackSource.kt` resolves such a track before choosing ExoPlayer's file
+or HLS source; `download/HlsDownloader.kt` joins the segments and rewrites AAC into a seekable `.m4a`. Go+,
+region-blocked and DRM-protected tracks are refused and go through the YouTube matching below.
+
+For the other songs, `SearchRepository.resolveMusicLink` looks each one up on YouTube Music's song search, falling back to the
 regular YouTube video search, and `extract/TrackMatcher.kt` picks the upload of the same recording (title, artist,
 length within seconds; no unasked-for live/cover/sped-up versions). The matches are ordinary `VideoItem`s, so the
 shared-link sheet, library, downloads and player treat them like any YouTube video.

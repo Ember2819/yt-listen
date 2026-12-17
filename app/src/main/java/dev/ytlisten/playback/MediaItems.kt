@@ -10,9 +10,11 @@ import android.os.ParcelFileDescriptor
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.Track
 import dev.ytlisten.data.Storage
 import dev.ytlisten.data.TrackEntity
+import dev.ytlisten.extract.YouTubeLinks
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -80,14 +82,14 @@ object MediaItems {
 
 /**
  * Read-only provider serving cached square artwork (`content://<pkg>.artwork/<videoId>`), so out-of-process
- * media surfaces (Android Auto, Wear, SystemUI) can load artwork offline. Only exposes public YouTube thumbnails.
+ * media surfaces (Android Auto, Wear, SystemUI) can load artwork offline. Only exposes public YouTube and SoundCloud artwork.
  */
 class ArtworkProvider : ContentProvider() {
     override fun onCreate() = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Read-only")
-        val id = uri.lastPathSegment?.takeIf { Regex("^[A-Za-z0-9_-]{11}$").matches(it) } ?: throw FileNotFoundException(uri.toString())
+        val id = uri.lastPathSegment?.takeIf { YouTubeLinks.isVideoId(it) || SoundCloudId.isTrack(it) } ?: throw FileNotFoundException(uri.toString())
         val ctx = context ?: throw FileNotFoundException(uri.toString())
         val file = Storage(ctx).squareThumbFile(id)
         if (!file.exists()) throw FileNotFoundException(uri.toString())

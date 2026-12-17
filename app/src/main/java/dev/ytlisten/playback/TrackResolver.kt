@@ -21,18 +21,22 @@ import java.util.concurrent.ConcurrentHashMap
 @UnstableApi
 class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
 
-    data class Pinned(val uri: Uri, val headers: Map<String, String>, val local: Boolean, val expiresAt: Long, val backend: String?)
+    data class Pinned(val uri: Uri, val headers: Map<String, String>, val local: Boolean, val expiresAt: Long, val backend: String?, val isHls: Boolean = false)
 
     private val pinned = ConcurrentHashMap<String, Pinned>()
     private val excluded = ConcurrentHashMap<String, MutableSet<String>>()
 
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
         val id = MediaItems.idFromUri(dataSpec.uri) ?: return dataSpec
-        val p = pinned[id]?.takeIf { it.local || it.expiresAt > System.currentTimeMillis() } ?: resolve(id).also { pinned[id] = it }
+        val p = pin(id)
         var spec = dataSpec.withUri(p.uri)
         if (p.headers.isNotEmpty()) spec = spec.withAdditionalHeaders(p.headers)
         return spec
     }
+
+    /** The current resolution of [id], resolving it first if there is none. Blocks: call off the main thread. */
+    fun pin(id: String): Pinned =
+        pinned[id]?.takeIf { it.local || it.expiresAt > System.currentTimeMillis() } ?: resolve(id).also { pinned[id] = it }
 
     private fun resolve(id: String): Pinned = try {
         runBlocking(Dispatchers.IO) {
@@ -43,7 +47,7 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
             } else {
                 val ex = excluded[id].orEmpty().toSet()
                 val s = withTimeout(90_000) { engine.resolver.resolve(id, exclude = ex, useCache = ex.isEmpty()) }
-                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend)
+                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend, s.isHls)
             }
         }
     } catch (e: IOException) {

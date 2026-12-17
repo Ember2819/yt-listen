@@ -7,11 +7,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.MusicService
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.sourceUrl
 import dev.ytlisten.extract.MusicLinkException
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.YouTubeLinks
@@ -79,7 +81,7 @@ fun Track.asVideo(): VideoItem = VideoItem(
     thumbnailUrl = thumbnailUrl,
 )
 
-val Track.url: String get() = "https://www.youtube.com/watch?v=$id"
+val Track.url: String get() = sourceUrl(id)
 
 /**
  * App-wide actions and transient state: snackbars, undoable removals, shared links and the
@@ -232,7 +234,7 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
         linkJob?.cancel()
         linkJob = viewModelScope.launch {
             val collection = YouTubeLinks.collection(text)
-            if (findYouTubeLink(text) == null && MusicLinks.find(text) != null) {
+            if (collection == null && findYouTubeLink(text) == null && MusicLinks.find(text) != null) {
                 openMusicLink(text)
             } else if (collection != null) {
                 link.value = LinkState.Resolving(plural(collection.ids.size, "track"))
@@ -258,18 +260,19 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     }
 
     /**
-     * A Spotify, SoundCloud or Pandora link: find each of its songs on YouTube and offer those instead. Listen only
-     * plays and downloads from YouTube, so nothing is streamed from the other service.
+     * A Spotify, SoundCloud or Pandora link. SoundCloud tracks are offered as they are where SoundCloud streams them;
+     * every other song is found on YouTube and offered from there.
      */
     private suspend fun openMusicLink(text: String) {
         val target = MusicLinks.find(text) ?: text.trim()
         link.value = LinkState.Resolving(target)
         val job = currentCoroutineContext().job
+        val doing = if (MusicLinks.findWithService(text)?.first == MusicService.SOUNDCLOUD) "Loading songs" else "Finding songs on YouTube"
         attempt {
             deps.search.resolveMusicLink(text) { done, total ->
                 // Progress arrives from worker threads; once this link is dismissed or replaced, it must not reopen the sheet.
                 if (total > 1) link.update {
-                    if (job.isActive && it is LinkState.Resolving) LinkState.Resolving("Finding songs on YouTube \u00b7 $done of $total") else it
+                    if (job.isActive && it is LinkState.Resolving) LinkState.Resolving("$doing \u00b7 $done of $total") else it
                 }
             }
         }.fold(
@@ -284,11 +287,20 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     private fun musicLinkState(found: MusicLinkMatches): LinkState {
         val from = found.service.label
         return if (found.kind == MusicLinkKind.TRACK) {
-            LinkState.Found(SearchItem.Video(found.items.first()), "Matched from $from")
+            LinkState.Found(SearchItem.Video(found.items.first()), if (found.direct > 0) "From $from" else "Matched from $from")
         } else {
             val missing = found.total - found.items.size
-            val note = if (missing > 0) "Found ${found.items.size} of ${found.total} $from songs on YouTube"
-            else "Matched from $from"
+            val matched = found.items.size - found.direct
+            val note = when {
+                found.direct > 0 && missing == 0 && matched == 0 -> "From $from"
+                found.direct > 0 -> listOfNotNull(
+                    "${found.direct} from $from",
+                    "$matched matched on YouTube".takeIf { matched > 0 },
+                    "$missing not found".takeIf { missing > 0 },
+                ).joinToString(" \u00b7 ")
+                missing > 0 -> "Found ${found.items.size} of ${found.total} $from songs on YouTube"
+                else -> "Matched from $from"
+            }
             LinkState.FoundCollection(found.name, found.items, note)
         }
     }

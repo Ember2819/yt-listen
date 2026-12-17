@@ -1,5 +1,6 @@
 package dev.ytlisten.extract
 
+import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicService
 import kotlinx.coroutines.runBlocking
@@ -173,6 +174,14 @@ class MusicLinksLiveTest {
         val set = SoundCloudClient().fetch("https://soundcloud.com/rick-astley-official/sets/whenever-you-need-somebody-2")
         assertTrue("set songs: ${set.tracks.size}", set.tracks.size > 10)
         assertTrue(set.tracks.all { it.title.isNotBlank() && it.durationMs > 0 })
+    }
+
+    @Test fun soundCloudTrackStreams() = runBlocking {
+        live()
+        val song = SoundCloudClient().fetch("https://soundcloud.com/forss/flickermood").tracks.single()
+        val stream = SoundCloudBackend().resolve(song.soundCloudId!!, AudioQuality.BEST)
+        println("SOUNDCLOUD: ${stream.ext} ${stream.bitrate}bps hls=${stream.isHls}")
+        assertTrue(stream.url.startsWith("https://"))
     }
 
     @Test fun pandoraAlbum() = runBlocking {

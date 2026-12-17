@@ -55,10 +55,15 @@ data class ResolvedStream(
     val thumbnailUrl: String? = null,
     val isLive: Boolean = false,
     val resolvedAt: Long = System.currentTimeMillis(),
+    /** [url] is an HLS playlist of the audio's segments rather than one file. */
+    val isHls: Boolean = false,
+    /** How long [url] works for, when the backend knows better than [expiresAt]'s guess. */
+    val lifetimeMs: Long? = null,
 ) {
     /** googlevideo URLs carry an `expire` epoch-seconds param; otherwise assume ~5h. */
     val expiresAt: Long
         get() {
+            if (lifetimeMs != null) return resolvedAt + lifetimeMs
             val exp = Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()
             return if (exp != null) exp * 1000 - 5 * 60_000 else resolvedAt + 5 * 3600_000L
         }

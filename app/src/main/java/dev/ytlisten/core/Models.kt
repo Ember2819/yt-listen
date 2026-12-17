@@ -5,9 +5,31 @@ package dev.ytlisten.core
  * download/, playback/). Change only with coordination — see ARCHITECTURE.md.
  */
 
-/** A YouTube video as it appears in search results / channel listings. */
+/**
+ * Ids of tracks that play straight from SoundCloud: `sc.<artist>.<track>`, the two parts of the track's address.
+ * The dots keep them apart from YouTube's ids, which never contain one, and safe to use in file names and URIs.
+ */
+object SoundCloudId {
+    private val ID = Regex("^sc\\.([a-z0-9_-]+)\\.([a-z0-9_-]+)$")
+    /** Ids name files (plus a suffix), and file names end at 255 bytes. */
+    private const val MAX_LENGTH = 200
+
+    /** The id of a track's address parts, or null when they can't make one. */
+    fun of(artist: String, track: String): String? =
+        "sc.${artist.lowercase()}.${track.lowercase()}".takeIf { it.length <= MAX_LENGTH && isTrack(it) }
+
+    fun isTrack(id: String) = ID.matches(id)
+
+    /** The track's page on SoundCloud, or null when [id] isn't a SoundCloud track's. */
+    fun url(id: String): String? = ID.matchEntire(id)?.destructured?.let { (artist, track) -> "https://soundcloud.com/$artist/$track" }
+}
+
+/** The public page of a saved or playable item: its SoundCloud track or its YouTube video. */
+fun sourceUrl(id: String): String = SoundCloudId.url(id) ?: "https://www.youtube.com/watch?v=$id"
+
+/** A YouTube video as it appears in search results / channel listings, or a SoundCloud track. */
 data class VideoItem(
-    val id: String,              // 11-char YouTube video id
+    val id: String,              // 11-char YouTube video id, or a SoundCloudId
     val title: String,
     val channelName: String,
     val channelId: String?,      // "UC..." when known
@@ -17,7 +39,7 @@ data class VideoItem(
     val uploadedText: String? = null, // e.g. "3 days ago"
     val isLive: Boolean = false,
 ) {
-    val url: String get() = "https://www.youtube.com/watch?v=$id"
+    val url: String get() = sourceUrl(id)
 }
 
 data class ChannelItem(
@@ -38,16 +60,19 @@ sealed interface SearchItem {
 
 enum class SearchFilter { ALL, VIDEOS, CHANNELS }
 
-/** Music services whose links Listen opens by finding each song on YouTube. Nothing is played from them. */
+/**
+ * Music services whose links Listen opens. SoundCloud tracks play from SoundCloud where it offers them; every other
+ * song is found on YouTube.
+ */
 enum class MusicService(val label: String) { SPOTIFY("Spotify"), SOUNDCLOUD("SoundCloud"), PANDORA("Pandora") }
 
 /** What a music link points to. ARTIST means the artist's top (or, on SoundCloud, latest) tracks. */
 enum class MusicLinkKind { TRACK, ALBUM, PLAYLIST, ARTIST }
 
 /**
- * The songs of a music link (Spotify, SoundCloud, Pandora), each matched to a YouTube upload of the same
- * recording; audio is only ever streamed and downloaded from YouTube. [items] keeps the service's order;
- * [total] counts the songs the service listed, so `total - items.size` were not found on YouTube.
+ * The songs of a music link (Spotify, SoundCloud, Pandora): SoundCloud's own tracks where it streams them, otherwise
+ * a YouTube upload of the same recording. [items] keeps the service's order; [direct] of them come from the service
+ * itself; [total] counts the songs it listed, so `total - items.size` were not found.
  */
 data class MusicLinkMatches(
     val service: MusicService,
@@ -55,6 +80,7 @@ data class MusicLinkMatches(
     val name: String,
     val items: List<VideoItem>,
     val total: Int,
+    val direct: Int = 0,
 )
 
 /** Opaque pagination token; null = no more pages. */

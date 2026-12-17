@@ -10,6 +10,7 @@ import dev.ytlisten.core.ListeningStats
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SortOrder
+import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.extract.YouTubeLinks
@@ -68,7 +69,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         val now = System.currentTimeMillis()
         val toEnqueue = ArrayList<String>()
         db.withTransaction {
-            videos.filter { !it.isLive && YouTubeLinks.isVideoId(it.id) }.distinctBy { it.id }.forEachIndexed { i, v ->
+            videos.filter { !it.isLive && (YouTubeLinks.isVideoId(it.id) || SoundCloudId.isTrack(it.id)) }.distinctBy { it.id }.forEachIndexed { i, v ->
                 val inserted = tracks.insertIgnore(
                     TrackEntity(
                         id = v.id,
@@ -76,7 +77,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                         channelName = v.channelName,
                         channelId = v.channelId,
                         durationSec = v.durationSec,
-                        thumbnailUrl = v.thumbnailUrl ?: YouTubeLinks.videoThumbnail(v.id),
+                        thumbnailUrl = v.thumbnailUrl ?: if (SoundCloudId.isTrack(v.id)) null else YouTubeLinks.videoThumbnail(v.id),
                         localThumbPath = null,
                         addedAt = now - i, // keep the given order stable for "recently added"
                         downloadState = DownloadState.QUEUED.name,
