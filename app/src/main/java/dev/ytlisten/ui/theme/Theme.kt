@@ -65,14 +65,14 @@ object Motion {
     /** Settles quickly with the faintest overshoot. */
     fun <T> snappy() = spring<T>(dampingRatio = 0.82f, stiffness = 520f)
     fun <T> gentle() = spring<T>(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)
-    fun <T> sheet() = spring<T>(dampingRatio = 0.86f, stiffness = 340f)
-    fun <T> bouncy() = spring<T>(dampingRatio = 0.6f, stiffness = 600f)
+    fun <T> sheet() = spring<T>(dampingRatio = 0.96f, stiffness = 430f)
+    fun <T> bouncy() = spring<T>(dampingRatio = 0.72f, stiffness = 680f)
 
     /** Expressive spatial spring: overshoots visibly, for shapes that morph and things that pop. */
-    fun <T> springy() = spring<T>(dampingRatio = 0.55f, stiffness = 420f)
+    fun <T> springy() = spring<T>(dampingRatio = 0.78f, stiffness = 540f)
 
     /** Fast expressive spring for press feedback. */
-    fun <T> press() = spring<T>(dampingRatio = 0.5f, stiffness = 1100f)
+    fun <T> press() = spring<T>(dampingRatio = 0.86f, stiffness = 1150f)
 }
 
 @Composable

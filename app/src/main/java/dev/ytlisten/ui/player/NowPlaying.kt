@@ -1,22 +1,8 @@
 package dev.ytlisten.ui.player
 
-import dev.ytlisten.ui.components.CircleToggle
-import dev.ytlisten.ui.components.CircleSize
-import dev.ytlisten.ui.components.CircleStyle
-import dev.ytlisten.ui.components.CircleButtonFrame
-import dev.ytlisten.ui.common.plural
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode as TweenRepeat
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
@@ -27,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,7 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Bedtime
@@ -50,6 +40,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -69,8 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -78,6 +68,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -87,23 +78,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.PlayerState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.semantics.Role
-import androidx.graphics.shapes.Morph
-import dev.ytlisten.ui.components.drawPolygon
-import dev.ytlisten.ui.components.pressScale
-import dev.ytlisten.ui.dither.VisualizerLevels
-import dev.ytlisten.ui.shapes.PolygonShape
-import dev.ytlisten.ui.shapes.Shapes
-import dev.ytlisten.ui.shapes.morphPath
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalApp
@@ -112,14 +86,18 @@ import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.asVideo
 import dev.ytlisten.ui.common.formatMs
 import dev.ytlisten.ui.common.formatSpeed
+import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.AddButton
+import dev.ytlisten.ui.components.CircleButtonFrame
+import dev.ytlisten.ui.components.CircleIconButton
+import dev.ytlisten.ui.components.CircleSize
+import dev.ytlisten.ui.components.CircleStyle
+import dev.ytlisten.ui.components.CircleToggle
 import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.PlayPauseIcon
 import dev.ytlisten.ui.components.SeekBar
-import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.downloadStatusText
-import dev.ytlisten.ui.components.rememberInLibrary
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.ditherTexture
 import dev.ytlisten.ui.theme.LocalReduceMotion
@@ -131,6 +109,12 @@ import kotlinx.coroutines.launch
 
 private const val SEEK_STEP_MS = 10_000L
 
+internal fun spectrumSpace(landscape: Boolean, compact: Boolean): Dp = when {
+    landscape -> 44.dp
+    compact -> 48.dp
+    else -> 72.dp
+}
+
 @Composable
 internal fun NowPlaying(
     state: PlayerState,
@@ -141,7 +125,6 @@ internal fun NowPlaying(
     onCollapse: () -> Unit,
     overlay: PlayerOverlay,
     onOverlay: (PlayerOverlay) -> Unit,
-    levels: VisualizerLevels,
     modifier: Modifier = Modifier,
 ) {
     var root by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -156,24 +139,35 @@ internal fun NowPlaying(
     Box(modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize().onPlaced { root = it }) {
             val landscape = maxWidth > maxHeight
-            val compact = maxHeight < 640.dp
+            val compact = maxHeight < 670.dp
+            val actionsInHeader = landscape && maxHeight < 390.dp
+            val space = spectrumSpace(landscape, compact)
             val controls: @Composable ColumnScope.() -> Unit = {
-                TitleBlock(track, onCollapse)
+                TitleBlock(track, compact, onCollapse)
                 Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
-                SeekSection(state, clock, levels)
+                SeekSection(clock)
                 Spacer(Modifier.height(if (compact) 2.dp else 10.dp))
-                Transport(state, compact, levels)
-                Spacer(Modifier.height(if (compact) 4.dp else 16.dp))
-                BottomActions(state, overlay, compact, onOverlay)
+                Transport(state, compact)
+                if (!actionsInHeader) {
+                    Spacer(Modifier.height(if (compact) 4.dp else 16.dp))
+                    PlayerActions(state, overlay, compact, onOverlay)
+                }
             }
             if (landscape) {
                 Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                    ArtSlot(state, track, clock, swipe, report, Modifier.weight(1f).fillMaxHeight().padding(24.dp))
+                    ArtSlot(
+                        state, track, clock, swipe, report,
+                        Modifier.weight(1f).fillMaxHeight().padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = space),
+                    )
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        TopBar(state, onCollapse, onOverlay)
-                        Spacer(Modifier.weight(1f))
-                        controls()
-                        Spacer(Modifier.weight(1f))
+                        if (actionsInHeader) {
+                            TopBar(state, onCollapse, onOverlay) { PlayerActions(state, overlay, true, onOverlay) }
+                        } else {
+                            TopBar(state, onCollapse, onOverlay)
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(Modifier.verticalScroll(rememberScrollState()), content = controls)
+                        }
                     }
                 }
             } else {
@@ -181,7 +175,10 @@ internal fun NowPlaying(
                     TopBar(state, onCollapse, onOverlay)
                     ArtSlot(
                         state, track, clock, swipe, report,
-                        Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp, vertical = if (compact) 8.dp else 18.dp),
+                        Modifier.weight(1f).fillMaxWidth().padding(
+                            start = 32.dp, end = 32.dp, top = if (compact) 6.dp else 16.dp,
+                            bottom = space,
+                        ),
                     )
                     controls()
                     Spacer(Modifier.height(8.dp))
@@ -192,16 +189,24 @@ internal fun NowPlaying(
 }
 
 @Composable
-private fun TopBar(state: PlayerState, onCollapse: () -> Unit, onOverlay: (PlayerOverlay) -> Unit) {
-    Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        CircleIconButton(Icons.Rounded.KeyboardArrowDown, "Collapse player", onCollapse, style = CircleStyle.Tonal, iconSize = 28.dp)
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Overline("Now playing", color = Slate.colors.textSecondary)
+private fun TopBar(
+    state: PlayerState,
+    onCollapse: () -> Unit,
+    onOverlay: (PlayerOverlay) -> Unit,
+    actions: (@Composable () -> Unit)? = null,
+) {
+    Row(Modifier.fillMaxWidth().height(if (actions == null) 60.dp else 48.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        CircleIconButton(Icons.Rounded.KeyboardArrowDown, "Collapse player", onCollapse, style = CircleStyle.Ghost, iconSize = 28.dp)
+        if (actions != null) {
+            Box(Modifier.weight(1f)) { actions() }
+        } else Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Now playing", style = Slate.type.button, color = Slate.colors.text)
             if (state.queue.size > 1 && state.currentIndex >= 0) {
-                Text("${state.currentIndex + 1} / ${state.queue.size}", style = Slate.type.monoSmall, color = Slate.colors.textTertiary)
+                Text("${state.currentIndex + 1} / ${state.queue.size}", style = Slate.type.mono, color = Slate.colors.textSecondary)
             }
         }
-        CircleIconButton(Icons.Rounded.MoreVert, "Track options", { onOverlay(PlayerOverlay.Menu) }, style = CircleStyle.Tonal)
+        CircleIconButton(Icons.Rounded.MoreVert, "Track options", { onOverlay(PlayerOverlay.Menu) }, style = CircleStyle.Ghost)
     }
 }
 
@@ -244,7 +249,7 @@ private fun ArtSlot(
 
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val side = min(maxWidth, maxHeight)
-        val shape = remember { PolygonShape(Shapes.Tile) }
+        val shape = RoundedCornerShape(Radius.m)
         Box(
             Modifier
                 .size(side)
@@ -306,14 +311,15 @@ private fun ArtSlot(
 }
 
 @Composable
-private fun TitleBlock(track: Track, onCollapse: () -> Unit) {
+private fun TitleBlock(track: Track, compact: Boolean, onCollapse: () -> Unit) {
     val library = LocalDeps.current.library
     val app = LocalApp.current
     val nav = LocalNav.current
     val haptics = rememberHaptics()
     val colors = Slate.colors
-    val saved = rememberInLibrary(track.id)
+    val hidden by app.hidden.collectAsStateWithLifecycle()
     val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(null)
+    val saved = live?.id == track.id && track.id !in hidden
     val shown = live?.takeIf { it.id == track.id } ?: track
     val still = LocalReduceMotion.current
 
@@ -325,10 +331,9 @@ private fun TitleBlock(track: Track, onCollapse: () -> Unit) {
             }
             Text(
                 shown.title,
-                if (still) Modifier else Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1800, repeatDelayMillis = 1800, velocity = 36.dp),
                 style = Slate.type.headline,
-                maxLines = 1,
-                overflow = if (still) TextOverflow.Ellipsis else TextOverflow.Clip,
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
             )
             val channelId = shown.channelId
             Text(
@@ -362,7 +367,7 @@ private fun TitleBlock(track: Track, onCollapse: () -> Unit) {
                 {
                     haptics.toggle(!shown.favorite)
                     app.perform { library.setFavorite(shown.id, !shown.favorite) }
-                    scope.launch {
+                    if (!still) scope.launch {
                         pop.snapTo(0.7f)
                         pop.animateTo(1f, Motion.bouncy())
                     }
@@ -388,11 +393,9 @@ private fun TitleBlock(track: Track, onCollapse: () -> Unit) {
 }
 
 @Composable
-private fun SeekSection(state: PlayerState, clock: PlaybackClock, levels: VisualizerLevels) {
+private fun SeekSection(clock: PlaybackClock) {
     val player = LocalDeps.current.player
     var scrub by remember { mutableStateOf<Float?>(null) }
-    // The played line waves while music plays, and swells with the bass.
-    val calm = animateFloatAsState(if (state.isPlaying) 1f else 0f, Motion.gentle(), label = "seekWave")
     val duration by remember(clock) { derivedStateOf { clock.durationMs } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
         SeekBar(
@@ -406,13 +409,6 @@ private fun SeekSection(state: PlayerState, clock: PlaybackClock, levels: Visual
             onScrub = { scrub = it },
             description = "Playback position",
             enabled = duration > 0,
-            // No wave at all once it has flattened, so nothing animates while paused.
-            wave = if (calm.value > 0.01f) {
-                {
-                    levels.frame
-                    calm.value * (0.55f + 0.45f * (levels.bass * 1.6f + levels.pulse * 0.6f).coerceAtMost(1f))
-                }
-            } else null,
         )
         val elapsed by remember(clock) {
             derivedStateOf { formatMs(scrub?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs) }
@@ -432,7 +428,7 @@ private fun SeekSection(state: PlayerState, clock: PlaybackClock, levels: Visual
 }
 
 @Composable
-private fun Transport(state: PlayerState, compact: Boolean, levels: VisualizerLevels) {
+private fun Transport(state: PlayerState, compact: Boolean) {
     val player = LocalDeps.current.player
     val haptics = rememberHaptics()
     Row(
@@ -445,7 +441,7 @@ private fun Transport(state: PlayerState, compact: Boolean, levels: VisualizerLe
             player.setShuffle(!state.shuffle)
         }
         SkipButton(Icons.Rounded.SkipPrevious, "Previous", -1, player::previous)
-        PlayButton(state, if (compact) 70.dp else 84.dp, levels) {
+        PlayButton(state, if (compact) 64.dp else 78.dp) {
             haptics.confirm()
             player.playPause()
         }
@@ -483,7 +479,7 @@ private fun SkipButton(icon: ImageVector, description: String, direction: Int, o
             }
         },
         CircleSize.L.diameter,
-        style = CircleStyle.Tonal,
+        style = CircleStyle.Ghost,
     ) { tint ->
         Icon(
             icon,
@@ -496,68 +492,23 @@ private fun SkipButton(icon: ImageVector, description: String, direction: Int, o
 
 @Composable
 private fun ModeToggle(icon: ImageVector, label: String, value: String, active: Boolean, onClick: () -> Unit) {
-    CircleToggle(active, label, onClick, stateText = value, haptic = false) { tint ->
-        Icon(icon, null, Modifier.size(21.dp), tint = tint)
+    CircleButtonFrame(label, onClick, 44.dp, stateText = value, haptic = false) {
+        Icon(icon, null, Modifier.size(23.dp), tint = if (active) Slate.colors.accent else Slate.colors.textSecondary)
+        if (active) Box(Modifier.padding(top = 34.dp).size(4.dp).background(Slate.colors.accent, CircleShape))
     }
 }
 
-private val playMorph by lazy { Morph(Shapes.Square, Shapes.Cookie12) }
-
-/**
- * The play button: a rounded square while stopped that blooms into a scalloped disc, turning
- * slowly and kicking with the beat, while music plays. An outlined burst turns the other way
- * behind it; buffering speeds both up.
- */
 @Composable
-private fun PlayButton(state: PlayerState, size: Dp, levels: VisualizerLevels, onClick: () -> Unit) {
+private fun PlayButton(state: PlayerState, size: Dp, onClick: () -> Unit) {
     val colors = Slate.colors
-    val still = LocalReduceMotion.current
-    // A rebuffer (after a seek, say) is still playing as far as the listener is concerned.
     val going = state.isPlaying || state.isBuffering
-    val bloom = animateFloatAsState(if (going) 1f else 0f, Motion.springy(), label = "playBloom")
-    val angle = remember { mutableFloatStateOf(0f) }
-    val speed = if (state.isBuffering) 150f else if (state.isPlaying) 26f else 0f
-    LaunchedEffect(speed, still) {
-        if (speed == 0f || still) return@LaunchedEffect
-        var last = withFrameNanos { it }
-        while (true) {
-            val now = withFrameNanos { it }
-            angle.floatValue = (angle.floatValue + (now - last) / 1e9f * speed) % 360f
-            last = now
+    Box(Modifier.size(size + 12.dp), contentAlignment = Alignment.Center) {
+        if (state.isBuffering && !LocalReduceMotion.current) {
+            CircularProgressIndicator(Modifier.fillMaxSize(), color = colors.accent, strokeWidth = 2.dp)
         }
-    }
-    val source = remember { MutableInteractionSource() }
-    val fill = remember { Path() }
-    val ring = remember { Path() }
-    Box(
-        Modifier
-            .size(size + 22.dp)
-            .clickable(source, indication = null, role = Role.Button) { onClick() }
-            .semantics { contentDescription = if (going) "Pause" else "Play" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val outline = if (state.isBuffering) colors.accent else colors.hairlineStrong
-            drawPolygon(Shapes.Sunny, outline, ring, -angle.floatValue * 0.7f, Stroke(1.5.dp.toPx()), alpha = 0.4f + 0.6f * bloom.value.coerceIn(0f, 1f))
+        CircleButtonFrame(if (going) "Pause" else "Play", onClick, size, style = CircleStyle.Filled, haptic = false) { tint ->
+            PlayPauseIcon(going, tint, size = 38.dp)
         }
-        Box(
-            Modifier
-                .size(size)
-                .pressScale(source, 0.88f)
-                .graphicsLayer {
-                    levels.frame
-                    val kick = 1f + levels.pulse * 0.07f * bloom.value.coerceIn(0f, 1f)
-                    scaleX = kick
-                    scaleY = kick
-                }
-                .drawBehind {
-                    val p = bloom.value.coerceIn(0f, 1f)
-                    morphPath(playMorph, p, this.size, angle.floatValue * p, fill)
-                    drawPath(fill, colors.accent)
-                }
-                .indication(source, LocalIndication.current),
-            contentAlignment = Alignment.Center,
-        ) { PlayPauseIcon(going, colors.onAccent, size = 38.dp) }
     }
 }
 
@@ -579,7 +530,7 @@ internal fun rememberRemaining(endsAt: Long?): String? {
 }
 
 @Composable
-private fun BottomActions(state: PlayerState, overlay: PlayerOverlay, compact: Boolean, onOverlay: (PlayerOverlay) -> Unit) {
+private fun PlayerActions(state: PlayerState, overlay: PlayerOverlay, compact: Boolean, onOverlay: (PlayerOverlay) -> Unit) {
     val remaining = rememberRemaining(state.sleepTimerEndsAt)
     val sleep = when {
         remaining != null -> remaining
@@ -587,7 +538,7 @@ private fun BottomActions(state: PlayerState, overlay: PlayerOverlay, compact: B
         else -> null
     }
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else 24.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.Top,
     ) {
@@ -621,7 +572,7 @@ private fun BottomActions(state: PlayerState, overlay: PlayerOverlay, compact: B
 
 /** A round control with its name, or its current value, set small beneath. */
 @Composable
-private fun Action(
+private fun RowScope.Action(
     description: String,
     caption: String,
     active: Boolean,
@@ -631,14 +582,14 @@ private fun Action(
     content: @Composable (Color) -> Unit,
 ) {
     val colors = Slate.colors
-    Column(Modifier.width(96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        CircleToggle(active, description, onClick, diameter = if (compact) 44.dp else 52.dp, stateText = stateText, content = content)
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        CircleButtonFrame(description, onClick, 44.dp, active = active, stateText = stateText, content = content)
         if (!compact) {
             Text(
-                caption.uppercase(),
-                Modifier.padding(top = 6.dp).clearAndSetSemantics { },
-                style = Slate.type.monoSmall,
-                color = if (active) colors.accent else colors.textTertiary,
+                caption,
+                Modifier.clearAndSetSemantics { },
+                style = Slate.type.small,
+                color = if (active) colors.accent else colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

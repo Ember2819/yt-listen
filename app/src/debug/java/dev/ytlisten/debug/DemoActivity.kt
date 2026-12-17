@@ -20,7 +20,7 @@ import dev.ytlisten.ui.StatsRoute
 import dev.ytlisten.ui.preview.FakeContainer
 
 /**
- * DEBUG ONLY: the whole UI over sample data, no network or engine, with a synthetic beat feeding
+ * DEBUG ONLY: the whole UI over sample data, no network or engine, with a synthetic spectrum feeding
  * the visualizer. For screenshots and design review:
  *
  *   adb shell am start -n dev.ytlisten.debug/dev.ytlisten.debug.DemoActivity \

@@ -59,7 +59,7 @@ capture() {
 
 capture 01-home 6 --es screen home
 capture 02-now-playing 10 --es screen player
-sleep 0.35; shot 03-now-playing-beat
+sleep 0.35; shot 03-now-playing-spectrum
 capture 04-library 8 --es screen library
 capture 05-settings 8 --es screen settings
 capture 06-stats 8 --es screen stats
@@ -75,9 +75,9 @@ adb shell input keyevent 66
 sleep 4
 shot 10-search
 
-capture 11-home-light 6 --es screen home --es theme light --es palette MOSS
-capture 12-now-playing-light 10 --es screen player --es theme light --es palette DUNE
-capture 13-settings-plum 8 --es screen settings --es palette PLUM
+capture 11-home-light 6 --es screen home --es theme light --es palette CITRUS
+capture 12-now-playing-light 10 --es screen player --es theme light --es palette COBALT
+capture 13-settings-rose 8 --es screen settings --es palette ROSE
 
 # A few seconds of the visualizer moving.
 open_screen --es screen player

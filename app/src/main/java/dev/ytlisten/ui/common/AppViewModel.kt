@@ -7,16 +7,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
-import dev.ytlisten.core.MusicService
-import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
+import dev.ytlisten.core.MusicService
+import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.sourceUrl
 import dev.ytlisten.extract.MusicLinkException
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.YouTubeLinks
+import dev.ytlisten.ui.theme.Wallpaper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -88,6 +89,7 @@ val Track.url: String get() = sourceUrl(id)
  * moment at which to ask for the notification permission. Outlives individual screens.
  */
 class AppViewModel(private val deps: UiDeps) : ViewModel() {
+    val wallpaper = Wallpaper()
     private val library = deps.library
     private val player = deps.player
 

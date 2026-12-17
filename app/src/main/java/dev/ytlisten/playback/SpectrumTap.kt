@@ -53,12 +53,6 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
     private var encoding = C.ENCODING_INVALID
     private var filled = 0
 
-    private var lowAverage = 0f
-
-    /** Audio time analysed since the last flush; spaces beats regardless of when they are heard. */
-    private var audioNs = 0L
-    private var lastBeatAudioNs = Long.MIN_VALUE / 2
-
     private val lock = Any()
     private var playing = false
 
@@ -71,7 +65,7 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
     /** Frames analysed while not playing, waiting for a start time. */
     private val pending = ArrayDeque<Held>()
 
-    private class Held(val bands: FloatArray, val beat: Boolean, val offset: Long)
+    private class Held(val bands: FloatArray, val offset: Long)
 
     /** Playback speed, set from the player thread. */
     @Volatile var speed: Float = 1f
@@ -84,9 +78,7 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
         heardAt = 0L
         lead = 0L
         pending.clear()
-        lowAverage = 0f
-        audioNs = 0L
-        lastBeatAudioNs = Long.MIN_VALUE / 2
+        peaks.fill(-30f)
         edges = bandEdges(sampleRateHz)
         AudioSpectrum.clear()
     }
@@ -98,7 +90,7 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
         playing = isPlaying
         if (isPlaying) {
             // Everything queued while stopped plays out from now, in order.
-            for (held in pending) AudioSpectrum.publish(held.bands, held.beat, now + held.offset)
+            for (held in pending) AudioSpectrum.publish(held.bands, now + held.offset)
             pending.clear()
             heardAt = now + lead
             lead = 0L
@@ -115,11 +107,21 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
             C.ENCODING_PCM_FLOAT -> 4
             else -> return
         }
-        val data = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val frameBytes = bytesPerSample * channels
+        if (!AudioSpectrum.listening) {
+            // Preserve the sink clock for reopening mid-song without reading or mixing any samples.
+            val frames = filled + buffer.remaining() / frameBytes
+            filled = 0
+            synchronized(lock) {
+                pending.clear()
+                val duration = durationNs(frames)
+                if (playing) heardAt = max(heardAt, System.nanoTime()) + duration else lead += duration
+            }
+            return
+        }
+        val data = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         var position = data.position()
         val end = data.limit() - frameBytes + 1
-        val analyse = AudioSpectrum.listening
         while (position < end) {
             var sum = 0f
             for (c in 0 until channels) {
@@ -130,13 +132,16 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
             position += frameBytes
             if (filled == n) {
                 filled = 0
-                frame(analyse)
+                frame()
             }
         }
     }
 
-    private fun frame(analyse: Boolean) = synchronized(lock) {
-        val duration = (n * 1_000_000_000L / sampleRate / speed.coerceIn(0.1f, 8f)).toLong()
+    private fun durationNs(frames: Int) =
+        (frames * 1_000_000_000L / sampleRate / speed.coerceIn(0.1f, 8f)).toLong()
+
+    private fun frame() = synchronized(lock) {
+        val duration = durationNs(n)
         val stamp: Long
         val offset: Long
         if (playing) {
@@ -150,10 +155,6 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
             offset = lead
             lead += duration
         }
-        val at = audioNs
-        audioNs += n * 1_000_000_000L / sampleRate
-        if (!analyse) return@synchronized
-
         for (i in 0 until n) {
             val j = reversed[i]
             re[j] = mono[i] * window[i]
@@ -163,31 +164,24 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
 
         // Magnitudes relative to a full-scale sine (0 dB), Hann window gain included.
         val scale = 4f / n
-        var low = 0f
-        val lowLimit = max(2, (150f * n / sampleRate).toInt())
-        for (k in 1 until lowLimit) low += re[k] * re[k] + im[k] * im[k]
         for (b in 0 until AudioSpectrum.BANDS) {
             val from = edges[b]
             val to = max(edges[b + 1], from + 1)
             var power = 0f
             for (k in from until to) power += re[k] * re[k] + im[k] * im[k]
             val magnitude = sqrt(power / (to - from)) * scale
-            val db = 20f * log10(magnitude + 1e-7f) + b * 1.6f // tilt: music thins out upwards
+            val db = 20f * log10(magnitude + 1e-7f) + b * 1.2f // tilt: music thins out upwards
             // Each band keeps its own slowly falling ceiling, so quiet passages still move.
             peaks[b] = max(db, peaks[b] - 0.04f).coerceAtLeast(-34f)
             val floor = peaks[b] - 34f
             bands[b] = if (db < -72f) 0f else ((db - floor) / 34f).coerceIn(0f, 1f).pow(1.6f)
         }
 
-        // An onset in the low end, well above its recent average, at a plausible tempo.
-        lowAverage = if (lowAverage == 0f) low else lowAverage * 0.96f + low * 0.04f
-        val beat = low > lowAverage * 1.6f && low * scale * scale > 1e-5f && at - lastBeatAudioNs > 280_000_000L
-        if (beat) lastBeatAudioNs = at
         if (playing) {
-            AudioSpectrum.publish(bands, beat, stamp)
+            AudioSpectrum.publish(bands, stamp)
         } else {
             if (pending.size >= MAX_HELD) pending.removeFirst()
-            pending.addLast(Held(bands.copyOf(), beat, offset))
+            pending.addLast(Held(bands.copyOf(), offset))
         }
     }
 
@@ -199,9 +193,12 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
     private fun bandEdges(rate: Int): IntArray {
         val top = min(14_000f, rate / 2f * 0.95f)
         val bottom = 40f
+        // Separate low bins even where two logarithmic boundaries would round to the same bin.
+        var previous = 0
         return IntArray(AudioSpectrum.BANDS + 1) { i ->
             val hz = bottom * (top / bottom).pow(i / AudioSpectrum.BANDS.toFloat())
-            (hz * n / rate).toInt().coerceIn(1, half)
+            previous = (hz * n / rate).toInt().coerceIn(previous + 1, half - AudioSpectrum.BANDS + i)
+            previous
         }
     }
 

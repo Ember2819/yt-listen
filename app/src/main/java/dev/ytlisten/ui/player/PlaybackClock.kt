@@ -8,6 +8,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.PlayerState
 import kotlinx.coroutines.delay
@@ -56,19 +59,22 @@ class PlaybackClock {
 @Composable
 fun rememberPlaybackClock(player: PlayerController): PlaybackClock {
     val clock = remember(player) { PlaybackClock() }
-    LaunchedEffect(player) {
-        player.state.map { it.tick() }.distinctUntilChanged().collectLatest { tick ->
-            clock.positionMs = tick.position
-            clock.durationMs = tick.duration
-            clock.bufferedMs = tick.buffered
-            if (!tick.running) return@collectLatest
-            val anchor = SystemClock.elapsedRealtime()
-            while (true) {
-                delay(250)
-                // Never run far ahead of the engine if its updates stall.
-                val advanced = ((SystemClock.elapsedRealtime() - anchor) * tick.speed).toLong().coerceAtMost(4000)
-                val next = tick.position + advanced
-                clock.positionMs = if (tick.duration > 0) next.coerceAtMost(tick.duration) else next
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(player, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            player.state.map { it.tick() }.distinctUntilChanged().collectLatest { tick ->
+                clock.positionMs = tick.position
+                clock.durationMs = tick.duration
+                clock.bufferedMs = tick.buffered
+                if (!tick.running) return@collectLatest
+                val anchor = SystemClock.elapsedRealtime()
+                while (true) {
+                    delay(250)
+                    // Never run far ahead of the engine if its updates stall.
+                    val advanced = ((SystemClock.elapsedRealtime() - anchor) * tick.speed).toLong().coerceAtMost(4000)
+                    val next = tick.position + advanced
+                    clock.positionMs = if (tick.duration > 0) next.coerceAtMost(tick.duration) else next
+                }
             }
         }
     }

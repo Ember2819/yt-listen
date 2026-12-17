@@ -1,13 +1,13 @@
 package dev.ytlisten.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -19,11 +19,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,6 +43,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -54,13 +58,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.ytlisten.ui.shapes.Shapes
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.ui.graphics.graphicsLayer
-import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.common.rememberHaptics
+import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 
 /** A one-physical-pixel divider. */
@@ -84,15 +83,10 @@ fun SectionHeader(
     onAction: () -> Unit = {},
 ) {
     val colors = Slate.colors
-    val shape = remember(label) { Shapes.mark(label) }
-    val path = remember { androidx.compose.ui.graphics.Path() }
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Each section is marked by its own little shape.
-        androidx.compose.foundation.Canvas(Modifier.size(18.dp)) { drawPolygon(shape, colors.accent, path) }
-        Spacer(Modifier.width(12.dp))
         Text(label, Modifier.semantics { heading() }, style = Slate.type.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (count != null) {
             Spacer(Modifier.width(8.dp))
