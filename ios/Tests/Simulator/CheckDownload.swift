@@ -10,7 +10,12 @@ enum CheckDownload {
         let port: Int
         init(_ name: String, port: Int) { self.name = name; self.port = port }
         func resolve(_ videoId: String, quality: AudioQuality) async throws -> ResolvedStream {
-            ResolvedStream(url: "http://127.0.0.1:\(port)/\(name)", mimeType: "audio/wav",
+            if videoId == "testaudio02" {
+                return ResolvedStream(url: "http://127.0.0.1:\(port)/tone.m3u8", mimeType: "audio/mp4",
+                                      ext: "m3u8", bitrate: 32000, contentLength: -1, headers: [:],
+                                      source: name, backend: name)
+            }
+            return ResolvedStream(url: "http://127.0.0.1:\(port)/\(name)", mimeType: "audio/wav",
                            ext: "wav", bitrate: 1_411_200, contentLength: -1, headers: [:],
                            source: name, backend: name)
         }
@@ -28,14 +33,16 @@ enum CheckDownload {
             let manager = DownloadManager(library: app.library, resolver: resolver, settings: app.settings)
             manager.start()
             let item = VideoItem(id: id, title: "Test recording", channelName: "Listen", durationSec: 16, thumbnailUrl: "demo:test")
-            manager.enqueue(app.library.insert([item]))
-            for _ in 0..<200 {
-                if app.library.track(id)?.downloadState.isActive != true { break }
+            let hls = VideoItem(id: "testaudio02", title: "Test fragments", channelName: "Listen", durationSec: 2, thumbnailUrl: "demo:test")
+            manager.enqueue(app.library.insert([item, hls]))
+            for _ in 0..<400 {
+                if !app.library.tracks.contains(where: { $0.downloadState.isActive }) { break }
                 try await Task.sleep(nanoseconds: 100_000_000)
             }
             withExtendedLifetime(manager) {}
             app.library.flush()
-            guard let saved = LibraryStore().track(id), saved.isDownloaded, let name = saved.fileName,
+            let reloaded = LibraryStore()
+            guard let saved = reloaded.track(id), saved.isDownloaded, let name = saved.fileName,
                   saved.sourceUsed == "recording", saved.fileSizeBytes > 2 * 1024 * 1024 else {
                 throw AppError(app.library.track(id)?.errorMessage ?? "Download didn't finish")
             }
@@ -46,7 +53,18 @@ enum CheckDownload {
             file.framePosition = file.length - 4096
             try file.read(into: buffer)
             guard buffer.frameLength == 4096 else { throw AppError("Couldn't decode the end of the track") }
-            result = "PASS \(saved.fileSizeBytes) bytes, 16 seconds, final 4096 frames decoded offline after HTTP 403 recovery"
+            guard let song = reloaded.track(hls.id), song.isDownloaded, let audioName = song.fileName, audioName.hasSuffix(".m4a") else {
+                throw AppError(app.library.track(hls.id)?.errorMessage ?? "No saved AAC file")
+            }
+            let aac = try AVAudioFile(forReading: Paths.audioFile(audioName))
+            let duration = Double(aac.length) / aac.processingFormat.sampleRate
+            guard (1.9...2.2).contains(duration),
+                  let pcm = AVAudioPCMBuffer(pcmFormat: aac.processingFormat, frameCapacity: 4096) else {
+                throw AppError("Saved HLS track has the wrong duration")
+            }
+            try aac.read(into: pcm)
+            guard pcm.frameLength == 4096 else { throw AppError("Cannot decode saved HLS audio") }
+            result = "PASS \(saved.fileSizeBytes) bytes, 16 seconds, final 4096 frames decoded offline after HTTP 403 recovery. HLS AAC decoded (\(duration)s)."
         } catch {
             result = "FAIL \(ErrorText.short(error))"
         }
