@@ -20,15 +20,18 @@ final class InnerTube: SearchBackend, ChannelBackend, StreamBackend, @unchecked 
 
     /// Player clients, in the order they're tried.
     static let playerClients: [Client] = [
+        Client(name: "IOS_PRODUCER", id: "92", version: "0.147.945",
+               userAgent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+               extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]),
         Client(name: "IOS", id: "5", version: "20.10.4",
                userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"]),
         Client(name: "ANDROID_VR", id: "28", version: "1.62.27",
                userAgent: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                extra: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L"]),
-        Client(name: "VISIONOS", id: "101", version: "0.1",
-               userAgent: "Mozilla/5.0 (Apple Vision Pro; CPU OS 26_6_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)",
-               extra: ["deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.6.0.23O770"]),
+        Client(name: "VISIONOS", id: "101", version: "1.02",
+               userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+               extra: ["deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.5.23O471"]),
     ]
 
     private var hl: String { String((Locale.preferredLanguages.first ?? "en").prefix(2)) }
@@ -41,6 +44,7 @@ final class InnerTube: SearchBackend, ChannelBackend, StreamBackend, @unchecked 
 
     private func context(_ c: Client) -> [String: Any] {
         var client: [String: Any] = ["clientName": c.name, "clientVersion": c.version, "hl": hl, "gl": gl]
+        if !c.name.hasPrefix("WEB") { client["userAgent"] = c.userAgent }
         for (k, v) in c.extra { client[k] = v }
         return ["client": client]
     }
@@ -190,17 +194,26 @@ final class InnerTube: SearchBackend, ChannelBackend, StreamBackend, @unchecked 
     // MARK: streams
 
     func resolve(_ videoId: String, quality: AudioQuality) async throws -> ResolvedStream {
+        try await resolve(videoId, quality: quality, excluding: [])
+    }
+
+    // A player response can advertise an audio URL that only serves the first megabyte.
+    // Keep the individual client identity so a failed transfer can try the others.
+    func resolve(_ videoId: String, quality: AudioQuality, excluding: Set<String>) async throws -> ResolvedStream {
         var failures: [(String, Error)] = []
-        for client in Self.playerClients {
+        for client in Self.playerClients where !excluding.contains(client.name) {
+            try Task.checkCancellation()
             do {
-                return try await resolve(videoId, quality: quality, client: client)
+                return try await withTimeout(9) { try await self.resolve(videoId, quality: quality, client: client) }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch let e as AppError where e.message.hasPrefix("unavailable:") || e.message.hasPrefix("Live") {
                 throw e // the video itself can't be played; other clients won't help
             } catch {
                 failures.append((client.name, error))
             }
         }
-        throw AppError(failures.map { "\($0.0): \(ErrorText.short($0.1))" }.joined(separator: "; "))
+        throw Chain.failed("YouTube audio", failures)
     }
 
     private func resolve(_ videoId: String, quality: AudioQuality, client: Client) async throws -> ResolvedStream {
@@ -208,7 +221,7 @@ final class InnerTube: SearchBackend, ChannelBackend, StreamBackend, @unchecked 
         let status = r.at("playabilityStatus", "status").string ?? ""
         if status != "OK" {
             let reason = r.at("playabilityStatus", "reason").string ?? status
-            if status == "ERROR" || status == "LOGIN_REQUIRED" && reason.lowercased().contains("private") {
+            if status == "LOGIN_REQUIRED" && reason.lowercased().contains("private") {
                 throw AppError("unavailable: \(reason)")
             }
             throw AppError(reason)
@@ -231,7 +244,7 @@ final class InnerTube: SearchBackend, ChannelBackend, StreamBackend, @unchecked 
         return ResolvedStream(
             url: best.url, mimeType: best.mimeType, ext: best.ext, bitrate: best.bitrate, contentLength: best.contentLength,
             headers: ["User-Agent": client.userAgent],
-            source: "YouTube · \(client.name.lowercased())", backend: name,
+            source: "YouTube · \(client.name.lowercased())", backend: client.name,
             title: details["title"].string, channelName: details["author"].string, channelId: details["channelId"].string,
             durationSec: details["lengthSeconds"].int64 ?? -1,
             thumbnailUrl: YouTubeLinks.videoThumbnail(videoId),

@@ -6,7 +6,7 @@ import os
 /// Spectrum and loudness shared between the audio thread and the visualizer. The audio thread only does FFT work
 /// while [analyze] is on (Now Playing visible, app in the foreground), so playback in the background costs nothing extra.
 final class SpectrumBus: @unchecked Sendable {
-    static let bandCount = 48
+    static let bandCount = 16
 
     private var lock = os_unfair_lock()
     private var bands = [Float](repeating: 0, count: SpectrumBus.bandCount)
@@ -14,8 +14,19 @@ final class SpectrumBus: @unchecked Sendable {
     private var beat: Float = 0
     private var beatTime: Double = 0
 
-    /// Set from the main thread; read on the audio thread (a stale read only delays a frame).
-    var analyze = false
+    private var enabled = false
+    var analyze: Bool {
+        get {
+            guard os_unfair_lock_trylock(&lock) else { return false }
+            defer { os_unfair_lock_unlock(&lock) }
+            return enabled
+        }
+        set {
+            os_unfair_lock_lock(&lock)
+            enabled = newValue
+            os_unfair_lock_unlock(&lock)
+        }
+    }
 
     struct Frame {
         var bands: [Float]
@@ -25,7 +36,8 @@ final class SpectrumBus: @unchecked Sendable {
     }
 
     func publish(bands newBands: [Float], level newLevel: Float, beatNow: Bool) {
-        os_unfair_lock_lock(&lock)
+        // A late visual frame is preferable to blocking a real-time audio callback.
+        guard os_unfair_lock_trylock(&lock) else { return }
         for i in 0..<min(newBands.count, bands.count) {
             // Fast attack, slow release, so motion reads as smooth on screen.
             let v = newBands[i]
@@ -39,7 +51,8 @@ final class SpectrumBus: @unchecked Sendable {
     func snapshot() -> Frame {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
-        return Frame(bands: bands, level: level, beat: beat, beatAge: CACurrentMediaTime() - beatTime)
+        // Copy on the UI side so the audio callback never has to copy shared array storage.
+        return Frame(bands: bands.map { $0 }, level: level, beat: beat, beatAge: CACurrentMediaTime() - beatTime)
     }
 
     func reset() {
@@ -75,6 +88,7 @@ final class TapContext {
     fileprivate var imag: [Float]
     fileprivate var mags: [Float]
     fileprivate var bandEdges: [Int] = []
+    fileprivate var measured = [Float](repeating: 0, count: SpectrumBus.bandCount)
     fileprivate var energyHistory = [Float](repeating: 0, count: 43)
     fileprivate var energyIndex = 0
     fileprivate var lastBeat: Double = 0
@@ -150,7 +164,7 @@ final class TapContext {
                 DispatchQueue.main.async { cb?(nowSilent) }
             }
         }
-        guard analyze, let setup = fftSetup else { return }
+        guard analyze, let setup = fftSetup else { fill = 0; return }
 
         var i = 0
         while i < frames {
@@ -185,24 +199,23 @@ final class TapContext {
         var scale: Float = 2.0 / Float(fftSize)
         vDSP_vsmul(mags, 1, &scale, &mags, 1, vDSP_Length(half))
 
-        var bands = [Float](repeating: 0, count: SpectrumBus.bandCount)
         for b in 0..<SpectrumBus.bandCount {
             let lo = bandEdges[b], hi = max(bandEdges[b] + 1, bandEdges[b + 1])
             var sum: Float = 0
             for k in lo..<min(hi, half) { sum = max(sum, mags[k]) }
             // Perceptual scaling: dB, mapped to 0...1.
             let db = 20 * log10(max(sum, 1e-6))
-            bands[b] = max(0, min(1, (db + 62) / 50))
+            measured[b] = max(0, min(1, (db + 62) / 50))
         }
         // Beat: low-band energy well above its recent average.
-        let low = bands[0..<8].reduce(0, +) / 8
+        let low = measured[0..<3].reduce(0, +) / 3
         let avg = energyHistory.reduce(0, +) / Float(energyHistory.count)
         energyHistory[energyIndex] = low
         energyIndex = (energyIndex + 1) % energyHistory.count
         let now = CACurrentMediaTime()
         let isBeat = low > avg * 1.28 && low > 0.32 && now - lastBeat > 0.28
         if isBeat { lastBeat = now }
-        bus.publish(bands: bands, level: min(1, rms * 4), beatNow: isBeat)
+        bus.publish(bands: measured, level: min(1, rms * 4), beatNow: isBeat)
     }
 }
 

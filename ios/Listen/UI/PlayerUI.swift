@@ -6,6 +6,7 @@ import UIKit
 /// Smoothed music levels for drawing, read from the audio tap's spectrum. Mutated while drawing; never observed.
 final class VisualizerLevels {
     var bands = [Float](repeating: 0, count: SpectrumBus.bandCount)
+    var trails = Array(repeating: [Float](repeating: 0, count: SpectrumBus.bandCount), count: 6)
     var bass: Float = 0
     var energy: Float = 0
     var pulse: Float = 0
@@ -15,14 +16,24 @@ final class VisualizerLevels {
     /// At most once per frame time, however many views read it.
     func update(_ bus: SpectrumBus, live: Bool, now: Double) {
         guard now - lastUpdate > 0.012 else { return }
+        let elapsed = Float(min(0.08, now - lastUpdate))
         lastUpdate = now
+        let attack = 1 - exp(-elapsed / 0.032)
+        let release = 1 - exp(-elapsed / 0.14)
+        let trail = 1 - exp(-elapsed / 0.052)
         let f = live ? bus.snapshot() : nil
         var sum: Float = 0
         for i in bands.indices {
             let target = f?.bands[i] ?? 0
             let cur = bands[i]
-            bands[i] = cur + (target - cur) * (target > cur ? 0.55 : 0.13)
+            bands[i] = cur + (target - cur) * (target > cur ? attack : release)
             sum += bands[i]
+            var previous = bands[i]
+            for j in trails.indices {
+                let v = trails[j][i]
+                previous = v + (previous - v) * trail
+                trails[j][i] = previous
+            }
         }
         energy = sum / Float(bands.count)
         bass = (bands[0] + bands[1] + bands[2]) / 3
@@ -205,7 +216,8 @@ struct NowPlayingScreen: View {
 
     /// The visualizer and moving parts run only while they can be seen and the music plays.
     private var animating: Bool {
-        scenePhase == .active && player.isPlaying && theme.richMotion && !theme.lightEffects
+        scenePhase == .active && router.playerExpanded && router.sheet == nil && router.modal == nil
+            && player.isPlaying && !player.isBuffering && theme.richMotion && theme.visualizer
     }
 
     var body: some View {
@@ -241,10 +253,13 @@ struct NowPlayingScreen: View {
                     }
                 }
         )
-        .onAppear { updateAnalysis(); player.setClockRate(.fast) }
-        .onDisappear { player.spectrum.analyze = false; player.setClockRate(.slow) }
+        .onAppear { updateAnalysis() }
+        .onDisappear { player.spectrum.analyze = false }
         .onChange(of: animating) { _ in updateAnalysis() }
-        .task(id: player.current?.id) { await loadBackdrop() }
+        .task(id: player.current?.id) {
+            levels = VisualizerLevels()
+            await loadBackdrop()
+        }
         .onChange(of: theme.colors) { _ in Task { await loadBackdrop() } }
     }
 
@@ -261,7 +276,8 @@ struct NowPlayingScreen: View {
         if let u = t.thumbnailUrl {
             img = u.hasPrefix("demo:") ? DemoArt.image(u, pixels: 120) : await ImageLoader.shared.image(u, pixels: 120, trackId: t.id)
         }
-        guard let art = img else { withAnimation { backdrop = nil }; return }
+        guard !Task.isCancelled, t.id == player.current?.id else { return }
+        guard let art = img else { palette = []; withAnimation { backdrop = nil }; return }
         let size = UIScreen.main.bounds.size
         let cell: CGFloat = 4
         let key = t.id
@@ -279,15 +295,20 @@ struct NowPlayingScreen: View {
     private func content(_ t: Track, compact: Bool, size: CGSize) -> some View {
         VStack(spacing: 0) {
             topBar
-            ArtSlot(track: t, levels: levels, animating: animating, palette: palette)
+            ArtSlot(track: t, levels: levels, animating: animating && !theme.lightEffects, palette: palette)
                 .padding(.horizontal, 24)
                 .padding(.vertical, compact ? 8 : 18)
                 .frame(maxHeight: .infinity)
+            if theme.visualizer {
+                SpectrumTrace(levels: levels, live: animating)
+                    .frame(height: compact ? 38 : 54)
+                    .accessibilityHidden(true)
+            }
             TitleBlock(track: library.track(t.id) ?? t)
             Spacer().frame(height: compact ? 4 : 14)
-            SeekSection(clock: player.clock, levels: levels, animating: animating)
+            SeekSection(clock: player.clock, levels: levels, animating: animating && !theme.lightEffects)
             Spacer().frame(height: compact ? 2 : 10)
-            Transport(compact: compact, levels: levels, animating: animating)
+            Transport(compact: compact, levels: levels, animating: animating && !theme.lightEffects)
             Spacer().frame(height: compact ? 4 : 16)
             BottomActions(compact: compact)
             Spacer().frame(height: 8)
@@ -332,9 +353,12 @@ private struct ArtSlot: View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             ZStack {
-                halo(side: side)
-                    .frame(width: side * 1.34, height: side * 1.34)
-                    .allowsHitTesting(false)
+                if theme.ditherAccents > 0 {
+                    halo(side: side)
+                        .frame(width: side * 1.34, height: side * 1.34)
+                        .opacity(theme.ditherAccents)
+                        .allowsHitTesting(false)
+                }
                 ZStack {
                     Color.clear.overlay(RemoteImage(url: track.thumbnailUrl, trackId: track.id, pixels: 720))
                     if flash != 0 {
@@ -401,48 +425,73 @@ private struct ArtSlot: View {
     @ViewBuilder
     private func halo(side: CGFloat) -> some View {
         let c = theme.colors
-        let outer = palette.first.map { Color(red: $0.r, green: $0.g, blue: $0.b) } ?? c.textTertiary
-        let bus = player.spectrum
-        let mask = DitherImage(image: DitherCache.image("halo-mask", cols: Int(side * 1.34 / 2) + 1, rows: Int(side * 1.34 / 2) + 1, cell: 2, color: 0xFFFFFF) { _, _ in 0.5 })
+        let tint = palette.first.map { Color(red: $0.r, green: $0.g, blue: $0.b) } ?? c.accent
+        // A fixed Bayer grid. Only the opacity changes on beats, never the pixel positions.
+        let halo = RoundedRectangle(cornerRadius: side * 0.14, style: .continuous)
+            .fill(LinearGradient(colors: [tint, c.accent], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .mask(DitherImage(image: DitherCache.image("sleeve", cols: 200, rows: 200, cell: 2, color: 0xffffff) { x, y in
+                let radius = max(abs(x - 100), abs(y - 100))
+                return max(0, min(0.8, Double(100 - radius) / 32))
+            }))
         if animating {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: false)) { ctx in
-                Canvas { g, sz in
-                    levels.update(bus, live: true, now: ctx.date.timeIntervalSinceReferenceDate)
-                    drawHalo(g, sz, side: side, outer: outer, ring: c.textTertiary)
-                }
+            TimelineView(.animation(minimumInterval: 1.0 / 24, paused: false)) { ctx in
+                let _ = levels.update(player.spectrum, live: true, now: ctx.date.timeIntervalSinceReferenceDate)
+                halo.opacity(0.32 + 0.24 * Double(levels.bass))
             }
-            .mask(mask)
         } else {
-            Canvas { g, sz in drawHalo(g, sz, side: side, outer: outer, ring: c.textTertiary) }.mask(mask)
+            halo.opacity(0.32)
         }
     }
+}
 
-    private func drawHalo(_ g: GraphicsContext, _ sz: CGSize, side: CGFloat, outer: Color, ring: Color) {
-        let center = CGPoint(x: sz.width / 2, y: sz.height / 2)
-        let half = side / 2
-        let n = 120
-        var p = Path()
-        for i in 0...n {
-            let a = Double(i) / Double(n) * 2 * .pi - .pi / 2
-            // Bass at the top, treble at the bottom, mirrored left and right.
-            let fromTop = abs(((a + .pi / 2).truncatingRemainder(dividingBy: 2 * .pi)) - .pi) // pi at top, 0 at bottom
-            let k = 1 - fromTop / .pi
-            let band = min(SpectrumBus.bandCount - 1, Int(k * Double(SpectrumBus.bandCount - 1)))
-            let bump = CGFloat(levels.bands[band]) * side * 0.1 + CGFloat(levels.pulse) * side * 0.025
-            let ca = cos(a), sa = sin(a)
-            let sq = pow(pow(abs(ca), 7) + pow(abs(sa), 7), -1.0 / 7)
-            let r = (half * CGFloat(sq)) * 0.98 + side * 0.05 + bump
-            let pt = CGPoint(x: center.x + r * CGFloat(ca), y: center.y + r * CGFloat(sa))
-            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-        }
-        p.closeSubpath()
-        g.fill(p, with: .color(outer.opacity(0.55)))
-        // Each beat sends a ring outwards.
-        if levels.beatAge < 0.7 {
-            let age = CGFloat(levels.beatAge / 0.7)
-            let grow = side * (0.56 + age * 0.12)
-            let rr = CGRect(x: center.x - grow, y: center.y - grow, width: grow * 2, height: grow * 2)
-            g.stroke(Path(roundedRect: rr, cornerRadius: grow * 0.22, style: .continuous), with: .color(ring.opacity(Double(1 - age) * 0.8)), lineWidth: 3)
+/// Six delayed traces follow the 16 measured frequency bands. Only the canvas ticks, with a
+/// reduced frame rate and fewer paths on phones using Light effects.
+private struct SpectrumTrace: View {
+    let levels: VisualizerLevels
+    let live: Bool
+    @EnvironmentObject var theme: Theme
+    @EnvironmentObject var player: PlayerEngine
+
+    var body: some View {
+        let tint = theme.colors.accent
+        let light = theme.lightEffects
+        let accents = theme.ditherAccents
+        let bus = player.spectrum
+        let dots = accents > 0 ? DitherCache.image("spectrum", cols: 240, rows: 32, cell: 2,
+                                                  color: theme.colors.accentRGB) { _, _ in 0.25 } : nil
+        TimelineView(.animation(minimumInterval: light ? 1.0 / 20 : 1.0 / 30, paused: !live)) { time in
+            Canvas { context, size in
+                guard live else { return }
+                levels.update(bus, live: true, now: time.date.timeIntervalSinceReferenceDate)
+                let dx = size.width / CGFloat(SpectrumBus.bandCount - 1)
+                for line in (0...(light ? 3 : 6)).reversed() {
+                    let values = line == 0 ? levels.bands : levels.trails[line - 1]
+                    let presence = min(1, Double(values.max() ?? 0) * 4)
+                    if presence < 0.005 { continue }
+                    let base = size.height * (0.68 + CGFloat(line) * 0.032)
+                    let gain = size.height * 0.61 * (1 - CGFloat(line) * 0.07)
+                    var path = Path()
+                    var y = base - CGFloat(values[0]) * gain
+                    path.move(to: CGPoint(x: 0, y: y))
+                    for i in 1..<values.count {
+                        let next = base - CGFloat(values[i]) * gain
+                        path.addQuadCurve(to: CGPoint(x: (CGFloat(i) - 0.5) * dx, y: (y + next) / 2),
+                                          control: CGPoint(x: CGFloat(i - 1) * dx, y: y))
+                        y = next
+                    }
+                    path.addLine(to: CGPoint(x: size.width, y: y))
+                    let opacity = presence * (line == 0 ? 0.85 : 0.44 - Double(line) * 0.057)
+                    context.stroke(path, with: .color(tint.opacity(opacity)), lineWidth: line == 0 ? 1.5 : 0.85)
+                    if line == 0, let dots = dots {
+                        path.addLine(to: CGPoint(x: size.width, y: base))
+                        path.addLine(to: CGPoint(x: 0, y: base))
+                        path.closeSubpath()
+                        context.clip(to: path)
+                        context.opacity = 0.32 * presence * accents
+                        context.draw(Image(uiImage: dots).interpolation(.none), in: CGRect(origin: .zero, size: size))
+                    }
+                }
+            }
         }
     }
 }
@@ -626,7 +675,7 @@ private struct PlayButton: View {
 
     var body: some View {
         let going = player.isPlaying || player.isBuffering
-        let spinning = (player.isBuffering || player.isPlaying) && theme.richMotion && !theme.lightEffects
+        let spinning = going && animating
         Button {
             Haptics.tap()
             player.playPause()

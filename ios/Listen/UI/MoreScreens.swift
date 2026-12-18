@@ -69,7 +69,9 @@ struct PlaylistScreen: View {
                 .coordinateSpace(name: "playlist")
                 .onPreferenceChange(ScrollOffsetKey.self) { offset = $0 }
                 TopBar(title: p.name, showTitle: offset > 220) {
-                    CircleButton(.share, "Share playlist", tint: c.textSecondary) { app.sharePlaylist(p.name, tracks) }
+                    if tracks.contains(where: { $0.asVideo.publicURL != nil }) {
+                        CircleButton(.share, "Share playlist", tint: c.textSecondary) { app.sharePlaylist(p.name, tracks) }
+                    }
                     CircleButton(.rename, "Rename playlist", tint: c.textSecondary) {
                         router.present(.name(title: "Rename playlist", initial: p.name, placeholder: "Name", confirm: "Rename") { library.renamePlaylist(p.id, $0) })
                     }
@@ -385,11 +387,11 @@ struct SharedLinkSheet: View {
             foundCollection(name ?? "Shared playlist", items, note: nil)
         case .music(let name, let service, let kind, let items, let total):
             if kind == .track, let v = items.first {
-                foundVideo(v, note: "Matched from \(service.label)")
+                foundVideo(v, note: SoundCloudID.isTrack(v.id) ? "From SoundCloud" : "Matched from \(service.label)")
             } else if items.isEmpty {
                 EmptyState(title: "No songs found", message: "None of the songs on this \(service.label) \(kind.noun) could be found on YouTube.", seed: "link")
             } else {
-                foundCollection(name, items, note: items.count < total ? "Found \(items.count) of \(total) songs on YouTube" : "From \(service.label)")
+                foundCollection(name, items, note: items.count < total ? "Found \(items.count) of \(total) songs" : "From \(service.label)")
             }
         }
     }

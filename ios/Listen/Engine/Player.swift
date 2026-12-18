@@ -18,7 +18,7 @@ final class PlaybackClock: ObservableObject {
 enum ClockRate { case off, slow, fast }
 
 /// Audio playback: queue, shuffle, repeat, speed, sleep timer, lock-screen controls, resume positions and
-/// listening stats. Downloaded tracks play from disk; others stream from the resolved YouTube audio URL.
+/// listening stats. Downloaded tracks play from disk; others stream from their source.
 @MainActor
 final class PlayerEngine: ObservableObject {
     @Published private(set) var queue: [Track] = []
@@ -53,6 +53,7 @@ final class PlayerEngine: ObservableObject {
     private var consecutiveSkips = 0
     private var excluded: [String: Set<String>] = [:]
     private var streamBackend: String?
+    private var loadingID: String?
     private var countedCurrent = false
     private var listenStart: Date?
     private var listenTrack: Track?
@@ -123,12 +124,12 @@ final class PlayerEngine: ObservableObject {
         if player.currentItem?.status == .failed { load(autoplay: true); return }
         isPlaying = true
         player.rate = effectiveRate
-        startListening()
         updateNowPlaying()
     }
 
     func pause() {
         isPlaying = false
+        isBuffering = false
         player.pause()
         flushListening()
         saveResumePosition()
@@ -292,7 +293,13 @@ final class PlayerEngine: ObservableObject {
     }
 
     func stop() {
+        flushListening()
         loadTask?.cancel()
+        loadingID = nil
+        pendingSeekMs = nil
+        itemObservers = []
+        tapContext = nil
+        artworkTask?.cancel()
         player.replaceCurrentItem(with: nil)
         isPlaying = false
         isBuffering = false
@@ -339,6 +346,8 @@ final class PlayerEngine: ObservableObject {
     }
 
     private var currentSeconds: Double {
+        if let ms = pendingSeekMs { return Double(ms) / 1000 }
+        guard player.currentItem != nil else { return Double(clock.positionMs) / 1000 }
         let s = player.currentTime().seconds
         return s.isFinite ? s : Double(clock.positionMs) / 1000
     }
@@ -359,12 +368,22 @@ final class PlayerEngine: ObservableObject {
 
     private var effectiveRate: Float { silenceBoost ? min(speed * 2.5, 3) : speed }
 
-    private func load(autoplay: Bool) {
+    private func load(autoplay: Bool, retry: Bool = false) {
+        flushListening()
         loadTask?.cancel()
         itemObservers = []
+        tapContext = nil
+        player.replaceCurrentItem(with: nil)
         silenceBoost = false
+        streamBackend = nil
         guard let track = current else { stop(); return }
-        countedCurrent = false
+        if !retry {
+            errorRetries = 0
+            excluded.removeAll(keepingCapacity: true)
+            if loadingID != track.id { pendingSeekMs = nil }
+            countedCurrent = false
+        }
+        loadingID = track.id
         isPlaying = autoplay
         isBuffering = true
         clock.positionMs = 0
@@ -378,13 +397,16 @@ final class PlayerEngine: ObservableObject {
             guard let self = self else { return }
             let asset: AVURLAsset
             var loudness = track.loudnessDb
+            var hls = false
             if let name = track.fileName, track.downloadState == .done, FileManager.default.fileExists(atPath: Paths.audioFile(name).path) {
                 asset = AVURLAsset(url: Paths.audioFile(name))
                 self.streamBackend = nil
             } else {
                 do {
-                    let s = try await self.resolver.resolve(track.id, exclude: self.excluded[track.id] ?? [])
-                    guard !Task.isCancelled, let url = URL(string: s.url) else { return }
+                    let s = try await self.resolver.resolve(track.id, exclude: self.excluded[track.id] ?? [], useCache: !retry)
+                    try Task.checkCancellation()
+                    guard let url = URL(string: s.url) else { throw HttpError.badUrl("audio") }
+                    hls = s.ext == "m3u8"
                     asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": s.headers])
                     self.streamBackend = s.backend
                     loudness = s.loudnessDb ?? loudness
@@ -397,13 +419,14 @@ final class PlayerEngine: ObservableObject {
             }
             let item = AVPlayerItem(asset: asset)
             item.audioTimePitchAlgorithm = .timeDomain
-            item.preferredForwardBufferDuration = track.downloadState == .done ? 0 : 40
+            item.preferredForwardBufferDuration = track.downloadState == .done ? 0 : 15
             let ctx = TapContext(bus: self.spectrum)
             ctx.targetGain = self.gain(for: loudness)
             ctx.skipSilence = self.settings.value.skipSilence
             ctx.onSilenceChanged = { [weak self] silent in Task { @MainActor in self?.silenceChanged(silent) } }
             self.tapContext = ctx
-            if let audio = try? await asset.loadTracks(withMediaType: .audio).first, !Task.isCancelled {
+            // AVPlayer doesn't apply audio mixes to HTTP Live Streaming items.
+            if !hls, let audio = try? await asset.loadTracks(withMediaType: .audio).first, !Task.isCancelled {
                 item.audioMix = AudioTap.mix(for: audio, context: ctx)
             }
             guard !Task.isCancelled else { return }
@@ -412,11 +435,11 @@ final class PlayerEngine: ObservableObject {
             if let ms = self.pendingSeekMs ?? self.resumePosition(for: track) {
                 self.pendingSeekMs = nil
                 await self.player.seek(to: CMTime(value: ms, timescale: 1000), toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
+                guard !Task.isCancelled, self.player.currentItem === item else { return }
                 self.clock.positionMs = ms
             }
             if self.isPlaying {
                 self.player.rate = self.effectiveRate
-                self.startListening()
             }
             self.updateNowPlaying()
         }
@@ -462,8 +485,15 @@ final class PlayerEngine: ObservableObject {
     private func observePlayer() {
         player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main).sink { [weak self] status in
             guard let self = self else { return }
+            guard self.player.currentItem != nil, self.player.timeControlStatus == status else { return }
             self.isBuffering = status == .waitingToPlayAtSpecifiedRate && self.isPlaying
-            if status == .playing { self.consecutiveSkips = 0; self.countPlay() }
+            if status == .playing && self.isPlaying {
+                self.consecutiveSkips = 0
+                self.countPlay()
+                self.startListening()
+            } else {
+                self.flushListening()
+            }
         }.store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime).receive(on: RunLoop.main).sink { [weak self] n in
@@ -518,11 +548,12 @@ final class PlayerEngine: ObservableObject {
         let rejected = ns.domain == AVFoundationErrorDomain || [401, 403, 404, 410].contains((error as? HttpError).flatMap { if case .status(let c, _) = $0 { return c } else { return nil } } ?? 0)
         Task { await resolver.invalidate(trackId) }
         let wasPlaying = isPlaying
-        if errorRetries < 2 && !offline {
+        flushListening()
+        if errorRetries < 2 && !offline && streamBackend != nil {
             errorRetries += 1
             if rejected || errorRetries > 1, let b = streamBackend { excluded[trackId, default: []].insert(b) }
             pendingSeekMs = clock.positionMs > 0 ? clock.positionMs : nil
-            load(autoplay: wasPlaying)
+            load(autoplay: wasPlaying, retry: true)
             return
         }
         excluded[trackId] = nil
@@ -551,7 +582,12 @@ final class PlayerEngine: ObservableObject {
         var changed = false
         var q = queue
         for i in q.indices {
-            if let t = library.track(q[i].id), t != q[i] { q[i] = t; changed = true }
+            guard let t = library.track(q[i].id) else { continue }
+            // Percentages are read directly from the library. Don't republish a whole playlist
+            // and redraw every player observer for each new download chunk.
+            var comparable = q[i]
+            comparable.progress = t.progress
+            if comparable != t { q[i] = t; changed = true }
         }
         if changed {
             let titleChanged = current?.title != q[safe: index]?.title
@@ -566,6 +602,9 @@ final class PlayerEngine: ObservableObject {
         guard !countedCurrent, let t = current else { return }
         countedCurrent = true
         if library.contains(t.id) { library.markPlayed(t.id) }
+        if NavidromeId.isSong(t.id) {
+            Task { await NavidromeClient.shared.scrobble(t.id) }
+        }
         library.stats.record(t.id, title: t.title, channel: t.channelName, ms: 0, plays: 1)
     }
 
@@ -629,6 +668,7 @@ final class PlayerEngine: ObservableObject {
         speed = s.speed
         clock.positionMs = s.positionMs
         clock.durationMs = max(0, (current?.durationSec ?? 0) * 1000)
+        loadingID = current?.id
         pendingSeekMs = s.positionMs > 0 ? s.positionMs : nil
         // Not loaded until the user presses play: no network or audio session until then.
         updateNowPlaying(newTrack: true)

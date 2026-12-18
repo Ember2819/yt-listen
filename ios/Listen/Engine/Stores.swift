@@ -183,7 +183,7 @@ final class LibraryStore: ObservableObject {
         var toEnqueue: [String] = []
         var fresh: [Track] = []
         var seen = Set<String>()
-        for (i, v) in videos.enumerated() where !v.isLive && YouTubeLinks.isVideoId(v.id) && seen.insert(v.id).inserted {
+        for (i, v) in videos.enumerated() where v.canDownload && seen.insert(v.id).inserted {
             if let idx = byId[v.id] {
                 if tracks[idx].downloadState == .failed || tracks[idx].downloadState == .paused {
                     tracks[idx].downloadState = .queued
@@ -193,7 +193,7 @@ final class LibraryStore: ObservableObject {
                 }
             } else {
                 fresh.append(Track(id: v.id, title: v.title, channelName: v.channelName, channelId: v.channelId, durationSec: v.durationSec,
-                                   thumbnailUrl: v.thumbnailUrl ?? YouTubeLinks.videoThumbnail(v.id), addedAt: now - Int64(i), downloadState: .queued))
+                                   thumbnailUrl: v.artworkURL, addedAt: now - Int64(i), downloadState: .queued))
                 toEnqueue.append(v.id)
             }
         }
@@ -208,9 +208,10 @@ final class LibraryStore: ObservableObject {
         var t = tracks[i]
         change(&t)
         if t == tracks[i] { return }
-        let storageChanged = t.downloadState != tracks[i].downloadState || t.fileSizeBytes != tracks[i].fileSizeBytes
+        let old = tracks[i]
+        let delta = (t.isDownloaded ? t.fileSizeBytes : 0) - (old.isDownloaded ? old.fileSizeBytes : 0)
         tracks[i] = t
-        if storageChanged { storageBytes = tracks.reduce(0) { $0 + ($1.downloadState == .done ? $1.fileSizeBytes : 0) } }
+        if delta != 0 { storageBytes += delta }
         if save { persist() }
     }
 

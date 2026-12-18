@@ -24,6 +24,29 @@ struct SettingsScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     LargeTitle(title: "Settings").id("top")
 
+                    SettingsGroup(title: "Appearance") {
+                        VStack(alignment: .leading, spacing: 2) {
+                            RowTitle("Theme")
+                            RowDetail(themeDetail(s.themeMode))
+                            SegmentedTabs(items: [(ThemeMode.system, "System"), (.light, "Light"), (.dark, "Dark"), (.black, "Black")],
+                                          selection: Binding(get: { settings.value.themeMode }, set: { m in set { $0.themeMode = m } }))
+                                .padding(.top, 12)
+                        }
+                        .padding(.horizontal, 20).padding(.vertical, 10)
+                        PalettePicker(selected: s.palette, mode: s.themeMode) { p in set { $0.palette = p } }
+                        WallpaperSetting(style: s.wallpaperStyle, blur: s.wallpaperBlur) { st in set { $0.wallpaperStyle = st } } onBlur: { b in
+                            set { $0.wallpaperBlur = b }
+                        }
+                        ToggleRow(title: "Audio visualizer", detail: visualizerDetail, isOn: toggle(\.visualizerEnabled))
+                        ToggleRow(title: "Dither accents",
+                                  detail: s.ditherAccents && s.ditherIntensity == 0 ? "Raise Dither intensity below to see the effects."
+                                      : "Add pixel shading to Now playing, progress bars and scrolling edges.",
+                                  isOn: toggle(\.ditherAccents))
+                        DitherSetting(saved: s.ditherIntensity) { v in set { $0.ditherIntensity = v } }
+                        ToggleRow(title: "Light effects", detail: "Calmer motion and fewer animations, to save battery. On by default on older iPhones.",
+                                  isOn: toggle(\.lightEffects))
+                    }
+
                     SettingsGroup(title: "Downloads") {
                         ToggleRow(title: "Download on Wi-Fi only", detail: "Waits for an unmetered network.", isOn: toggle(\.downloadOnWifiOnly))
                         VStack(alignment: .leading, spacing: 2) {
@@ -46,64 +69,60 @@ struct SettingsScreen: View {
                         ToggleRow(title: "Loop playlists", detail: "Starts again from the first track when the queue ends.", isOn: toggle(\.loopQueue))
                     }
 
-                    SettingsGroup(title: "Appearance") {
-                        VStack(alignment: .leading, spacing: 2) {
-                            RowTitle("Theme")
-                            RowDetail(themeDetail(s.themeMode))
-                            SegmentedTabs(items: [(ThemeMode.system, "System"), (.light, "Light"), (.dark, "Dark"), (.black, "Black")],
-                                          selection: Binding(get: { settings.value.themeMode }, set: { m in set { $0.themeMode = m } }))
-                                .padding(.top, 12)
-                        }
-                        .padding(.horizontal, 20).padding(.vertical, 10)
-                        PalettePicker(selected: s.palette, mode: s.themeMode) { p in set { $0.palette = p } }
-                        DitherSetting(saved: s.ditherIntensity) { v in set { $0.ditherIntensity = v } }
-                        ToggleRow(title: "Light effects", detail: "Calmer motion and no visualizer, to save battery. On by default on older iPhones.",
-                                  isOn: toggle(\.lightEffects))
-                    }
-
                     SettingsGroup(title: "Sources") {
                         ValueRow(title: "Piped instance", detail: s.pipedInstance ?? "Chosen automatically") { editPiped() }
                     }
 
-                    SettingsGroup(title: "Storage") {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(Fmt.bytes(library.storageBytes)).font(Fonts.mono(36, 400)).tracking(-1.4).foregroundColor(theme.colors.text)
-                                    .lineLimit(1).minimumScaleFactor(0.6)
-                                Overline(plural(downloaded.count, "downloaded track"))
+                    NavidromeSettings(onBrowse: { router.select(.server) })
+
+                    // Group keeps the builder under ten children.
+                    Group {
+                        SettingsGroup(title: "Storage") {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Fmt.bytes(library.storageBytes)).font(Fonts.mono(36, 400)).tracking(-1.4).foregroundColor(theme.colors.text)
+                                        .lineLimit(1).minimumScaleFactor(0.6)
+                                    Overline(plural(downloaded.count, "downloaded track"))
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                PillButton("Clear downloads", style: .danger, enabled: !downloaded.isEmpty) {
+                                    router.present(.confirm(title: "Clear all downloads?",
+                                                            message: "This deletes the audio for \(plural(downloaded.count, "downloaded track")). They stay in your library and stream until you download them again.",
+                                                            confirm: "Clear", danger: true) { app.clearAllDownloads() })
+                                }
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            PillButton("Clear downloads", style: .danger, enabled: !downloaded.isEmpty) {
-                                router.present(.confirm(title: "Clear all downloads?",
-                                                        message: "This deletes the audio for \(plural(downloaded.count, "downloaded track")). They stay in your library and stream until you download them again.",
-                                                        confirm: "Clear", danger: true) { app.clearAllDownloads() })
+                            .padding(.horizontal, 20).padding(.vertical, 10)
+                        }
+
+                        SettingsGroup(title: "Updates") {
+                            ValueRow(title: "Current version", detail: "The version installed on this device.", trailing: updates.currentVersion)
+                            ValueRow(title: "GitHub repository", detail: s.updateRepo.flatMap(Releases.parseRepo) ?? "\(UpdateManager.defaultRepo) (default)") { editRepo() }
+                            UpdateStatusCard()
+                            ToggleRow(title: "Check automatically", detail: "Looks for a new release once a day.", isOn: toggle(\.autoCheckUpdates))
+                            ToggleRow(title: "Include pre-releases", detail: "Offers beta and release-candidate builds too.", isOn: toggle(\.includePrereleases))
+                        }
+
+                        SettingsGroup(title: "About") {
+                            ValueRow(title: "Listen", detail: "No account, no API keys. Audio stays on this device.", trailing: updates.currentVersion)
+                            ValueRow(title: "Typefaces", detail: "Geist and Geist Mono, SIL Open Font License 1.1") {
+                                router.present(.confirm(title: "Typefaces",
+                                                        message: "Geist and Geist Mono are \u{00A9} Vercel, licensed under the SIL Open Font License, Version 1.1. The fonts may be used, studied, modified and redistributed freely, as long as they are not sold by themselves.",
+                                                        confirm: "OK", danger: false) {})
                             }
                         }
-                        .padding(.horizontal, 20).padding(.vertical, 10)
-                    }
 
-                    SettingsGroup(title: "Updates") {
-                        ValueRow(title: "Current version", detail: "The version installed on this device.", trailing: updates.currentVersion)
-                        ValueRow(title: "GitHub repository", detail: s.updateRepo.flatMap(Releases.parseRepo) ?? "\(UpdateManager.defaultRepo) (default)") { editRepo() }
-                        UpdateStatusCard()
-                        ToggleRow(title: "Check automatically", detail: "Looks for a new release once a day.", isOn: toggle(\.autoCheckUpdates))
-                        ToggleRow(title: "Include pre-releases", detail: "Offers beta and release-candidate builds too.", isOn: toggle(\.includePrereleases))
                     }
-
-                    SettingsGroup(title: "About") {
-                        ValueRow(title: "Listen", detail: "No account, no API keys. Audio stays on this device.", trailing: updates.currentVersion)
-                        ValueRow(title: "Typefaces", detail: "Geist and Geist Mono, SIL Open Font License 1.1") {
-                            router.present(.confirm(title: "Typefaces",
-                                                    message: "Geist and Geist Mono are \u{00A9} Vercel, licensed under the SIL Open Font License, Version 1.1. The fonts may be used, studied, modified and redistributed freely, as long as they are not sold by themselves.",
-                                                    confirm: "OK", danger: false) {})
-                        }
-                    }
-
                     Spacer().frame(height: dockInset)
                 }
             }
             .onChange(of: router.reselect[.settings]) { _ in withAnimation(Motion.gentle) { proxy.scrollTo("top", anchor: .top) } }
         }
+    }
+
+    private var visualizerDetail: String {
+        if theme.reduceMotion { return "Paused while Reduce Motion is on." }
+        if theme.lowPower { return "Paused in Low Power Mode." }
+        return "Show the live audio spectrum in Now playing."
     }
 
     private func qualityDetail(_ q: AudioQuality) -> String {
@@ -300,6 +319,126 @@ private struct PaletteTile: View {
         .buttonStyle(PressStyle(scale: 0.95))
         .accessibilityLabel("\(label) palette")
         .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+private struct WallpaperSetting: View {
+    let style: WallpaperStyle
+    let blur: Double
+    let onSelect: (WallpaperStyle) -> Void
+    let onBlur: (Double) -> Void
+    @EnvironmentObject var router: Router
+    @EnvironmentObject var theme: Theme
+    @ObservedObject var wallpaper = WallpaperStore.shared
+    @State var picking = false
+
+    var body: some View {
+        let c = theme.colors
+        let active = wallpaper.effective(style)
+        let all = WallpaperStyle.allCases
+        VStack(alignment: .leading, spacing: 0) {
+            RowTitle("Wallpaper")
+            RowDetail("A picture behind every screen, softened by the theme.")
+            VStack(spacing: 8) {
+                ForEach(0..<((all.count + 2) / 3), id: \.self) { r in
+                    HStack(spacing: 8) {
+                        ForEach(0..<3, id: \.self) { col in
+                            let i = r * 3 + col
+                            if i < all.count { tile(all[i], selected: all[i] == active) } else { Color.clear.frame(maxWidth: .infinity) }
+                        }
+                    }
+                }
+            }
+            .padding(.top, 10)
+            if active == .photo {
+                HStack(spacing: 8) {
+                    PillButton("Change photo", style: .secondary, compact: true, loading: wallpaper.busy, enabled: !wallpaper.busy) { picking = true }
+                        .expanded()
+                    PillButton("Remove", style: .ghost, compact: true, enabled: !wallpaper.busy) {
+                        wallpaper.removePhoto()
+                        onSelect(.none)
+                    }
+                }
+                .padding(.top, 4)
+            }
+            if active != .none {
+                let amount = wallpaper.previewBlur ?? blur
+                HStack {
+                    RowTitle("Wallpaper blur")
+                    Spacer()
+                    Text("\(Int((amount * 100).rounded()))%").style(.mono).foregroundColor(c.textSecondary)
+                }
+                .padding(.top, 14)
+                SeekBar(fraction: amount, onScrub: { v in wallpaper.previewBlur = v }) { v in
+                    onBlur(v)
+                    // Show the saved value at once, before the slider lets go of its preview.
+                    wallpaper.show(style: style, blur: v)
+                }
+                .accessibilityLabel("Wallpaper blur")
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10)
+        .onDisappear { wallpaper.previewBlur = nil }
+        .sheet(isPresented: $picking) {
+            WallpaperPhotoPicker { provider in
+                picking = false
+                guard let provider = provider else { return }
+                Task {
+                    do {
+                        try await wallpaper.replace(with: provider)
+                        onSelect(.photo)
+                    } catch {
+                        router.show("Couldn\u{2019}t open that image. Try another photo.")
+                    }
+                }
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private func tile(_ option: WallpaperStyle, selected: Bool) -> some View {
+        let c = theme.colors
+        let needsPhoto = option == .photo && wallpaper.photo == nil
+        return Button {
+            Haptics.tick()
+            if needsPhoto { picking = true } else { onSelect(option) }
+        } label: {
+            VStack(spacing: 0) {
+                ZStack {
+                    c.high
+                    if selected, option != .none, let shown = wallpaper.image {
+                        Image(uiImage: shown).resizable().scaledToFill()
+                    } else if option.isPreset {
+                        WallpaperPresetThumb(style: option)
+                    } else if option == .photo, let p = wallpaper.photo {
+                        Image(uiImage: p).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: option == .none ? "nosign" : "photo.on.rectangle")
+                            .font(.system(size: 19, weight: .semibold)).foregroundColor(c.textSecondary)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 62)
+                .clipped()
+                .overlay(alignment: .topTrailing) {
+                    if selected {
+                        Glyph(.check, size: 18, color: c.onAccent, weight: .bold)
+                            .background(Circle().fill(c.accent))
+                            .padding(6)
+                    }
+                }
+                Text(needsPhoto ? "Add photo" : option.label).style(.small).foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.vertical, 5)
+            }
+            .background(c.raised)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+                .strokeBorder(selected ? c.accent : c.hairline, lineWidth: selected ? 1.5 : 1))
+        }
+        .buttonStyle(PressStyle(scale: 0.95))
+        .disabled(wallpaper.busy)
+        .accessibilityLabel(needsPhoto ? "Add a photo wallpaper" : "\(option.label) wallpaper")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

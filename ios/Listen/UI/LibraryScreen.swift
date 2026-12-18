@@ -10,6 +10,7 @@ struct LibraryScreen: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var router: Router
     @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var downloads: DownloadManager
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var theme: Theme
     @Environment(\.dockInset) var dockInset
@@ -181,9 +182,12 @@ struct LibraryScreen: View {
         return HStack(spacing: 8) {
             PillButton("Play", sym: .play) { app.play(chosen); exitSelection() }.expanded()
             PillButton("Playlist", sym: .playlistAdd, style: .secondary) { router.present(.playlistPicker(chosen)); exitSelection() }.expanded()
-            CircleButton(.share, "Share selected", style: .tonal) {
-                app.share([chosen.map { "\($0.title)\n\($0.asVideo.url)" }.joined(separator: "\n\n")])
-                exitSelection()
+            if chosen.contains(where: { $0.asVideo.publicURL != nil }) {
+                CircleButton(.share, "Share selected", style: .tonal) {
+                    let links = chosen.compactMap { t in t.asVideo.publicURL.map { "\(t.title)\n\($0)" } }
+                    app.share([links.joined(separator: "\n\n")])
+                    exitSelection()
+                }
             }
             CircleButton(.trash, "Delete selected", style: .outline, tint: c.danger) {
                 app.remove(chosen)
@@ -277,10 +281,10 @@ struct LibraryScreen: View {
         let done = all.filter { $0.downloadState == .done }
         LazyVStack(alignment: .leading, spacing: 0) {
             StorageCard(bytes: library.storageBytes, count: done.count)
-            if app.downloads.waitingForWifi && !activeList.isEmpty {
+            if (!downloads.online || downloads.waitingForWifi) && !activeList.isEmpty {
                 HStack(spacing: 10) {
                     Glyph(.wifi, size: 18, color: theme.colors.textSecondary)
-                    Text("Waiting for Wi-Fi. Downloads resume on an unmetered network.").style(.small).foregroundColor(theme.colors.textSecondary)
+                    Text(downloads.online ? "Waiting for Wi-Fi. Downloads resume on an unmetered network." : "Offline. Downloads will resume when you reconnect.").style(.small).foregroundColor(theme.colors.textSecondary)
                 }
                 .padding(.horizontal, 20).padding(.vertical, 8)
             }

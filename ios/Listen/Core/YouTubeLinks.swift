@@ -104,13 +104,41 @@ enum YouTubeLinks {
     static func watchVideosUrl(_ ids: [String]) -> String { "https://www.youtube.com/watch_videos?video_ids=" + ids.joined(separator: ",") }
     static func shortVideoUrl(_ id: String) -> String { "https://youtu.be/\(id)" }
 
-    /// Several videos in [text]: `watch_videos` links, or two or more video links.
+    /// Keep mixed playlists in order without exposing private songs or truncating at 50.
+    static func playlistURLs(_ ids: [String]) -> [String] {
+        var urls: [String] = [], run: [String] = []
+        var seen = Set<String>()
+        func flush() {
+            guard !run.isEmpty else { return }
+            urls.append(watchVideosUrl(run))
+            run.removeAll(keepingCapacity: true)
+        }
+        for id in ids where seen.insert(id).inserted {
+            if isVideoId(id) {
+                run.append(id)
+                if run.count == watchVideosMax { flush() }
+            } else if let link = SoundCloudID.url(id) {
+                flush()
+                urls.append(link)
+            }
+        }
+        flush()
+        return urls
+    }
+
+    /// A shared playlist, or multiple YouTube and SoundCloud links sent together.
     static func collection(_ text: String) -> Collection? {
         var ids: [String] = []
         var seen = Set<String>()
         var watchVideos = false
-        for m in urlInText.all(text) {
-            let raw = m.value.trimTrailing(".,)]!?")
+        let youtube = urlInText.all(text).map { ($0.start, $0.value) }
+        let links = (youtube + SoundCloudLinks.tracks(text)).sorted { $0.0 < $1.0 }
+        for (_, link) in links {
+            if SoundCloudID.isTrack(link) {
+                if seen.insert(link).inserted { ids.append(link) }
+                continue
+            }
+            let raw = link.trimTrailing(".,)]!?")
             let url = raw.lowercased().hasPrefix("http") ? raw : "https://" + raw
             if let listed = watchVideosIds(url) {
                 watchVideos = true
@@ -119,11 +147,12 @@ enum YouTubeLinks {
                 ids.append(id)
             }
         }
-        if ids.isEmpty || (!watchVideos && ids.count < 2) { return nil }
-        var name: String? = nil
-        if watchVideos {
-            let firstLine = text.split(separator: "\n").map { $0.trimmed() }.first { !$0.isEmpty }
-            if let l = firstLine, urlInText.first(l) == nil { name = String(l.prefix(120)) }
+        let lines = text.split(separator: "\n").map { $0.trimmed() }.filter { !$0.isEmpty }
+        let named = lines.count > 1 && Rx(#"(?i)^\d+ tracks?$"#).matches(lines[1])
+        guard !ids.isEmpty, watchVideos || named || ids.count > 1 else { return nil }
+        var name: String?
+        if watchVideos || named, let first = lines.first, urlInText.first(first) == nil, SoundCloudLinks.find(first) == nil {
+            name = String(first.prefix(120))
         }
         return Collection(name: name, ids: ids)
     }

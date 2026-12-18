@@ -36,7 +36,7 @@ enum Chain {
 actor StreamResolver {
     private let backends: [StreamBackend]
     private let quality: () -> AudioQuality
-    private var cache: [String: ResolvedStream] = [:]
+    private var cache: [String: (quality: AudioQuality, stream: ResolvedStream)] = [:]
 
     init(backends: [StreamBackend], quality: @escaping () -> AudioQuality) {
         self.backends = backends
@@ -44,15 +44,61 @@ actor StreamResolver {
     }
 
     func resolve(_ videoId: String, exclude: Set<String> = [], useCache: Bool = true, quality q: AudioQuality? = nil) async throws -> ResolvedStream {
-        if useCache, let c = cache[videoId], !exclude.contains(c.backend), c.expiresAt > Date() { return c }
+        try Task.checkCancellation()
         let wanted = q ?? quality()
-        let list = backends.filter { !exclude.contains($0.name) }
-        let (stream, _) = try await Chain.firstSuccess("resolve \(videoId)", list, timeout: { $0 is InnerTube ? 30 : 40 }) {
-            try await $0.resolve(videoId, quality: wanted)
+        // Never retain a private server URL past a disconnect/account change.
+        if NavidromeId.isSong(videoId) {
+            return try await NavidromeClient.shared.stream(videoId, quality: wanted)
         }
-        cache[videoId] = stream
-        if cache.count > 64 { cache = cache.filter { $0.value.expiresAt > Date() } }
+        if useCache, let entry = cache[videoId], entry.quality == wanted,
+           !exclude.contains(entry.stream.backend), entry.stream.expiresAt > Date() { return entry.stream }
+        let list: [StreamBackend]
+        if SoundCloudID.isTrack(videoId) {
+            list = [SoundCloudBackend()]
+        } else {
+            guard YouTubeLinks.isVideoId(videoId) else { throw AppError("Unknown track source") }
+            list = backends.filter { !exclude.contains($0.name) }
+        }
+        let (stream, _) = try await Chain.firstSuccess("resolve \(videoId)", list, timeout: { $0 is InnerTube ? 30 : 40 }) { backend in
+            if let tube = backend as? InnerTube {
+                return try await tube.resolve(videoId, quality: wanted, excluding: exclude)
+            }
+            return try await backend.resolve(videoId, quality: wanted)
+        }
+        try Task.checkCancellation()
+        cache[videoId] = (wanted, stream)
+        if cache.count > 64, let oldest = cache.min(by: { $0.value.stream.resolvedAt < $1.value.stream.resolvedAt }) {
+            cache[oldest.key] = nil
+        }
         return stream
+    }
+
+    /// A resolved URL isn't a success until its audio is saved. Exclude the client that
+    /// actually served the rejection, never a newly resolved (and possibly good) URL.
+    func downloading<T>(_ id: String, quality: AudioQuality, _ save: (ResolvedStream) async throws -> T) async throws -> (ResolvedStream, T) {
+        var rejected = Set<String>()
+        var lastRejection: Error?
+        let youtube = YouTubeLinks.isVideoId(id)
+        let attempts = youtube ? InnerTube.playerClients.count + backends.count : 2
+        for attempt in 0..<attempts {
+            try Task.checkCancellation()
+            let stream: ResolvedStream
+            do {
+                stream = try await resolve(id, exclude: rejected, useCache: attempt == 0, quality: quality)
+            } catch let failure as AllSourcesFailed {
+                if let rejection = lastRejection, failure.failures.isEmpty { throw rejection }
+                throw failure
+            }
+            do {
+                return (stream, try await save(stream))
+            } catch HttpError.status(let code, let host) where [401, 403, 404, 410].contains(code) {
+                try Task.checkCancellation()
+                lastRejection = HttpError.status(code, host)
+                invalidate(id)
+                if youtube { rejected.insert(stream.backend) }
+            }
+        }
+        throw lastRejection ?? AppError("No audio available")
     }
 
     func invalidate(_ videoId: String) { cache[videoId] = nil }
@@ -142,15 +188,20 @@ final class SearchService: @unchecked Sendable {
     func videoInfo(_ id: String) async throws -> VideoItem {
         let s = try await resolver.resolve(id)
         return VideoItem(id: id, title: s.title ?? id, channelName: s.channelName ?? "", channelId: s.channelId,
-                         durationSec: s.durationSec, thumbnailUrl: YouTubeLinks.videoThumbnail(id), isLive: s.isLive)
+                         durationSec: s.durationSec, thumbnailUrl: s.thumbnailUrl ?? (YouTubeLinks.isVideoId(id) ? YouTubeLinks.videoThumbnail(id) : nil), isLive: s.isLive)
     }
 
     /// Resolves several videos concurrently (a few at a time) so a shared playlist opens fast.
     func resolveVideos(_ ids: [String]) async -> [VideoItem] {
-        await concurrentMap(ids, limit: 4) { id in try? await self.videoInfo(id) }.compactMap { $0 }
+        await concurrentMap(ids, limit: 4) { id -> VideoItem? in
+            if let link = SoundCloudID.url(id) {
+                return try? await self.resolveMusicLink(link)?.items.first
+            }
+            return try? await self.videoInfo(id)
+        }.compactMap { $0 }
     }
 
-    /// Finds each song of a Spotify, SoundCloud or Pandora link on YouTube. nil if [text] holds no such link.
+    /// Keeps public SoundCloud tracks and matches the remaining songs on YouTube. nil if [text] holds no such link.
     func resolveMusicLink(_ text: String, onProgress: @escaping @Sendable (Int, Int) -> Void = { _, _ in }) async throws -> MusicLinkMatches? {
         guard let (service, link) = MusicLinks.findWithService(text),
               let source = musicSources.first(where: { $0.service == service }) else { return nil }
@@ -161,7 +212,10 @@ final class SearchService: @unchecked Sendable {
         let counter = Counter()
         let failures = FailureList()
         let matched = await concurrentMap(songs, limit: 4) { song -> VideoItem? in
-            let r = await self.matchSong(song, failures: failures)
+            let r: VideoItem?
+            if let direct = song.direct, (try? await self.resolver.resolve(direct.id)) != nil { r = direct }
+            else if Task.isCancelled { return nil }
+            else { r = await self.matchSong(song, failures: failures) }
             onProgress(counter.increment(), songs.count)
             return r
         }

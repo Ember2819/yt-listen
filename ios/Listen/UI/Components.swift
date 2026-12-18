@@ -73,6 +73,7 @@ enum Sym: String {
     case home = "house", homeFill = "house.fill"
     case search = "magnifyingglass"
     case library = "rectangle.stack", libraryFill = "rectangle.stack.fill"
+    case server = "server.rack"
     case settings = "gearshape", settingsFill = "gearshape.fill"
     case add = "plus", minus = "minus"
     case play = "play.fill"

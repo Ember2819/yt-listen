@@ -40,7 +40,7 @@ final class ImageLoader: @unchecked Sendable {
     func image(_ url: String, pixels: Int, trackId: String? = nil) async -> UIImage? {
         let key = "\(pixels)|\(url)" as NSString
         if let m = memory.object(forKey: key) { return m }
-        guard let data = await data(url, trackId: trackId) else { return nil }
+        guard !Task.isCancelled, let data = await data(url, trackId: trackId), !Task.isCancelled else { return nil }
         let img = await Task.detached(priority: .userInitiated) { ImageLoader.downsample(data, maxPixels: pixels) }.value
         if let i = img { memory.setObject(i, forKey: key, cost: Int(i.size.width * i.size.height * i.scale * i.scale * 4)) }
         return img
@@ -54,7 +54,10 @@ final class ImageLoader: @unchecked Sendable {
         let task: Task<Data?, Never> = lock.locked {
             if let t = inflight[url] { return t }
             let t = Task<Data?, Never> {
-                guard let u = URL(string: url) else { return nil }
+                let address: URL?
+                if NavidromeClient.isArtRef(url) { address = await NavidromeClient.shared.artURL(url) }
+                else { address = URL(string: url) }
+                guard let u = address else { return nil }
                 var req = URLRequest(url: u)
                 req.setValue(Http.browserUA, forHTTPHeaderField: "User-Agent")
                 guard let (d, r) = try? await self.session.dataCompat(for: req), (r as? HTTPURLResponse)?.statusCode == 200, !d.isEmpty else { return nil }

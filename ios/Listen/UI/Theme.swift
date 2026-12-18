@@ -3,7 +3,7 @@ import UIKit
 import CoreText
 
 /// A color palette (slate is the original). Cool, flat, quiet: depth comes from one-step surface changes and
-/// hairlines, never from shadows or gradients. Values match the Android app exactly.
+/// hairlines, never from shadows or gradients. Values match the Android app exactly (nine palettes as of 1.7).
 struct SlateColors: Equatable {
     var isDark: Bool
     var bg, surface, raised, high, hairline, hairlineStrong, text, textSecondary, textTertiary, accent, onAccent, accentWash, danger, positive: Color
@@ -54,6 +54,13 @@ enum Palettes {
     static let lightPlum    = [0xF3F1F6, 0xFAF9FC, 0xFFFFFF, 0xE8E4EE, 0xDDD8E5, 0xC7C0D3, 0x17131D, 0x4E4759, 0x766E83, 0x5A4677, 0xF8F6FA, 0xE8E1F1, 0xA2483D, 0x3C6E57] as [UInt32]
     static let darkHarbor   = [0x0A0F10, 0x101617, 0x161E20, 0x1C2629, 0x212C2F, 0x314246, 0xE3ECEE, 0x96A8AC, 0x67797D, 0x9CCFD2, 0x0A0F10, 0x142225, 0xD99A92, 0xB4C99A] as [UInt32]
     static let lightHarbor  = [0xEEF4F4, 0xF8FBFB, 0xFFFFFF, 0xE0E9EA, 0xD3DFE0, 0xB9CACC, 0x0F181A, 0x435659, 0x697C7F, 0x2E5F64, 0xF4F9F9, 0xDAE9EA, 0xA2483D, 0x4A6B3C] as [UInt32]
+    // The brighter accents keep the feedback colours (danger, positive) of the palette they grew from.
+    static let darkRose     = [0x160F13, 0x21161B, 0x2D1E24, 0x3E2931, 0x422C34, 0x65404C, 0xFFF3F5, 0xD4B6C1, 0xB1919D, 0xFF9FBA, 0x32101C, 0x482333, 0xDE9A9F, 0x9DC2B0] as [UInt32]
+    static let lightRose    = [0xFFF6F7, 0xFFFBFC, 0xFFFFFF, 0xF4E1E7, 0xEBD9DE, 0xD9B6C1, 0x27151D, 0x684956, 0x795966, 0xAD2758, 0xFFFFFF, 0xFFDEE8, 0xA2483D, 0x3C6E57] as [UInt32]
+    static let darkCobalt   = [0x080D1A, 0x10182B, 0x18233B, 0x213053, 0x253453, 0x3B507F, 0xF0F4FF, 0xB5C3E2, 0x8D9EC6, 0x92B7FF, 0x081737, 0x1B3365, 0xD99A92, 0x9DC2B0] as [UInt32]
+    static let lightCobalt  = [0xF4F7FF, 0xFAFBFF, 0xFFFFFF, 0xE4EBFC, 0xD3DFF8, 0xB2C3E7, 0x0F1B39, 0x3E5077, 0x56688C, 0x174FD0, 0xFFFFFF, 0xDDE8FF, 0xA2483D, 0x3C6E57] as [UInt32]
+    static let darkCitrus   = [0x10120C, 0x181B12, 0x22261A, 0x303523, 0x363C29, 0x4F5939, 0xF7FBEF, 0xC5CEB4, 0x9DA889, 0xC4F563, 0x142000, 0x304112, 0xD99A92, 0xC4CF9E] as [UInt32]
+    static let lightCitrus  = [0xFAFCEF, 0xFEFFF7, 0xFFFFFF, 0xEAF0D7, 0xDBE4C2, 0xBCC99A, 0x1B210B, 0x475430, 0x5E6B48, 0x46670B, 0xFFFFFF, 0xE1F4B9, 0xA2483D, 0x5A6B2E] as [UInt32]
 
     static func variant(_ p: ColorPalette, dark: Bool) -> SlateColors {
         let v: [UInt32]
@@ -64,6 +71,9 @@ enum Palettes {
         case .dune: v = dark ? darkDune : lightDune
         case .plum: v = dark ? darkPlum : lightPlum
         case .harbor: v = dark ? darkHarbor : lightHarbor
+        case .rose: v = dark ? darkRose : lightRose
+        case .cobalt: v = dark ? darkCobalt : lightCobalt
+        case .citrus: v = dark ? darkCitrus : lightCitrus
         }
         return SlateColors(dark: dark, v)
     }
@@ -84,6 +94,10 @@ final class Theme: ObservableObject {
     @Published private(set) var colors = Palettes.variant(.slate, dark: true)
     @Published private(set) var dither: Double = 1
     @Published private(set) var lightEffects = false
+    /// Strength of the opt-in dither accents: the dither intensity when Dither accents is on, otherwise 0.
+    @Published private(set) var ditherAccents: Double = 0
+    /// The user wants the live spectrum in Now playing (still subject to [richMotion]).
+    @Published private(set) var visualizer = true
     @Published private(set) var reduceMotion = UIAccessibility.isReduceMotionEnabled
     @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
@@ -101,6 +115,9 @@ final class Theme: ObservableObject {
         if c != colors { colors = c }
         if s.ditherIntensity != dither { dither = s.ditherIntensity }
         if s.lightEffects != lightEffects { lightEffects = s.lightEffects }
+        let accents = s.ditherAccents ? s.ditherIntensity : 0
+        if accents != ditherAccents { ditherAccents = accents }
+        if s.visualizerEnabled != visualizer { visualizer = s.visualizerEnabled }
     }
 
     /// Continuous animation (visualizer, morphing) is allowed: off in Low Power Mode and with Reduce Motion.

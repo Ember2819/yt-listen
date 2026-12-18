@@ -24,6 +24,7 @@ struct ListenApp: App {
                 .environmentObject(model.library)
                 .environmentObject(model.player)
                 .environmentObject(model.settings)
+                .environmentObject(model.server)
                 .environmentObject(model.downloads)
                 .environmentObject(model.updates)
                 .environmentObject(theme)

@@ -128,13 +128,21 @@ struct DitherProgressBar: View {
             let w = geo.size.width
             let p = CGFloat(min(1, max(0, progress)))
             let c = theme.colors
+            let dithered = theme.dither > 0
             ZStack(alignment: .leading) {
-                DitherImage(image: DitherCache.image("track", cols: max(1, Int(w / 1.5)), rows: max(1, Int(height / 1.5)), cell: 1.5, color: c.hairlineStrongRGB) { _, _ in 0.5 })
-                    .frame(width: CGFloat(max(1, Int(w / 1.5))) * 1.5, height: CGFloat(max(1, Int(height / 1.5))) * 1.5)
+                if dithered {
+                    DitherImage(image: DitherCache.image("track", cols: max(1, Int(w / 1.5)), rows: max(1, Int(height / 1.5)), cell: 1.5, color: c.hairlineStrongRGB) { _, _ in 0.5 })
+                        .frame(width: CGFloat(max(1, Int(w / 1.5))) * 1.5, height: CGFloat(max(1, Int(height / 1.5))) * 1.5)
+                } else {
+                    c.hairline
+                }
                 if indeterminate {
                     Capsule().fill(fill ?? c.accent).frame(width: w * 0.28)
                         .offset(x: sweep ? w * 0.72 : 0)
                         .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { sweep = true } }
+                } else if !dithered {
+                    // Dithering off: a plain bar.
+                    Rectangle().fill(fill ?? c.accent).frame(width: max(0, w * p))
                 } else {
                     Rectangle().fill(fill ?? c.accent).frame(width: max(0, w * p - 10))
                     DitherImage(image: DitherCache.image("tail", cols: 10, rows: max(1, Int(height / 1.5)), cell: 1.5, color: c.accentRGB) { x, _ in 1 - Double(x) / 10 })
@@ -147,6 +155,87 @@ struct DitherProgressBar: View {
             .clipped()
         }
         .frame(height: height)
+    }
+}
+
+/// A horizontal shelf. With Dither accents on, its edges dissolve into the background in Bayer dots, only on a side
+/// with more to scroll to. With accents off it is a plain ScrollView and tracks nothing.
+struct DitherShelf<Content: View>: View {
+    let spacing: CGFloat
+    let alignment: VerticalAlignment
+    let inset: CGFloat
+    let edge: CGFloat
+    let content: () -> Content
+    @EnvironmentObject var theme: Theme
+    @State private var space = UUID()
+    @State private var extent = Extent()
+    @State private var fades = (left: false, right: false)
+
+    init(spacing: CGFloat = 14, alignment: VerticalAlignment = .top, inset: CGFloat = 20, edge: CGFloat = 18,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing; self.alignment = alignment; self.inset = inset; self.edge = edge; self.content = content
+    }
+
+    private final class Extent { var width: CGFloat = 0; var minX: CGFloat = 0; var maxX: CGFloat = 0 }
+    private struct WidthKey: PreferenceKey {
+        static var defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    }
+    private struct FrameKey: PreferenceKey {
+        static var defaultValue: CGRect = .zero
+        static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+    }
+
+    var body: some View {
+        let strength = theme.ditherAccents
+        if strength > 0 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                row.background(GeometryReader { g in Color.clear.preference(key: FrameKey.self, value: g.frame(in: .named(space))) })
+            }
+            .coordinateSpace(name: space)
+            .background(GeometryReader { g in Color.clear.preference(key: WidthKey.self, value: g.size.width) })
+            .onPreferenceChange(WidthKey.self) { w in extent.width = w; update() }
+            .onPreferenceChange(FrameKey.self) { f in extent.minX = f.minX; extent.maxX = f.maxX; update() }
+            .overlay(edges(strength))
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) { row }
+        }
+    }
+
+    private var row: some View {
+        LazyHStack(alignment: alignment, spacing: spacing) { content() }.padding(.horizontal, inset)
+    }
+
+    // State changes only when an edge appears or goes, not on every scrolled point.
+    private func update() {
+        let next = (left: extent.minX < -1, right: extent.maxX > extent.width + 1)
+        if next != fades { fades = next }
+    }
+
+    private func edges(_ strength: Double) -> some View {
+        GeometryReader { g in
+            let cell: CGFloat = 1.5
+            let cols = max(2, Int((edge * (0.5 + 0.5 * strength) / cell).rounded()))
+            let rows = max(1, Int(ceil(g.size.height / cell)))
+            let bg = theme.colors.bgRGB
+            let ramp = { (flip: Bool) in
+                DitherImage(image: DitherCache.image("shelf\(flip)", cols: cols, rows: rows, cell: cell, color: bg) { x, _ in
+                    let t = Double(flip ? x : cols - 1 - x) / Double(max(1, cols - 1))
+                    return t * t * 1.1
+                })
+                .frame(width: CGFloat(cols) * cell, height: CGFloat(rows) * cell)
+                .opacity(0.55 + 0.45 * strength)
+            }
+            HStack(spacing: 0) {
+                ramp(false).opacity(fades.left ? 1 : 0)
+                Spacer(minLength: 0)
+                ramp(true).opacity(fades.right ? 1 : 0)
+            }
+            .frame(width: g.size.width, height: g.size.height, alignment: .top)
+            .animation(.easeOut(duration: 0.18), value: fades.left)
+            .animation(.easeOut(duration: 0.18), value: fades.right)
+        }
+        .allowsHitTesting(false)
     }
 }
 

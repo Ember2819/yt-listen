@@ -2,9 +2,9 @@ import Foundation
 
 // Shared models, ported from the Android app's core/Models.kt and core/Contracts.kt.
 
-/// A YouTube video as it appears in search results / channel listings.
+/// A search result or a song in an imported collection or server library.
 struct VideoItem: Hashable, Codable, Identifiable {
-    var id: String              // 11-char YouTube video id
+    var id: String              // YouTube video ID, sc.artist.track or nd.song
     var title: String
     var channelName: String
     var channelId: String?      // "UC..." when known
@@ -14,7 +14,15 @@ struct VideoItem: Hashable, Codable, Identifiable {
     var uploadedText: String? = nil
     var isLive: Bool = false
 
-    var url: String { "https://www.youtube.com/watch?v=\(id)" }
+    var publicURL: String? {
+        if YouTubeLinks.isVideoId(id) { return "https://www.youtube.com/watch?v=\(id)" }
+        return SoundCloudID.url(id)
+    }
+
+    var artworkURL: String? { thumbnailUrl ?? (YouTubeLinks.isVideoId(id) ? YouTubeLinks.videoThumbnail(id) : nil) }
+    var canDownload: Bool {
+        !isLive && (YouTubeLinks.isVideoId(id) || SoundCloudID.isTrack(id) || NavidromeId.isSong(id))
+    }
 }
 
 struct ChannelItem: Hashable, Codable, Identifiable {
@@ -42,7 +50,7 @@ enum SearchItem: Hashable, Identifiable {
 
 enum SearchFilter: String, CaseIterable { case all, videos, channels }
 
-/// Music services whose links Listen opens by finding each song on YouTube. Nothing is played from them.
+/// Shared music links. Public SoundCloud tracks play directly, other recordings are matched on YouTube.
 enum MusicService: String, CaseIterable {
     case spotify, soundcloud, pandora
     var label: String {
@@ -67,7 +75,7 @@ enum MusicLinkKind: String, CaseIterable {
     }
 }
 
-/// The songs of a music link, each matched to a YouTube upload of the same recording.
+/// The playable songs in a music link, in their original order.
 struct MusicLinkMatches {
     var service: MusicService
     var kind: MusicLinkKind
@@ -261,10 +269,20 @@ enum AudioQuality: String, Codable, CaseIterable { case best = "BEST", balanced 
 /// Light or dark. BLACK is dark with true-black backgrounds, for OLED screens.
 enum ThemeMode: String, Codable, CaseIterable { case system = "SYSTEM", light = "LIGHT", dark = "DARK", black = "BLACK" }
 
-/// The app's color palette; each has a light and a dark variant.
+/// The app's color palette; each has a light and a dark variant. Raw values are persisted.
 enum ColorPalette: String, Codable, CaseIterable {
     case slate = "SLATE", graphite = "GRAPHITE", moss = "MOSS", dune = "DUNE", plum = "PLUM", harbor = "HARBOR"
+    case rose = "ROSE", cobalt = "COBALT", citrus = "CITRUS"
     var label: String { rawValue.prefix(1) + rawValue.dropFirst().lowercased() }
+}
+
+/// What sits behind every screen: nothing (the theme background), the user's own photo or a built-in picture.
+/// Raw values are persisted and match the Android app.
+enum WallpaperStyle: String, Codable, CaseIterable {
+    case none = "NONE", photo = "PHOTO", eclipse = "ECLIPSE", dunes = "DUNES", tide = "TIDE", prism = "PRISM"
+    var label: String { rawValue.prefix(1) + rawValue.dropFirst().lowercased() }
+    /// Drawn by the app rather than chosen from the photo library.
+    var isPreset: Bool { self != .none && self != .photo }
 }
 
 /// User preferences.
@@ -283,8 +301,18 @@ struct AppSettings: Codable, Equatable {
     var updateRepo: String? = nil
     var autoCheckUpdates: Bool = true
     var includePrereleases: Bool = false
-    /// Reduce animation work (visualizer, morphing) to save battery. Turned on automatically on older phones.
+    /// Reduce animation work (morphing, spinning) to save battery. Turned on automatically on older phones.
     var lightEffects: Bool = false
+    /// Show the live audio spectrum in Now playing. Independent of [lightEffects].
+    var visualizerEnabled: Bool = true
+    /// Opt in to extra player and navigation textures at the existing dither intensity.
+    var ditherAccents: Bool = false
+    /// With no photo saved, PHOTO shows the theme background, like NONE.
+    var wallpaperStyle: WallpaperStyle = .photo
+    /// 0 = sharp, 1 = the strongest blur.
+    var wallpaperBlur: Double = AppSettings.defaultWallpaperBlur
+
+    static let defaultWallpaperBlur = 0.28
 
     init() {}
 
@@ -294,7 +322,7 @@ struct AppSettings: Codable, Equatable {
         let d = AppSettings.defaults
         downloadOnWifiOnly = (try? c.decode(Bool.self, forKey: .downloadOnWifiOnly)) ?? d.downloadOnWifiOnly
         audioQuality = (try? c.decode(AudioQuality.self, forKey: .audioQuality)) ?? d.audioQuality
-        ditherIntensity = (try? c.decode(Double.self, forKey: .ditherIntensity)) ?? d.ditherIntensity
+        ditherIntensity = AppSettings.unit(try? c.decode(Double.self, forKey: .ditherIntensity)) ?? d.ditherIntensity
         themeMode = (try? c.decode(ThemeMode.self, forKey: .themeMode)) ?? d.themeMode
         palette = (try? c.decode(ColorPalette.self, forKey: .palette)) ?? d.palette
         skipSilence = (try? c.decode(Bool.self, forKey: .skipSilence)) ?? d.skipSilence
@@ -305,6 +333,17 @@ struct AppSettings: Codable, Equatable {
         autoCheckUpdates = (try? c.decode(Bool.self, forKey: .autoCheckUpdates)) ?? d.autoCheckUpdates
         includePrereleases = (try? c.decode(Bool.self, forKey: .includePrereleases)) ?? d.includePrereleases
         lightEffects = (try? c.decode(Bool.self, forKey: .lightEffects)) ?? d.lightEffects
+        // Before 1.7, Light effects also hid the visualizer: keep it hidden for those who had it on.
+        visualizerEnabled = (try? c.decode(Bool.self, forKey: .visualizerEnabled)) ?? !lightEffects
+        ditherAccents = (try? c.decode(Bool.self, forKey: .ditherAccents)) ?? d.ditherAccents
+        wallpaperStyle = (try? c.decode(WallpaperStyle.self, forKey: .wallpaperStyle)) ?? d.wallpaperStyle
+        wallpaperBlur = AppSettings.unit(try? c.decode(Double.self, forKey: .wallpaperBlur)) ?? d.wallpaperBlur
+    }
+
+    /// A finite value clamped to 0...1, or nil.
+    static func unit(_ v: Double?) -> Double? {
+        guard let v = v, v.isFinite else { return nil }
+        return min(1, max(0, v))
     }
 
     static let defaults = AppSettings()

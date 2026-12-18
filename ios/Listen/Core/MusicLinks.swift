@@ -1,10 +1,14 @@
 import Foundation
 
-/// One song as another music service lists it: what Listen looks for on YouTube.
+/// One song as another music service lists it: what Listen looks for on YouTube, unless it has a [direct] item
+/// (a [SoundCloudID] track) that SoundCloud streams for free.
 struct MusicTrack: Hashable {
     var title: String
     var artists: [String]
     var durationMs: Int64
+    /// The song as SoundCloud plays it. nil for other services, and for SoundCloud tracks that are private, Go+ only,
+    /// region-blocked or copy-protected: those are looked for on YouTube.
+    var direct: VideoItem? = nil
 }
 
 /// What a music link points to: one song, or the songs of an album, playlist or artist.
@@ -14,7 +18,9 @@ struct MusicEntity {
     var tracks: [MusicTrack]
 }
 
-/// A music service whose links Listen opens. It only reads the link's song list.
+/// A music service whose links Listen opens. It only reads the link's song list. SoundCloud's tracks then play from
+/// SoundCloud ([SoundCloudBackend]); the rest are found, streamed and downloaded from YouTube ([TrackMatcher]).
+/// Nothing is ever searched on these services.
 protocol MusicLinkSource {
     var service: MusicService { get }
     func fetch(_ link: String) async throws -> MusicEntity
@@ -161,6 +167,19 @@ enum SoundCloudLinks {
         return nil
     }
 
+    /// Where each full track link in [text] starts (UTF-16 offset), with the track's [SoundCloudID].
+    static func tracks(_ text: String) -> [(Int, String)] {
+        page.all(text).compactMap { m in trackId(m.value).map { (m.start, $0) } }
+    }
+
+    /// The [SoundCloudID] of the track page [url] leads to; nil for anything else, private links included.
+    static func trackId(_ url: String?) -> String? {
+        guard let url = url, let ref = parse(url), ref.kind == .track else { return nil }
+        let parts = ref.url.dropFirst("https://soundcloud.com/".count).split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        return SoundCloudID.of(parts[0], parts[1])
+    }
+
     static func shortLink(_ text: String) -> String? {
         short.first(text).map { $0.value.lowercased().hasPrefix("http") ? $0.value : "https://" + $0.value }
     }
@@ -201,11 +220,14 @@ enum SoundCloudLinks {
     }
 }
 
-/// Reads SoundCloud song lists through SoundCloud's public web API (api-v2), with the client id its own web
-/// player uses. Titles, uploaders and lengths only: Listen never streams or searches SoundCloud.
-actor SoundCloudClient: MusicLinkSource {
-    nonisolated let service = MusicService.soundcloud
-    private var clientId: String?
+/// Reads SoundCloud song lists through SoundCloud's public web API ([SoundCloudAPI]). Tracks anyone can play for
+/// free come back with a [MusicTrack.direct] item that streams from SoundCloud ([SoundCloudBackend]); the rest are
+/// looked for on YouTube. Listen never searches SoundCloud.
+struct SoundCloudClient: MusicLinkSource {
+    let service = MusicService.soundcloud
+    private let soundCloud: SoundCloudAPI
+
+    init(api: SoundCloudAPI = .shared) { soundCloud = api }
 
     static let listLimit = 100
     static let artistLimit = 20
@@ -255,37 +277,13 @@ actor SoundCloudClient: MusicLinkSource {
     private func trackOf(_ t: JSON) -> MusicTrack {
         let uploader = t.at("publisher_metadata", "artist").string ?? t.at("user", "username").string ?? ""
         let ms = t["full_duration"].int64 ?? t["duration"].int64 ?? -1
-        return SoundCloudLinks.track(title: t["title"].string ?? "", uploader: uploader, durationSec: ms > 0 ? ms / 1000 : -1)
+        var song = SoundCloudLinks.track(title: t["title"].string ?? "", uploader: uploader, durationSec: ms > 0 ? ms / 1000 : -1)
+        song.direct = SoundCloudBackend.directItem(t)
+        return song
     }
 
-    private func api(_ path: String, kind: MusicLinkKind, retry: Bool = true) async throws -> JSON {
-        let id = try await ensureClientId()
-        let sep = path.contains("?") ? "&" : "?"
-        let url = "https://api-v2.soundcloud.com\(path)\(sep)client_id=\(id)"
-        let r = try await Http.send(try Http.request(url, headers: ["Accept": "application/json"]), session: Http.apiSession)
-        if (r.status == 401 || r.status == 403) && retry {
-            clientId = nil
-            return try await api(path, kind: kind, retry: false)
-        }
-        if r.status == 404 { throw AppError("SoundCloud didn't share that \(kind.noun). It may be private or removed.") }
-        guard (200..<300).contains(r.status) else { throw HttpError.status(r.status, url) }
-        guard let j = JSON.parse(r.data) else { throw HttpError.invalidJson }
-        return j
-    }
-
-    private static let scriptSrc = Rx(#"<script[^>]+src="(https://a-v2\.sndcdn\.com/assets/[^"]+\.js)""#)
-    private static let clientIdRx = Rx(#"client_id\s*[:=]\s*"([A-Za-z0-9]{32})""#)
-
-    private func ensureClientId() async throws -> String {
-        if let c = clientId { return c }
-        let html = try await Http.getText("https://soundcloud.com/")
-        for src in Self.scriptSrc.all(html).map({ $0.group(1) }).reversed() {
-            if let js = try? await Http.getText(src), let m = Self.clientIdRx.first(js) {
-                clientId = m.group(1)
-                return m.group(1)
-            }
-        }
-        throw AppError("Couldn't reach SoundCloud.")
+    private func api(_ path: String, kind: MusicLinkKind) async throws -> JSON {
+        try await soundCloud.json(path, notFound: "SoundCloud didn't share that \(kind.noun). It may be private or removed.")
     }
 }
 

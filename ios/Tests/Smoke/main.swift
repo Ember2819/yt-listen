@@ -12,6 +12,7 @@ let resolver = StreamResolver(backends: [innerTube, piped, invidious], quality: 
 let search = SearchService(innerTube: innerTube, piped: piped, invidious: invidious, resolver: resolver)
 var failed = 0
 
+@MainActor
 func check(_ name: String, _ block: () async throws -> String) async {
     let start = Date()
     do {
@@ -19,8 +20,33 @@ func check(_ name: String, _ block: () async throws -> String) async {
         print("PASS \(name) (\(String(format: "%.1f", Date().timeIntervalSince(start)))s): \(info)")
     } catch {
         failed += 1
-        print("FAIL \(name): \(error)")
+        print("FAIL \(name): \(ErrorText.short(error))")
     }
+}
+
+// Exercise the same disk-backed transfer as DownloadManager, including every byte range.
+// Pass the ID of a video you have permission to save. The temporary file is removed on exit.
+if let flag = CommandLine.arguments.firstIndex(of: "--download") {
+    guard flag + 1 < CommandLine.arguments.count, YouTubeLinks.isVideoId(CommandLine.arguments[flag + 1]) else {
+        print("Expected --download VIDEO_ID")
+        exit(2)
+    }
+    let id = CommandLine.arguments[flag + 1]
+    await check("complete audio download") {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { AudioDownload.discard(file) }
+        let (stream, size) = try await resolver.downloading(id, quality: .best) { stream in
+            try await AudioDownload(chunkSize: 256 * 1024).download(stream, to: file, wifiOnly: false)
+        }
+        let reader = try FileHandle(forReadingFrom: file)
+        defer { try? reader.close() }
+        let prefix = try reader.read(upToCount: 12) ?? Data()
+        guard size > 0, (stream.contentLength <= 0 || size == stream.contentLength),
+              stream.ext != "m4a" || String(decoding: prefix.dropFirst(4).prefix(4), as: UTF8.self) == "ftyp"
+        else { throw AppError("Invalid audio file") }
+        return "\(stream.source) \(size) bytes, \(stream.mimeType)"
+    }
+    exit(failed == 0 ? 0 : 1)
 }
 
 await check("search all") {

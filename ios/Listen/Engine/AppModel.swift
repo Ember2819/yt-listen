@@ -3,7 +3,7 @@ import SwiftUI
 import Combine
 import UIKit
 
-enum Tab: Int, CaseIterable { case home, search, library, settings }
+enum Tab: Int, CaseIterable { case home, search, library, server, settings }
 
 enum Route: Hashable {
     case channel(String, ChannelItem?)
@@ -156,6 +156,7 @@ final class AppModel: ObservableObject {
     let search: SearchService
     let updates: UpdateManager
     let router = Router()
+    let server = NavidromeStore()
     let resolver: StreamResolver
     let isDemo: Bool
 
@@ -193,8 +194,7 @@ final class AppModel: ObservableObject {
 
     func start() {
         guard !isDemo else { return }
-        downloads.sweepOrphans()
-        downloads.resumeQueued()
+        downloads.start()
         Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             await updates.checkIfDue()
@@ -209,8 +209,13 @@ final class AppModel: ObservableObject {
     func add(_ video: VideoItem) { add([video]) }
 
     func add(_ videos: [VideoItem], announce: Bool = true) {
-        let fresh = videos.filter { !library.contains($0.id) }
-        let ids = library.insert(videos)
+        let eligible = videos.filter(\.canDownload)
+        guard !eligible.isEmpty else {
+            if announce { router.show(videos.contains(where: \.isLive) ? "Live streams can’t be saved" : "No downloadable tracks") }
+            return
+        }
+        let fresh = eligible.filter { !library.contains($0.id) }
+        let ids = library.insert(eligible)
         downloads.enqueue(ids)
         if announce {
             if videos.count == 1 {
@@ -253,7 +258,7 @@ final class AppModel: ObservableObject {
         pendingIds = []
         guard !ids.isEmpty else { return }
         for id in ids {
-            downloads.cancel(id)
+            downloads.cancel(id, discard: true)
             if let f = library.track(id)?.fileName { try? FileManager.default.removeItem(at: Paths.audioFile(f)) }
             try? FileManager.default.removeItem(at: Paths.artworkFile(id))
             Task { await resolver.invalidate(id) }
@@ -264,8 +269,10 @@ final class AppModel: ObservableObject {
 
     func retry(_ id: String) {
         library.update(id) { $0.downloadState = .queued; $0.errorMessage = nil; $0.progress = 0 }
-        Task { await resolver.invalidate(id) }
-        downloads.enqueue([id])
+        Task {
+            await resolver.invalidate(id)
+            downloads.enqueue([id])
+        }
     }
 
     func cancelDownload(_ id: String) {
@@ -275,7 +282,7 @@ final class AppModel: ObservableObject {
 
     /// Deletes the audio but keeps the track (it can be streamed or downloaded again).
     func clearDownload(_ id: String) {
-        downloads.cancel(id)
+        downloads.cancel(id, discard: true)
         if let f = library.track(id)?.fileName { try? FileManager.default.removeItem(at: Paths.audioFile(f)) }
         library.update(id) { $0.downloadState = .paused; $0.fileName = nil; $0.fileSizeBytes = 0; $0.progress = 0 }
     }
@@ -302,7 +309,7 @@ final class AppModel: ObservableObject {
     /// A video played without adding it: streamed, not downloaded.
     func transientTrack(_ v: VideoItem) -> Track {
         library.track(v.id) ?? Track(id: v.id, title: v.title, channelName: v.channelName, channelId: v.channelId, durationSec: v.durationSec,
-                                     thumbnailUrl: v.thumbnailUrl ?? YouTubeLinks.videoThumbnail(v.id), addedAt: nowMs(), downloadState: .paused)
+                                     thumbnailUrl: v.artworkURL, addedAt: nowMs(), downloadState: .paused)
     }
 
     func play(_ videos: [VideoItem], start: Int = 0) {
@@ -379,8 +386,8 @@ final class AppModel: ObservableObject {
     /// Opens a YouTube, Spotify, SoundCloud or Pandora link (or several YouTube links). Returns false if [text] holds none.
     @discardableResult
     func openLink(_ text: String) -> Bool {
-        let hasMusic = MusicLinks.find(text) != nil
         let collection = YouTubeLinks.collection(text)
+        let hasMusic = collection == nil && MusicLinks.find(text) != nil
         let single = YouTubeLinks.parse(text)
         guard hasMusic || collection != nil || single != nil else { return false }
         sharedLinkTask?.cancel()
@@ -393,7 +400,7 @@ final class AppModel: ObservableObject {
                     let r = try await self.search.resolveMusicLink(text) { done, total in
                         Task { @MainActor in
                             if case .music = self.sharedLink { return }
-                            self.sharedLink = .progress("Finding songs on YouTube", done, total)
+                            self.sharedLink = .progress("Finding songs", done, total)
                         }
                     }
                     guard !Task.isCancelled else { return }
@@ -455,8 +462,10 @@ final class AppModel: ObservableObject {
 
     func sharePlaylist(_ name: String, _ tracks: [Track]) {
         guard !tracks.isEmpty else { router.show("This playlist is empty"); return }
-        let ids = tracks.prefix(YouTubeLinks.watchVideosMax).map(\.id)
-        share(["\(name)\n\(YouTubeLinks.watchVideosUrl(Array(ids)))"])
+        let ids = tracks.filter { $0.asVideo.publicURL != nil }.map(\.id)
+        guard !ids.isEmpty else { router.show("Server songs have no public links"); return }
+        let links = YouTubeLinks.playlistURLs(ids)
+        share([([name, plural(ids.count, "track")] + links).joined(separator: "\n")])
     }
 
     func shareAudioFile(_ t: Track) {

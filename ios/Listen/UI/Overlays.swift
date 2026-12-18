@@ -241,8 +241,10 @@ struct VideoActionsSheet: View {
             if let cid = video.channelId {
                 SheetAction(.person, "Open channel") { closeThen(router) { router.push(.channel(cid, nil)) } }
             }
-            SheetAction(.link, "Copy link") { closeThen(router) { app.copyLink(video.url) } }
-            SheetAction(.share, "Share") { closeThen(router) { app.shareLink(video.title, video.url) } }
+            if let url = video.publicURL {
+                SheetAction(.link, "Copy link") { closeThen(router) { app.copyLink(url) } }
+                SheetAction(.share, "Share") { closeThen(router) { app.shareLink(video.title, url) } }
+            }
             Spacer().frame(height: 10)
         }
     }
@@ -277,8 +279,15 @@ struct TrackActionsSheet: View {
             if let cid = t.channelId {
                 SheetAction(.person, "Open channel") { closeThen(router) { router.push(.channel(cid, nil)) } }
             }
-            SheetAction(.link, "Copy link") { closeThen(router) { app.copyLink(t.asVideo.url) } }
-            SheetAction(.share, "Share link") { closeThen(router) { app.shareLink(t.title, t.asVideo.url) } }
+            if let url = t.asVideo.publicURL {
+                SheetAction(.link, "Copy link") { closeThen(router) { app.copyLink(url) } }
+                SheetAction(.share, "Share link") { closeThen(router) { app.shareLink(t.title, url) } }
+            }
+            if saved && (t.downloadState == .paused || t.downloadState == .failed) {
+                SheetAction(.download, t.downloadState == .failed ? "Retry download" : "Download") {
+                    closeThen(router) { app.retry(t.id) }
+                }
+            }
             if t.isDownloaded {
                 SheetAction(.note, "Share audio file") { closeThen(router) { app.shareAudioFile(t) } }
             }
@@ -424,7 +433,9 @@ struct PlaylistActionsSheet: View {
         let p = library.playlist(playlist.id) ?? playlist
         VStack(spacing: 0) {
             SectionHeader(title: p.name)
-            SheetAction(.share, "Share playlist") { closeThen(router) { app.sharePlaylist(p.name, library.tracks(in: p)) } }
+            if library.tracks(in: p).contains(where: { $0.asVideo.publicURL != nil }) {
+                SheetAction(.share, "Share playlist") { closeThen(router) { app.sharePlaylist(p.name, library.tracks(in: p)) } }
+            }
             SheetAction(.rename, "Rename") {
                 router.present(.name(title: "Rename playlist", initial: p.name, placeholder: "Name", confirm: "Rename") { library.renamePlaylist(p.id, $0) })
             }
@@ -611,7 +622,7 @@ private struct ModalCard: View {
             rows.append(("Added", f.string(from: Date(timeIntervalSince1970: Double(t.addedAt) / 1000))))
         }
         rows.append(("Plays", "\(t.playCount)"))
-        rows.append(("Video id", t.id))
+        rows.append(("Track ID", t.id))
         return rows
     }
 }

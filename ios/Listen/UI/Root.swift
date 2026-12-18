@@ -22,6 +22,7 @@ enum Dock {
 struct RootView: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var router: Router
+    @EnvironmentObject var server: NavidromeStore
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var settings: SettingsStore
     @EnvironmentObject var theme: Theme
@@ -37,9 +38,10 @@ struct RootView: View {
             let dockHeight = Dock.navHeight + Dock.bottomGap(safeBottom) + (hasMini ? Dock.miniHeight + Dock.gap : 0)
             ZStack(alignment: .bottom) {
                 theme.colors.bg.ignoresSafeArea()
+                WallpaperBackground()
                 ZStack {
                     ForEach(Tab.allCases, id: \.self) { t in
-                        if visited.contains(t) {
+                        if visited.contains(t) && (t != .server || server.connected) {
                             TabStack(tab: t)
                                 .opacity(router.tab == t ? 1 : 0)
                                 .allowsHitTesting(router.tab == t)
@@ -72,12 +74,20 @@ struct RootView: View {
         }
         .onChange(of: settings.value) { _ in applyTheme() }
         .onChange(of: colorScheme) { _ in applyTheme() }
+        .onChange(of: server.connected) { connected in
+            if !connected {
+                router.stacks[.server] = nil
+                visited.remove(.server)
+                if router.tab == .server { router.select(.home) }
+            }
+        }
         .onChange(of: router.tab) { t in visited.insert(t) }
         .onChange(of: router.playerExpanded) { _ in updateClock() }
         .onChange(of: player.current?.id) { _ in updateClock() }
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .active:
+                app.downloads.foreground()
                 updateClock()
                 checkPasteboard()
             case .background:
@@ -149,7 +159,7 @@ private struct TabStack: View {
                 ForEach(Array(stack.enumerated()), id: \.element.key) { i, route in
                     let top = i == stack.count - 1
                     destination(route)
-                        .background(theme.colors.bg.ignoresSafeArea())
+                        .background(ZStack { theme.colors.bg.ignoresSafeArea(); WallpaperBackground() })
                         .opacity(top || (i == stack.count - 2 && dragX > 0) ? 1 : 0)
                         .offset(x: top ? dragX : 0)
                         .allowsHitTesting(top)
@@ -169,6 +179,7 @@ private struct TabStack: View {
         case .home: HomeScreen()
         case .search: SearchScreen()
         case .library: LibraryScreen()
+        case .server: NavidromeScreen()
         case .settings: SettingsScreen()
         }
     }
@@ -219,7 +230,13 @@ private struct DockView: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 // Content fades into the page colour behind the dock, in dither.
-                DitherFade(color: c.bgRGB, solidEdge: .bottom, cell: 2).frame(height: 28)
+                ZStack {
+                    LinearGradient(colors: [c.bg.opacity(0), c.bg], startPoint: .top, endPoint: .bottom)
+                    if theme.ditherAccents > 0 {
+                        DitherFade(color: c.bgRGB, solidEdge: .bottom, cell: 2).opacity(theme.ditherAccents)
+                    }
+                }
+                .frame(height: 28).allowsHitTesting(false)
                 VStack(spacing: Dock.gap) {
                     if let t = player.current {
                         MiniPlayer(track: t)
@@ -246,6 +263,7 @@ struct FloatingNav: View {
     let width: CGFloat
     @EnvironmentObject var router: Router
     @EnvironmentObject var theme: Theme
+    @EnvironmentObject var server: NavidromeStore
     @State var pop: [Tab: Double] = [:]
 
     private let disc: CGFloat = 48
@@ -257,6 +275,7 @@ struct FloatingNav: View {
         case .home: return "Home"
         case .search: return "Search"
         case .library: return "Library"
+        case .server: return "Navidrome"
         case .settings: return "Settings"
         }
     }
@@ -266,6 +285,7 @@ struct FloatingNav: View {
         case .home: return on ? .homeFill : .home
         case .search: return .search
         case .library: return on ? .libraryFill : .library
+        case .server: return .server
         case .settings: return on ? .settingsFill : .settings
         }
     }
@@ -277,7 +297,7 @@ struct FloatingNav: View {
 
     var body: some View {
         let c = theme.colors
-        let tabs = Tab.allCases
+        let tabs = Tab.allCases.filter { $0 != .server || server.connected }
         let sel = router.tab
         let inner = width - rim * 2
         let wanted = labelWidth(sel) + 18
@@ -303,6 +323,7 @@ struct FloatingNav: View {
                         pop[t] = 0
                         withAnimation(Motion.springy) { pop[t] = 1 }
                     }
+                    if t == .server && on { server.browser.popToRoot() }
                     router.select(t)
                 } label: {
                     HStack(spacing: 0) {
