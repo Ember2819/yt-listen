@@ -385,7 +385,7 @@ struct LargeTitle<Trailing: View>: View {
                 if let o = overline { Overline(o, color: c.accent) }
                 Text(title).style(.display).foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
-                if let s = subline { Overline(s) }
+                if let s = subline { Overline(s).minimumScaleFactor(0.8) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing()

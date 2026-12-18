@@ -451,6 +451,7 @@ private struct SpectrumTrace: View {
     let live: Bool
     @EnvironmentObject var theme: Theme
     @EnvironmentObject var player: PlayerEngine
+    @EnvironmentObject var app: AppModel
 
     var body: some View {
         let tint = theme.colors.accent
@@ -459,36 +460,42 @@ private struct SpectrumTrace: View {
         let bus = player.spectrum
         let dots = accents > 0 ? DitherCache.image("spectrum", cols: 240, rows: 32, cell: 2,
                                                   color: theme.colors.accentRGB) { _, _ in 0.25 } : nil
-        TimelineView(.animation(minimumInterval: light ? 1.0 / 20 : 1.0 / 30, paused: !live)) { time in
-            Canvas { context, size in
-                guard live else { return }
-                levels.update(bus, live: true, now: time.date.timeIntervalSinceReferenceDate)
-                let dx = size.width / CGFloat(SpectrumBus.bandCount - 1)
-                for line in (0...(light ? 3 : 6)).reversed() {
-                    let values = line == 0 ? levels.bands : levels.trails[line - 1]
-                    let presence = min(1, Double(values.max() ?? 0) * 4)
-                    if presence < 0.005 { continue }
-                    let base = size.height * (0.68 + CGFloat(line) * 0.032)
-                    let gain = size.height * 0.61 * (1 - CGFloat(line) * 0.07)
-                    var path = Path()
-                    var y = base - CGFloat(values[0]) * gain
-                    path.move(to: CGPoint(x: 0, y: y))
-                    for i in 1..<values.count {
-                        let next = base - CGFloat(values[i]) * gain
-                        path.addQuadCurve(to: CGPoint(x: (CGFloat(i) - 0.5) * dx, y: (y + next) / 2),
-                                          control: CGPoint(x: CGFloat(i - 1) * dx, y: y))
-                        y = next
-                    }
-                    path.addLine(to: CGPoint(x: size.width, y: y))
-                    let opacity = presence * (line == 0 ? 0.85 : 0.44 - Double(line) * 0.057)
-                    context.stroke(path, with: .color(tint.opacity(opacity)), lineWidth: line == 0 ? 1.5 : 0.85)
-                    if line == 0, let dots = dots {
-                        path.addLine(to: CGPoint(x: size.width, y: base))
-                        path.addLine(to: CGPoint(x: 0, y: base))
-                        path.closeSubpath()
-                        context.clip(to: path)
-                        context.opacity = 0.32 * presence * accents
-                        context.draw(Image(uiImage: dots).interpolation(.none), in: CGRect(origin: .zero, size: size))
+        if live {
+            TimelineView(.animation(minimumInterval: light ? 1.0 / 20 : 1.0 / 30, paused: false)) { time in
+                // Sample on the UI thread. A deferred Canvas draw must never mutate the shared levels.
+                let now = time.date.timeIntervalSinceReferenceDate
+                let _ = app.isDemo ? DemoData.sampleSpectrum(bus, now: now) : ()
+                let _ = levels.update(bus, live: true, now: now)
+                let bands = levels.bands
+                let trails = levels.trails
+                Canvas { context, size in
+                    let dx = size.width / CGFloat(SpectrumBus.bandCount - 1)
+                    for line in (0...(light ? 3 : 6)).reversed() {
+                        let values = line == 0 ? bands : trails[line - 1]
+                        let presence = min(1, Double(values.max() ?? 0) * 4)
+                        if presence < 0.005 { continue }
+                        let base = size.height * (0.68 + CGFloat(line) * 0.032)
+                        let gain = size.height * 0.61 * (1 - CGFloat(line) * 0.07)
+                        var path = Path()
+                        var y = base - CGFloat(values[0]) * gain
+                        path.move(to: CGPoint(x: 0, y: y))
+                        for i in 1..<values.count {
+                            let next = base - CGFloat(values[i]) * gain
+                            path.addQuadCurve(to: CGPoint(x: (CGFloat(i) - 0.5) * dx, y: (y + next) / 2),
+                                              control: CGPoint(x: CGFloat(i - 1) * dx, y: y))
+                            y = next
+                        }
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                        let opacity = presence * (line == 0 ? 0.85 : 0.44 - Double(line) * 0.057)
+                        context.stroke(path, with: .color(tint.opacity(opacity)), lineWidth: line == 0 ? 1.5 : 0.85)
+                        if line == 0, let dots = dots {
+                            path.addLine(to: CGPoint(x: size.width, y: base))
+                            path.addLine(to: CGPoint(x: 0, y: base))
+                            path.closeSubpath()
+                            context.clip(to: path)
+                            context.opacity = 0.32 * presence * accents
+                            context.draw(Image(uiImage: dots).interpolation(.none), in: CGRect(origin: .zero, size: size))
+                        }
                     }
                 }
             }
@@ -512,7 +519,7 @@ private struct TitleBlock: View {
                 if !track.isDownloaded {
                     Overline(saved ? "Streaming \u{00B7} \(Fmt.downloadStatus(track))" : "Streaming", color: c.accent).padding(.bottom, 4)
                 }
-                Text(track.title).style(.headline).foregroundColor(c.text).lineLimit(1)
+                Text(track.title).style(.headline).foregroundColor(c.text).lineLimit(2).minimumScaleFactor(0.9)
                 Button {
                     guard let cid = track.channelId else { return }
                     withAnimation(Motion.sheet) { router.playerExpanded = false }

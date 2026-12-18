@@ -143,7 +143,6 @@ enum DemoData {
         let done = lib.tracks.filter { $0.downloadState == .done }.sorted { $0.addedAt > $1.addedAt }
         let queue = [done.first { $0.id == "dmNightDrv1" }].compactMap { $0 } + done.filter { $0.id != "dmNightDrv1" }.prefix(4)
         app.player.showDemo(Array(queue), index: 0, positionMs: 1_622_000, playing: true)
-        startFakeSpectrum(app.player.spectrum)
     }
 
     static func channel(_ id: String) -> ChannelDetails? {
@@ -196,29 +195,21 @@ enum DemoData {
         }
     }
 
-    private static var spectrumTimer: Timer?
-
-    /// Music-like levels with a beat, so the visualizer moves in the simulator.
-    private static func startFakeSpectrum(_ bus: SpectrumBus) {
-        spectrumTimer?.invalidate()
-        let start = Date()
-        var lastBeat = -1
-        spectrumTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
-            guard bus.analyze else { return }
-            let t = Date().timeIntervalSince(start)
-            let beatIndex = Int(t / 0.5)
-            let beat = beatIndex != lastBeat
-            lastBeat = beatIndex
-            let since = t - Double(beatIndex) * 0.5
-            let kick = Float(exp(-since * 7))
-            var bands = [Float](repeating: 0, count: SpectrumBus.bandCount)
-            for i in 0..<bands.count {
-                let x = Float(i) / Float(bands.count)
-                let base = 0.55 * (1 - x) + 0.12
-                let wobble = 0.18 * Float(sin(t * 2.3 + Double(i) * 0.45)) + 0.1 * Float(sin(t * 5.1 + Double(i) * 1.3))
-                bands[i] = max(0, min(1, base + wobble + kick * (1 - x) * 0.5))
-            }
-            bus.publish(bands: bands, level: 0.4 + kick * 0.3, beatNow: beat)
+    /// The offline demo has no audio tap. Generate a sample only when a visible
+    /// spectrum actually asks for a frame, at the selected display rate.
+    static func sampleSpectrum(_ bus: SpectrumBus, now: Double) {
+        let t = now.truncatingRemainder(dividingBy: 60)
+        let beatIndex = Int(t / 0.5)
+        let beat = t - Double(beatIndex) * 0.5 < 0.04
+        let since = t - Double(beatIndex) * 0.5
+        let kick = Float(exp(-since * 7))
+        var bands = [Float](repeating: 0, count: SpectrumBus.bandCount)
+        for i in 0..<bands.count {
+            let x = Float(i) / Float(bands.count)
+            let base = 0.55 * (1 - x) + 0.12
+            let wobble = 0.18 * Float(sin(t * 2.3 + Double(i) * 0.45)) + 0.1 * Float(sin(t * 5.1 + Double(i) * 1.3))
+            bands[i] = max(0, min(1, base + wobble + kick * (1 - x) * 0.5))
         }
+        bus.publish(bands: bands, level: 0.4 + kick * 0.3, beatNow: beat)
     }
 }

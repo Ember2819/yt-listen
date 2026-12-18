@@ -233,7 +233,7 @@ struct HomeScreen: View {
         var parts = [Self.headerDate.string(from: Date())]
         if trackCount > 0 { parts.append(plural(trackCount, "track")) }
         if model.storageBytes > 0 { parts.append(Fmt.bytes(model.storageBytes)) }
-        return LargeTitle(title: greeting(), overline: "Listen", subline: parts.joined(separator: "  \u{00B7}  ")) {
+        return LargeTitle(title: greeting(), overline: "Listen", subline: parts.joined(separator: " \u{00B7} ")) {
             StatsButton { router.push(.stats) }
         }
     }
