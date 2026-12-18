@@ -103,7 +103,7 @@ struct SettingsScreen: View {
                         }
 
                         SettingsGroup(title: "About") {
-                            ValueRow(title: "Listen", detail: "No account, no API keys. Audio stays on this device.", trailing: updates.currentVersion)
+                            ValueRow(title: "Listen", detail: "YouTube, SoundCloud and your own music server.", trailing: updates.currentVersion)
                             ValueRow(title: "Typefaces", detail: "Geist and Geist Mono, SIL Open Font License 1.1") {
                                 router.present(.confirm(title: "Typefaces",
                                                         message: "Geist and Geist Mono are \u{00A9} Vercel, licensed under the SIL Open Font License, Version 1.1. The fonts may be used, studied, modified and redistributed freely, as long as they are not sold by themselves.",

@@ -151,6 +151,17 @@ final class AudioDownloadTests: XCTestCase {
         XCTAssertEqual(first.calls, [.best, .dataSaver])
     }
 
+    func testShareInboxKeepsSeparateArrivalsAndConsumesEachOnlyOnce() throws {
+        let inbox = ShareInbox(directory: file)
+        XCTAssertNil(inbox.take())
+        XCTAssertThrowsError(try inbox.send(""))
+        XCTAssertThrowsError(try inbox.send(String(repeating: "x", count: 131_073)))
+        let texts = ["Shared playlist\nhttps://youtu.be/abcdefghijk", "https://soundcloud.com/band/song"]
+        for text in texts { try inbox.send(text) }
+        XCTAssertEqual(Set([inbox.take(), inbox.take()].compactMap { $0 }), Set(texts))
+        XCTAssertNil(inbox.take())
+    }
+
     func testMixedPlaylistRoundTripAndPrivateIDs() {
         let videos = (0..<53).map { String(format: "video%06d", $0) }
         let ids = ["sc.band.song"] + videos + ["sc.band.other", "nd.private", "sc.band.song"]

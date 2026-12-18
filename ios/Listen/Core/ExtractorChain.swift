@@ -75,7 +75,7 @@ actor StreamResolver {
 
     /// A resolved URL isn't a success until its audio is saved. Exclude the client that
     /// actually served the rejection, never a newly resolved (and possibly good) URL.
-    func downloading<T>(_ id: String, quality: AudioQuality, _ save: (ResolvedStream) async throws -> T) async throws -> (ResolvedStream, T) {
+    func downloading<T>(_ id: String, quality: AudioQuality, _ save: @Sendable (ResolvedStream) async throws -> T) async throws -> (ResolvedStream, T) {
         var rejected = Set<String>()
         var lastRejection: Error?
         let youtube = YouTubeLinks.isVideoId(id)

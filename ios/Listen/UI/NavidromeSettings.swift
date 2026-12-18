@@ -20,13 +20,13 @@ struct NavidromeSettings: View {
                 ValueRow(title: "Disconnect", detail: "Signs out of the server. Songs you added to your library stay.") { confirmDisconnect(s) }
             } else {
                 ValueRow(title: "Connect a server",
-                         detail: "Stream your own music from Navidrome or any Subsonic server, with nothing stored on this phone.",
+                         detail: "Stream or download songs from a Navidrome or Subsonic server.",
                          trailing: expanded ? "\u{2212}" : "\u{203A}") {
                     withAnimation(Motion.snappy) { expanded.toggle() }
                 }
                 if expanded {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Your password is never saved, only a token made from it, kept in this phone\u{2019}s keychain.")
+                        Text("Listen keeps your sign-in on this device. Use HTTPS outside a trusted local network.")
                             .style(.small).foregroundColor(theme.colors.textTertiary).fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, 6)
                         NavidromeConnectForm { _ in withAnimation(Motion.snappy) { expanded = false } }
@@ -40,7 +40,7 @@ struct NavidromeSettings: View {
 
     @MainActor private func confirmDisconnect(_ s: NavidromeServer) {
         router.present(.confirm(title: "Disconnect from \(s.name)?",
-                                message: "Songs from the server in your library stay, and play again once you sign back in.",
+                                message: "Downloads stay playable. Sign back in to stream other server songs.",
                                 confirm: "Disconnect", danger: true) {
             Task { await server.disconnect(); router.show("Disconnected") }
         })

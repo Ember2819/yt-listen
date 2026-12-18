@@ -35,7 +35,7 @@ private struct NavidromeSignIn: View {
             VStack(alignment: .leading, spacing: 0) {
                 LargeTitle(title: "Navidrome")
                 EmptyState(title: "Connect your server",
-                           message: "Stream your own music from Navidrome or any Subsonic server. Songs play straight from it, with nothing stored on this phone. Your password is never saved, only a token made from it.",
+                           message: "Stream your own music or download it for offline listening. Listen keeps your sign-in on this device.",
                            seed: "server")
                     .padding(.top, 8)
                 NavidromeConnectForm()

@@ -23,6 +23,9 @@ targets:
   Listen:
     type: application
     platform: iOS
+    dependencies:
+      - target: ListenShare
+        embed: true
     sources:
       - path: Listen
         excludes:
@@ -66,3 +69,31 @@ targets:
           - CFBundleURLName: dev.ytlisten
             CFBundleURLSchemes: [listen, ytlisten]
         LSApplicationQueriesSchemes: [apple-magnifier]
+  ListenShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ListenShare/ShareViewController.swift
+      - path: Listen/Core/ShareInbox.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ytlisten.share
+        PRODUCT_NAME: ListenShare
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Manual
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: ListenShare/Info.plist
+    info:
+      path: ListenShare/Info.plist
+      properties:
+        CFBundleDisplayName: Listen
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 50

@@ -3,3 +3,4 @@ build/
 Listen.xcodeproj/
 Listen/Info.plist
 *.ipa
+ListenShare/Info.plist

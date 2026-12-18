@@ -57,6 +57,9 @@ jobs:
       - name: Package IPA
         run: |
           APP=build/Build/Products/Release-iphoneos/Listen.app
+          EXT="$APP/PlugIns/ListenShare.appex"
+          ldid -SListenShare/ListenShare.entitlements "$EXT/ListenShare"
+          test "$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$EXT/Info.plist")" = "15.0"
           ldid -SListen/Listen.entitlements "$APP/Listen"
           VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist")
           rm -rf dist && mkdir -p dist/Payload

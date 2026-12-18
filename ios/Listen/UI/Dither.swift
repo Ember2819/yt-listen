@@ -178,11 +178,11 @@ struct DitherShelf<Content: View>: View {
 
     private final class Extent { var width: CGFloat = 0; var minX: CGFloat = 0; var maxX: CGFloat = 0 }
     private struct WidthKey: PreferenceKey {
-        static var defaultValue: CGFloat = 0
+        static var defaultValue: CGFloat { 0 }
         static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
     }
     private struct FrameKey: PreferenceKey {
-        static var defaultValue: CGRect = .zero
+        static var defaultValue: CGRect { .zero }
         static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
     }
 

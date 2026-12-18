@@ -70,6 +70,7 @@ struct RootView: View {
         .onAppear {
             applyTheme()
             app.start()
+            _ = openSharedLink()
             updateClock()
         }
         .onChange(of: settings.value) { _ in applyTheme() }
@@ -82,6 +83,11 @@ struct RootView: View {
             }
         }
         .onChange(of: router.tab) { t in visited.insert(t) }
+        .onChange(of: router.sheet?.id) { id in
+            if id == nil && !app.isDemo {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { _ = openSharedLink() }
+            }
+        }
         .onChange(of: router.playerExpanded) { _ in updateClock() }
         .onChange(of: player.current?.id) { _ in updateClock() }
         .onChange(of: scenePhase) { phase in
@@ -89,7 +95,7 @@ struct RootView: View {
             case .active:
                 app.downloads.foreground()
                 updateClock()
-                checkPasteboard()
+                if !openSharedLink() { checkPasteboard() }
             case .background:
                 player.setClockRate(.off)
                 player.spectrum.analyze = false
@@ -117,6 +123,12 @@ struct RootView: View {
         guard scenePhase != .background else { player.setClockRate(.off); return }
         if player.current == nil { player.setClockRate(.off) }
         else { player.setClockRate(router.playerExpanded ? .fast : .slow) }
+    }
+
+    private func openSharedLink() -> Bool {
+        guard !app.isDemo, router.sheet == nil, router.modal == nil, let text = ShareInbox.shared?.take() else { return false }
+        if !app.openLink(text) { router.show("Share a YouTube, SoundCloud, Spotify or Pandora link") }
+        return true
     }
 
     /// A copied link is offered once; reading the clipboard waits for the tap, so iOS shows no paste notice before that.

@@ -43,7 +43,7 @@ struct AudioDownload {
     }
 
     func download(_ stream: ResolvedStream, to file: URL, wifiOnly: Bool,
-                  progress: (Double) async -> Void = { _ in }) async throws -> Int64 {
+                  progress: @Sendable (Double) async -> Void = { _ in }) async throws -> Int64 {
         guard let url = URL(string: stream.url), let host = url.host?.lowercased(),
               ["http", "https"].contains(url.scheme) else { throw HttpError.badUrl("audio") }
         let meta = Self.metadata(file)
