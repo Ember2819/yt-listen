@@ -27,6 +27,7 @@ targets:
       - target: ListenShare
         embed: true
     sources:
+      - path: Tests/Simulator/CheckDownload.swift
       - path: Listen
         excludes:
           - "Info.plist"

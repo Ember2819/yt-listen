@@ -173,7 +173,9 @@ enum DemoData {
                 default: s.themeMode = .dark
                 }
                 if let p = value("-demoPalette"), let pal = ColorPalette(rawValue: p.uppercased()) { s.palette = pal }
-                s.lightEffects = false
+                s.lightEffects = args.contains("-demoLightEffects")
+                s.ditherAccents = args.contains("-demoAccents")
+                s.wallpaperStyle = value("-demoWallpaper").flatMap { WallpaperStyle(rawValue: $0.uppercased()) } ?? .none
             }
         }
         let r = app.router

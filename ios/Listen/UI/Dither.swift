@@ -28,7 +28,12 @@ enum Bayer {
 }
 
 enum DitherCache {
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let images = NSCache<NSString, UIImage>()
+        images.totalCostLimit = 6 * 1024 * 1024
+        images.countLimit = 80
+        return images
+    }()
 
     /// Renders a cells-wide × cells-high bitmap where each cell is `cell` points, filled with [color] where
     /// `density(x, y)` (0...1) beats the Bayer threshold. Cached by [key].
@@ -51,7 +56,7 @@ enum DitherCache {
             // One bitmap pixel per cell; drawn with interpolation off so cells stay crisp.
             return UIImage(cgImage: cg, scale: 1 / cell, orientation: .up)
         }
-        if let i = img { cache.setObject(i, forKey: k) }
+        if let i = img { cache.setObject(i, forKey: k, cost: cols * rows * 4) }
         return img
     }
 
@@ -59,7 +64,7 @@ enum DitherCache {
     static func imageRGB(_ key: String, cols: Int, rows: Int, cell: CGFloat, colorAt: (Int, Int) -> UInt32?) -> UIImage? {
         let k = "\(key)|\(cols)x\(rows)|\(cell)" as NSString
         if let c = cache.object(forKey: k) { return c }
-        guard cols > 0, rows > 0 else { return nil }
+        guard cols > 0, rows > 0, cols * rows < 400_000 else { return nil }
         var px = [UInt32](repeating: 0, count: cols * rows)
         for y in 0..<rows { for x in 0..<cols {
             if let c = colorAt(x, y) {
@@ -73,7 +78,7 @@ enum DitherCache {
                   let cg = ctx.makeImage() else { return nil }
             return UIImage(cgImage: cg, scale: 1 / cell, orientation: .up)
         }
-        if let i = img { cache.setObject(i, forKey: k) }
+        if let i = img { cache.setObject(i, forKey: k, cost: cols * rows * 4) }
         return img
     }
 }

@@ -194,6 +194,12 @@ final class AppModel: ObservableObject {
 
     func start() {
         guard !isDemo else { return }
+        #if targetEnvironment(simulator)
+        if let port = Int(ProcessInfo.processInfo.environment["LISTEN_VERIFY_DOWNLOAD"] ?? "") {
+            Task { await CheckDownload.run(self, port: port) }
+            return
+        }
+        #endif
         downloads.start()
         Task {
             try? await Task.sleep(nanoseconds: 4_000_000_000)

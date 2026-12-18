@@ -67,7 +67,8 @@ jobs:
           (cd dist && zip -qry "Listen-$VERSION.ipa" Payload && rm -rf Payload)
           ls -la dist
           test "$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$APP/Info.plist")" = "15.0"
-          lipo -verify_arch arm64 "$APP/Listen"
+          lipo "$APP/Listen" -verify_arch arm64
+          lipo "$EXT/ListenShare" -verify_arch arm64
 
       - uses: actions/upload-artifact@v4
         with:
@@ -83,7 +84,7 @@ jobs:
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee build-sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | head -100
 
-      - name: Screenshots
+      - name: Simulator download and screenshots
         run: |
           set -x
           APP=build/Build/Products/Release-iphonesimulator/Listen.app
@@ -93,6 +94,9 @@ jobs:
           xcrun simctl boot "$DEV"
           xcrun simctl bootstatus "$DEV" -b
           xcrun simctl status_bar "$DEV" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+          xcrun simctl install "$DEV" "$APP"
+          python3 Tests/Simulator/check_download.py "$DEV"
+          xcrun simctl uninstall "$DEV" dev.ytlisten
           xcrun simctl install "$DEV" "$APP"
           mkdir -p shots
           shoot() {
@@ -116,6 +120,8 @@ jobs:
           shoot 11-home-light -demoTheme light
           shoot 12-now-playing-light -demoTheme light -demoScreen nowplaying
           shoot 13-settings-plum -demoTheme dark -demoPalette plum -demoScreen settings
+          shoot 14-home-wallpaper -demoTheme dark -demoPalette cobalt -demoAccents -demoWallpaper tide
+          shoot 15-light-effects -demoTheme dark -demoLightEffects -demoScreen nowplaying
           xcrun simctl spawn "$DEV" log show --last 3m --predicate 'process == "Listen"' --style compact > shots/app-log.txt 2>&1 || true
           ls -la shots
 
