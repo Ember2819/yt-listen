@@ -29,13 +29,14 @@ struct RootView: View {
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.scenePhase) var scenePhase
     @State var visited: Set<Tab> = [.home]
+    @State private var keyboardVisible = false
     @State var lastPasteboard = UIPasteboard.general.changeCount
 
     var body: some View {
         GeometryReader { geo in
-            let safeBottom = geo.safeAreaInsets.bottom
+            let safeBottom = keyboardVisible ? 0 : geo.safeAreaInsets.bottom
             let hasMini = player.current != nil
-            let dockHeight = Dock.navHeight + Dock.bottomGap(safeBottom) + (hasMini ? Dock.miniHeight + Dock.gap : 0)
+            let dockHeight = keyboardVisible ? 0 : Dock.navHeight + Dock.bottomGap(safeBottom) + (hasMini ? Dock.miniHeight + Dock.gap : 0)
             ZStack(alignment: .bottom) {
                 theme.colors.bg.ignoresSafeArea()
                 WallpaperBackground()
@@ -52,7 +53,9 @@ struct RootView: View {
                 .environment(\.dockInset, dockHeight + 20)
 
                 DockView(safeBottom: safeBottom)
-                    .opacity(router.playerExpanded ? 0 : 1)
+                    .opacity(router.playerExpanded || keyboardVisible ? 0 : 1)
+                    .allowsHitTesting(!router.playerExpanded && !keyboardVisible)
+                    .accessibilityHidden(router.playerExpanded || keyboardVisible)
 
                 ToastHost(bottomInset: dockHeight + 8 - safeBottom)
 
@@ -64,8 +67,9 @@ struct RootView: View {
                 SheetHost().zIndex(3)
                 ModalHost().zIndex(4)
             }
-            .ignoresSafeArea(.keyboard)
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
         .preferredColorScheme(preferredScheme)
         .onAppear {
             applyTheme()

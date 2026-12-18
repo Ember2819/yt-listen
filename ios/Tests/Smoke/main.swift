@@ -36,7 +36,7 @@ if let flag = CommandLine.arguments.firstIndex(of: "--download") {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { AudioDownload.discard(file) }
         let (stream, size) = try await resolver.downloading(id, quality: .best) { stream in
-            try await AudioDownload(chunkSize: 256 * 1024).download(stream, to: file, wifiOnly: false)
+            try await AudioDownload().download(stream, to: file, wifiOnly: false)
         }
         let reader = try FileHandle(forReadingFrom: file)
         defer { try? reader.close() }

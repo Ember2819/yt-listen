@@ -3,6 +3,8 @@ import XCTest
 
 final class LinkTests: XCTestCase {
     func testYouTubeLinks() {
+        XCTAssertFalse(YouTubeLinks.isVideoId("abcdefghijk\n"))
+        XCTAssertFalse(SoundCloudID.isTrack("sc.band." + String(repeating: "x", count: 200)))
         XCTAssertEqual(YouTubeLinks.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1"), .video("dQw4w9WgXcQ"))
         XCTAssertEqual(YouTubeLinks.parse("look youtu.be/dQw4w9WgXcQ?si=x."), .video("dQw4w9WgXcQ"))
         XCTAssertEqual(YouTubeLinks.parse("https://youtube.com/shorts/dQw4w9WgXcQ"), .video("dQw4w9WgXcQ"))

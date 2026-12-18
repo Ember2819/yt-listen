@@ -28,12 +28,15 @@ ranges = []
 class Recording(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         match = re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
-        if self.path != "/recording" or not match:
+        if self.path not in ("/expired", "/recording") or not match:
             self.send_error(400)
             return
         start, end = map(int, match.groups())
         end = min(end, len(data) - 1)
-        ranges.append((start, end))
+        ranges.append((self.path, start, end))
+        if self.path == "/expired" and start > 0:
+            self.send_error(403)
+            return
         self.send_response(206)
         self.send_header("Content-Type", "audio/wav")
         self.send_header("Content-Length", str(end - start + 1))
@@ -61,8 +64,12 @@ with http.server.HTTPServer(("127.0.0.1", 0), Recording) as server:
         sys.exit("Simulator produced no download report")
     result = report.read_text()
     print(result)
-    if not result.startswith("PASS") or len(ranges) < 2:
+    if not result.startswith("PASS"):
         sys.exit("Simulator download failed")
+    rejected = [start for path, start, _ in ranges if path == "/expired"]
+    recovered = [start for path, start, _ in ranges if path == "/recording"]
+    if len(rejected) < 2 or len(recovered) < 2 or rejected[0] != 0 or rejected[1] <= 0 or recovered[0] != 0:
+        sys.exit(f"Expected a mid-transfer rejection and a clean restart, got {ranges}")
     if (folder / "Audio/testaudio01.wav").read_bytes() != data:
         sys.exit("Saved audio differs from the served recording")
     simctl("terminate", device, bundle)

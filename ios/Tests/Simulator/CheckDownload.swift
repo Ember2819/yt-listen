@@ -6,11 +6,11 @@ import Foundation
 /// persistence and iOS audio reader with a locally generated recording. No public API needed.
 enum CheckDownload {
     private final class Source: StreamBackend {
-        let name = "Fixture"
+        let name: String
         let port: Int
-        init(port: Int) { self.port = port }
+        init(_ name: String, port: Int) { self.name = name; self.port = port }
         func resolve(_ videoId: String, quality: AudioQuality) async throws -> ResolvedStream {
-            ResolvedStream(url: "http://127.0.0.1:\(port)/recording", mimeType: "audio/wav",
+            ResolvedStream(url: "http://127.0.0.1:\(port)/\(name)", mimeType: "audio/wav",
                            ext: "wav", bitrate: 1_411_200, contentLength: -1, headers: [:],
                            source: name, backend: name)
         }
@@ -22,9 +22,10 @@ enum CheckDownload {
         do {
             guard app.library.tracks.isEmpty else { throw AppError("Expected an empty simulator library") }
             let id = "testaudio01"
-            let source = Source(port: port)
-            let manager = DownloadManager(library: app.library, resolver: StreamResolver(backends: [source], quality: { .best }),
-                                          settings: app.settings)
+            // The first source serves the beginning of the song, then rejects the next range.
+            let sources = [Source("expired", port: port), Source("recording", port: port)]
+            let resolver = StreamResolver(backends: sources, quality: { .best })
+            let manager = DownloadManager(library: app.library, resolver: resolver, settings: app.settings)
             manager.start()
             let item = VideoItem(id: id, title: "Test recording", channelName: "Listen", durationSec: 16, thumbnailUrl: "demo:test")
             manager.enqueue(app.library.insert([item]))
@@ -35,7 +36,7 @@ enum CheckDownload {
             withExtendedLifetime(manager) {}
             app.library.flush()
             guard let saved = LibraryStore().track(id), saved.isDownloaded, let name = saved.fileName,
-                  saved.fileSizeBytes > 2 * 1024 * 1024 else {
+                  saved.sourceUsed == "recording", saved.fileSizeBytes > 2 * 1024 * 1024 else {
                 throw AppError(app.library.track(id)?.errorMessage ?? "Download didn't finish")
             }
             let file = try AVAudioFile(forReading: Paths.audioFile(name))
@@ -45,7 +46,7 @@ enum CheckDownload {
             file.framePosition = file.length - 4096
             try file.read(into: buffer)
             guard buffer.frameLength == 4096 else { throw AppError("Couldn't decode the end of the track") }
-            result = "PASS \(saved.fileSizeBytes) bytes, 16 seconds, final 4096 frames decoded offline"
+            result = "PASS \(saved.fileSizeBytes) bytes, 16 seconds, final 4096 frames decoded offline after HTTP 403 recovery"
         } catch {
             result = "FAIL \(ErrorText.short(error))"
         }

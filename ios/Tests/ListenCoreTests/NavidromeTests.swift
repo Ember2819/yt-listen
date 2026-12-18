@@ -198,6 +198,7 @@ final class NavidromeTests: XCTestCase {
 
         let stream = try await client.stream("nd.s1", quality: .best)
         let q = query(URL(string: stream.url)!)
+        XCTAssertNil(q["expire"])
         XCTAssertEqual(q["format"], ["mp3"])
         XCTAssertEqual(q["maxBitRate"], ["320"])
         XCTAssertEqual(stream.ext, "mp3")
@@ -226,6 +227,12 @@ final class NavidromeTests: XCTestCase {
         let art = await client.artURL(artRef)
         XCTAssertEqual(art?.path, "/rest/getCoverArt")
 
+        _ = try await client.connect(url: other.url, user: other.user, password: "second")
+        let count = transport.urls.count
+        do { _ = try await client.stream("nd.s1", quality: .best, artwork: artRef); XCTFail("streamed on another server") }
+        catch { XCTAssertEqual(error as? NavidromeError, .serverChanged) }
+        await client.scrobble("nd.s1", artwork: artRef)
+        XCTAssertEqual(transport.urls.count, count)
         await client.disconnect()
         XCTAssertNil(vault.load())
         let signedOutArt = await client.artURL(artRef)

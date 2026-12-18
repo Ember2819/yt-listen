@@ -1,46 +1,58 @@
 # Listen for iOS
 
-A native SwiftUI port of the Android app, for iPhone and iPad on **iOS 15 or later** (iPhone 6s and up),
-installed as an `.ipa` with [TrollStore](https://github.com/opa334/TrollStore).
+Listen 1.7 runs on arm64 iPhones and iPads. The app and its share extension target **iOS 15.0**. That includes the iPhone 6s on iOS 15.8.8. The iOS code and build workflow live on `ios-port`.
 
-## Install
+## Install or update
 
-1. Download `Listen-<version>.ipa` from the iOS workflow's artifacts or a release.
-2. Open it with TrollStore (Share → TrollStore, or "+" → Install IPA File).
+1. Open a successful [iOS build on ios-port](https://github.com/Ember2819/yt-listen/actions/workflows/ios.yml?query=branch%3Aios-port) and download the **ipa** artifact. Extract the ZIP to get `Listen-1.7.0.ipa`.
+2. On a device with [TrollStore](https://github.com/opa334/TrollStore), open the IPA in TrollStore and choose **Install**. Install over the existing app to keep your library.
+3. For songs that failed on an older build, open **Library → Downloads → Failed → Retry all**. You can also retry an individual song in Search or from a shared link.
 
-Updates: Settings → Updates checks the configured GitHub repository for a release with an `.ipa`
-asset and hands it to TrollStore (`apple-magnifier://install?url=…`), which keeps your library.
+**Settings → Updates** checks GitHub releases for an IPA. A workflow artifact alone does not appear as an in-app update.
 
-## Layout
+## Listen and save
 
-| Folder | What |
-| --- | --- |
-| `Listen/Core` | Foundation-only extraction core: InnerTube (IOS / ANDROID_VR / VISIONOS player clients), Piped, Invidious, Spotify / SoundCloud / Pandora link matching, GitHub releases. Builds and tests on Linux. |
-| `Listen/Engine` | AVPlayer engine with an `MTAudioProcessingTap` (spectrum for the visualizer, loudness normalisation, skip silence), downloads in ranged chunks, JSON stores, image cache, demo data. |
-| `Listen/UI` | The SwiftUI screens, styled like the Android app: Geist type, slate palettes, Bayer dithering, expressive shapes, floating pill nav. |
+- Search YouTube for videos and channels. Tap a result to play, or use **+** to save it. Follow channels and optionally download new uploads.
+- Paste a music link in Search, or choose **Listen** in the iOS share sheet and open the app after sending. Spotify and Pandora links use YouTube matches. Public SoundCloud audio plays directly where available. Restricted tracks fall back to a YouTube match.
+- Use **Home → Offline** for saved songs. **Library → Downloads** shows progress and lets you pause, resume or retry. Two songs can transfer at a time. If iOS suspends the app, queued work resumes when you reopen it. Some sources require restarting an interrupted transfer.
+- Use **Settings → Navidrome** to connect a Navidrome or Subsonic server. Browse and search the server, shuffle, build mixes, save a mix to the server as a playlist, or download music for offline use. Private songs are omitted from public playlist links.
+- Choose from nine palettes, four display modes, built-in wallpapers or a photo in **Settings → Appearance**. The visualizer, dither accents, wallpaper blur and light effects are adjustable separately.
+- Use the queue, shuffle, repeat, speed, sleep timer and lock-screen controls during playback. The app records listening stats locally.
 
-## Battery
+Use HTTPS for your music server. Local network access may require permission on the phone. Listen saves the sign-in in the device Keychain when available, with a protected file excluded from backups as a fallback. Servers that reject token authentication may require a reversibly encoded password. Disconnecting clears the sign-in and keeps downloaded music.
 
-- The FFT runs only while Now Playing is visible, the app is in the foreground and music plays.
-- Position updates run at 4 Hz on Now Playing, 1 Hz for the mini player and not at all in the background.
-- Dithered images are rendered once and cached; nothing is drawn per frame except the visualizer and seek-bar wave, capped at 30 fps.
-- Low Power Mode, Reduce Motion and **Settings → Light effects** (on by default on 2 GB phones like the 6s) stop continuous animation.
-- Streams are only AAC/MP3 (which the hardware decoder handles), never Opus.
+Use Listen only for audio you have the right to download. The YouTube resolver uses native Swift clients, with Piped and Invidious as fallbacks. Public instances and available formats vary. SoundCloud imports skip encrypted audio and previews. On iOS, streaming HLS does not support the playback audio tap used for the spectrum, normalization and silence detection. Downloaded AAC and MP3 files can use the tap.
 
-## Build
+## Older phones
 
-CI (`.github/workflows/ios.yml`) does all of this on a macOS runner:
+Light effects starts on for 2 GB devices such as the iPhone 6s. It reduces the spectrum to 20 frames per second and simplifies animation. The spectrum uses playback audio without microphone access. Analysis pauses when the player is covered, paused or in the background, and when Low Power Mode or Reduce Motion is active. Artwork is downsampled, wallpaper processing is capped at 480 pixels on its long side, and the downloader writes audio to disk in chunks.
+
+## Test and build
+
+Run from `ios/` with Swift 5.9 or later. The first command uses offline fixtures. The other commands access public services.
+
+```sh
+swift test
+LISTEN_LIVE=1 swift test --filter SoundCloudTests/testLive
+swift run ListenSmoke --download aqz-KE-bpKQ
+swift run ListenSmoke
+```
+
+The full smoke test checks public backends independently, so a single unavailable instance pool can fail it even when the main download path works. The download check fetches the entire audio file and deletes the test copy.
+
+For a device build on macOS, run from `ios/` with Xcode installed.
 
 ```sh
 brew install xcodegen ldid
-cd ios
-swift test                      # core tests (also runs on Linux)
 xcodegen generate
 xcodebuild -project Listen.xcodeproj -scheme Listen -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
-ldid -SListen/Listen.entitlements build/Build/Products/Release-iphoneos/Listen.app/Listen
-mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Listen.app Payload/ && zip -qry Listen.ipa Payload
+APP=build/Build/Products/Release-iphoneos/Listen.app
+ldid -SListenShare/ListenShare.entitlements "$APP/PlugIns/ListenShare.appex/ListenShare"
+ldid -SListen/Listen.entitlements "$APP/Listen"
+mkdir -p dist/Payload
+cp -R "$APP" dist/Payload/
+(cd dist && zip -qry Listen-1.7.0.ipa Payload)
 ```
 
-Launch with `-demo` (plus `-demoScreen nowplaying|library|settings|stats|channel|playlist|search|queue`
-and `-demoTheme light|dark|black`) to see a sample library without a network.
+The [macOS workflow](../.github/workflows/ios.yml) also verifies the deployment target and architecture of both binaries. It installs the app on an iPhone simulator, serves a generated recording over loopback, rejects a later range with HTTP 403, checks that the next source finishes the transfer, compares the saved file byte for byte, reloads the library and decodes the final audio frames offline. The verification hook is compiled only for the simulator. Demo screenshots use a separate clean installation. To explore the sample library, launch with `-demo -demoTheme dark` and optionally `-demoScreen nowplaying`, `-demoLightEffects`, or `-demoWallpaper tide -demoAccents`.

@@ -133,7 +133,7 @@ final class DownloadManager: ObservableObject {
         let wifiOnly = settings.value.downloadOnWifiOnly
         library.update(id, persist: false) { $0.downloadState = .resolving; $0.progress = 0; $0.errorMessage = nil }
         do {
-            let (stream, ext) = try await resolver.downloading(id, quality: settings.value.audioQuality) { stream in
+            let (stream, ext) = try await resolver.downloading(id, quality: settings.value.audioQuality, artwork: library.track(id)?.thumbnailUrl) { stream in
                 try Task.checkCancellation()
                 await self.beginTransfer(id)
                 if stream.ext == "m3u8" {

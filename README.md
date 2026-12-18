@@ -1,3 +1,7 @@
+> **iOS branch** · [Install and build Listen for iPhone and iPad](ios/README.md) · [Download the latest iOS workflow artifact](https://github.com/Ember2819/yt-listen/actions/workflows/ios.yml?query=branch%3Aios-port)
+>
+> The instructions below cover the Android app. Its current source is on [master](https://github.com/Ember2819/yt-listen/tree/master).
+
 <p align="center">
   <img src="assets/icon.svg" width="96" height="96" alt="Listen icon">
 </p>

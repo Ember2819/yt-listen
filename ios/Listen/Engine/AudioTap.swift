@@ -67,9 +67,19 @@ final class SpectrumBus: @unchecked Sendable {
 /// State of one tap: format, FFT scratch space, gain and silence tracking. Owned by the tap (retained in its storage).
 final class TapContext {
     let bus: SpectrumBus
-    /// Linear gain for volume normalisation (1 = off).
-    var targetGain: Float = 1
-    var skipSilence = false
+    // The player can change these while the tap is running. The audio thread
+    // keeps its last snapshot if the UI is in the middle of updating it.
+    private var settingsLock = os_unfair_lock()
+    private var requested: (gain: Float, skip: Bool) = (1, false)
+    private var targetGain: Float = 1
+    private var skipSilence = false
+
+    func configure(gain: Float, skipSilence: Bool) {
+        os_unfair_lock_lock(&settingsLock)
+        requested = (gain, skipSilence)
+        os_unfair_lock_unlock(&settingsLock)
+    }
+
     var onSilenceChanged: ((Bool) -> Void)?
 
     fileprivate var sampleRate: Double = 44_100
@@ -126,6 +136,12 @@ final class TapContext {
 
     fileprivate func process(_ list: UnsafeMutableAudioBufferListPointer, frames: Int) {
         guard isFloat, frames > 0 else { return }
+        if os_unfair_lock_trylock(&settingsLock) {
+            targetGain = requested.gain
+            skipSilence = requested.skip
+            os_unfair_lock_unlock(&settingsLock)
+            if !skipSilence { silentFrames = 0; silent = false }
+        }
         // Gain with a gentle peak limiter.
         if targetGain != 1 || gainNow != 1 {
             var peak: Float = 0
@@ -138,6 +154,7 @@ final class TapContext {
             var g = targetGain
             if peak * g > 0.97 { g = 0.97 / max(peak, 0.0001) }
             gainNow = g < gainNow ? g : gainNow + (g - gainNow) * 0.05
+            if abs(gainNow - g) < 0.0001 { gainNow = g }
             var gg = gainNow
             for buf in list {
                 guard let p = buf.mData?.assumingMemoryBound(to: Float.self) else { continue }

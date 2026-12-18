@@ -58,8 +58,7 @@ final class SoundCloudBackend: StreamBackend {
             channelId: nil, // a SoundCloud user, not a YouTube channel
             durationSec: info.durationSec,
             thumbnailUrl: info.artwork,
-            // ResolvedStream assumes YouTube's 5-hour URLs; date it so it expires after [urlLifetime].
-            resolvedAt: Date().addingTimeInterval(urlLifetime - 5 * 3600)
+            validFor: urlLifetime
         )
     }
 

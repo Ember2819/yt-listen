@@ -30,8 +30,6 @@ enum SharedLink: Equatable {
     case collection(String?, [VideoItem])
     case music(name: String, service: MusicService, kind: MusicLinkKind, items: [VideoItem], total: Int)
     case failed(String)
-
-    static func == (a: SharedLink, b: SharedLink) -> Bool { String(describing: a) == String(describing: b) }
 }
 
 enum SheetKind: Identifiable {
@@ -164,6 +162,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var hidden: Set<String> = []
     @Published var sharedLink: SharedLink?
     private var sharedLinkTask: Task<Void, Never>?
+    private var activeImport: UUID?
     private var pendingRemoval: Task<Void, Never>?
     private var pendingIds: Set<String> = []
     @Published var refreshingChannels = false
@@ -397,15 +396,19 @@ final class AppModel: ObservableObject {
         let single = YouTubeLinks.parse(text)
         guard hasMusic || collection != nil || single != nil else { return false }
         sharedLinkTask?.cancel()
+        let importID = UUID()
+        activeImport = importID
         sharedLink = .loading(hasMusic ? "Reading the link" : "Opening link")
         router.present(.sharedLink)
         sharedLinkTask = Task { [weak self] in
             guard let self = self else { return }
+            defer { if self.activeImport == importID { self.activeImport = nil } }
             do {
                 if hasMusic {
                     let r = try await self.search.resolveMusicLink(text) { done, total in
                         Task { @MainActor in
-                            if case .music = self.sharedLink { return }
+                            guard self.activeImport == importID else { return }
+                            if case .progress(_, let previous, _) = self.sharedLink, previous >= done { return }
                             self.sharedLink = .progress("Finding songs", done, total)
                         }
                     }
@@ -435,6 +438,7 @@ final class AppModel: ObservableObject {
 
     func cancelSharedLink() {
         sharedLinkTask?.cancel()
+        activeImport = nil
         sharedLink = nil
     }
 

@@ -65,7 +65,7 @@ private struct NavidromeLibraryHost: View {
                 ForEach(Array(browser.path.enumerated()), id: \.element.key) { i, route in
                     let top = i == browser.path.count - 1
                     NavidromeItemScreen(route: route, browser: browser, now: now)
-                        .background(theme.colors.bg.ignoresSafeArea())
+                        .background(ZStack { theme.colors.bg.ignoresSafeArea(); WallpaperBackground() })
                         .opacity(top || (i == browser.path.count - 2 && dragX > 0) ? 1 : 0)
                         .offset(x: top ? dragX : 0)
                         .allowsHitTesting(top)

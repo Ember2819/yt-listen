@@ -10,14 +10,14 @@ enum SoundCloudID {
     /// The id of a track's address parts, or nil when they can't make one.
     static func of(_ artist: String, _ track: String) -> String? {
         let id = "sc.\(artist.lowercased()).\(track.lowercased())"
-        return id.utf8.count <= maxLength && isTrack(id) ? id : nil
+        return isTrack(id) ? id : nil
     }
 
-    static func isTrack(_ id: String) -> Bool { pattern.matches(id) }
+    static func isTrack(_ id: String) -> Bool { id.utf8.count <= maxLength && pattern.matches(id) }
 
     /// The track's public page on SoundCloud, or nil when [id] isn't a SoundCloud track's.
     static func url(_ id: String) -> String? {
-        guard let m = pattern.first(id) else { return nil }
+        guard id.utf8.count <= maxLength, let m = pattern.first(id) else { return nil }
         return "https://soundcloud.com/\(m.group(1))/\(m.group(2))"
     }
 }

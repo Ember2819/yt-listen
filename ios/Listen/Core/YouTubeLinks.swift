@@ -31,8 +31,8 @@ enum YouTubeLinks {
 
     static let watchVideosMax = 50
 
-    private static let idRx = Rx("^[A-Za-z0-9_-]{11}$")
-    private static let channelIdRx = Rx("^UC[A-Za-z0-9_-]{22}$")
+    private static let idRx = Rx(#"\A[A-Za-z0-9_-]{11}\z"#)
+    private static let channelIdRx = Rx(#"\AUC[A-Za-z0-9_-]{22}\z"#)
     private static let urlInText = Rx(#"(?i)\b((?:https?://)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/[^\s<>"']*)"#)
     private static let ytHosts: Set<String> = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "gaming.youtube.com"]
     private static let legacyName = Rx("^[A-Za-z0-9._-]{3,100}$")

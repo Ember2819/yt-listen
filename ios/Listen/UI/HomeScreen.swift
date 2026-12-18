@@ -15,6 +15,8 @@ enum HomeFilter: String, CaseIterable {
 final class HomeFeedModel: ObservableObject {
     @Published private(set) var feed: HomeFeed?
     @Published private(set) var currentId: String?
+    @Published private(set) var storageBytes: Int64 = 0
+    private let feedQueue = DispatchQueue(label: "listen.home", qos: .userInitiated)
     @Published private(set) var isPlaying = false
     private var bound = false
 
@@ -23,15 +25,17 @@ final class HomeFeedModel: ObservableObject {
         bound = true
         let lib = app.library
         feed = HomeFeed.make(tracks: lib.tracks, channels: lib.channels, playlists: lib.playlists, hidden: app.hidden)
+        lib.$storageBytes.removeDuplicates().assign(to: &$storageBytes)
         Publishers.CombineLatest4(lib.$tracks, lib.$channels, lib.$playlists, app.$hidden)
             .dropFirst()
             // Download progress arrives many times a second; coalescing keeps that cheap.
-            .throttle(for: .milliseconds(120), scheduler: DispatchQueue.main, latest: true)
+            .throttle(for: .milliseconds(120), scheduler: feedQueue, latest: true)
             .map { tracks, channels, playlists, hidden in
                 HomeFeed.make(tracks: tracks, channels: channels, playlists: playlists, hidden: hidden)
             }
             .removeDuplicates()
             .map { Optional($0) }
+            .receive(on: DispatchQueue.main)
             .assign(to: &$feed)
         let player = app.player
         player.$index.combineLatest(player.$queue)
@@ -45,7 +49,6 @@ final class HomeFeedModel: ObservableObject {
 struct HomeScreen: View {
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var router: Router
-    @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var theme: Theme
     @Environment(\.dockInset) var dockInset
     @EnvironmentObject var server: NavidromeStore
@@ -95,8 +98,10 @@ struct HomeScreen: View {
             }
             .coordinateSpace(name: "home")
             .onPreferenceChange(ScrollOffsetKey.self) { v in
-                offset = v
-                if v < -80 && !refreshing && !library.channels.isEmpty { refresh() }
+                // Scrolling through a library should not recompute every shelf for each pixel.
+                let pull = min(0, v)
+                if offset != pull { offset = pull }
+                if v < -80 && !refreshing && feed?.channels.isEmpty == false { refresh() }
             }
             .onChange(of: router.reselect[.home]) { _ in withAnimation(Motion.gentle) { proxy.scrollTo("top", anchor: .top) } }
         }
@@ -218,12 +223,16 @@ struct HomeScreen: View {
                  onCancel: { app.cancelDownload(t.id) })
     }
 
+    private static let headerDate: DateFormatter = {
+        let date = DateFormatter()
+        date.setLocalizedDateFormatFromTemplate("EEE d MMM")
+        return date
+    }()
+
     private func header(trackCount: Int) -> some View {
-        let df = DateFormatter()
-        df.setLocalizedDateFormatFromTemplate("EEE d MMM")
-        var parts = [df.string(from: Date())]
+        var parts = [Self.headerDate.string(from: Date())]
         if trackCount > 0 { parts.append(plural(trackCount, "track")) }
-        if library.storageBytes > 0 { parts.append(Fmt.bytes(library.storageBytes)) }
+        if model.storageBytes > 0 { parts.append(Fmt.bytes(model.storageBytes)) }
         return LargeTitle(title: greeting(), overline: "Listen", subline: parts.joined(separator: "  \u{00B7}  ")) {
             StatsButton { router.push(.stats) }
         }

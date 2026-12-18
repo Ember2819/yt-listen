@@ -43,8 +43,12 @@ struct ResolvedStream {
     var loudnessDb: Double? = nil
     var resolvedAt: Date = Date()
 
+    /// Explicit lifetimes for sources with their own URL policies.
+    var validFor: TimeInterval? = nil
+
     /// googlevideo URLs carry an `expire` epoch-seconds param; otherwise assume ~5h.
     var expiresAt: Date {
+        if let validFor = validFor { return resolvedAt.addingTimeInterval(validFor) }
         if let m = Rx("[?&]expire=(\\d+)").first(url), let exp = Double(m.group(1)) {
             return Date(timeIntervalSince1970: exp - 5 * 60)
         }

@@ -120,6 +120,20 @@ final class SoundCloudTests: XCTestCase {
         XCTAssertNil(SoundCloudBackend.artwork(nil))
     }
 
+    func testHlsRejectsIncompleteOrUnsupportedAudio() {
+        let base = URL(string: "https://media.example/playlist.m3u8")!
+        func parse(_ text: String) -> SoundCloudHLSPlaylist {
+            SoundCloudHLSPlaylist.parse("#EXTM3U\n" + text, base: base)
+        }
+        XCTAssertNoThrow(try parse("a.mp3\n#EXT-X-ENDLIST").validateForDownload())
+        XCTAssertThrowsError(try parse("a.mp3").validateForDownload())
+        XCTAssertThrowsError(try parse("#EXT-X-BYTERANGE:20@0\na.mp3\n#EXT-X-ENDLIST").validateForDownload())
+        XCTAssertThrowsError(try parse("#EXT-X-MAP:URI=\"a.mp4\"\na.m4s\n#EXT-X-MAP:URI=\"b.mp4\"\nb.m4s\n#EXT-X-ENDLIST").validateForDownload())
+        XCTAssertThrowsError(try parse("#EXT-X-SESSION-KEY:METHOD=AES-128\n#EXT-X-STREAM-INF:BANDWIDTH=200\na.m3u8").validateForDownload())
+        let master = parse("#EXT-X-STREAM-INF:BANDWIDTH=50000\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=100000\nhigh.m3u8")
+        XCTAssertEqual(master.variants.first, "https://media.example/high.m3u8")
+    }
+
     func testHlsPlaylists() {
         let base = URL(string: "https://cf-hls-media.sndcdn.com/playlist/abc/playlist.m3u8?Policy=x")!
         let mp3 = SoundCloudHLSPlaylist.parse("""
@@ -181,6 +195,7 @@ final class SoundCloudTests: XCTestCase {
             let r = try await Http.get(s.url)
             let p = SoundCloudHLSPlaylist.parse(r.text, base: URL(string: s.url)!)
             print("HLS: \(p.container) \(p.segments.count) segments, encrypted \(p.encrypted), master \(p.isMaster)")
+            XCTAssertNoThrow(try p.validateForDownload())
             XCTAssertFalse(p.encrypted)
             XCTAssertTrue(p.isMaster || !p.segments.isEmpty)
         }

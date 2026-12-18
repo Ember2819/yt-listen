@@ -403,7 +403,7 @@ final class PlayerEngine: ObservableObject {
                 self.streamBackend = nil
             } else {
                 do {
-                    let s = try await self.resolver.resolve(track.id, exclude: self.excluded[track.id] ?? [], useCache: !retry)
+                    let s = try await self.resolver.resolve(track.id, exclude: self.excluded[track.id] ?? [], useCache: !retry, artwork: track.thumbnailUrl)
                     try Task.checkCancellation()
                     guard let url = URL(string: s.url) else { throw HttpError.badUrl("audio") }
                     hls = s.ext == "m3u8"
@@ -421,9 +421,13 @@ final class PlayerEngine: ObservableObject {
             item.audioTimePitchAlgorithm = .timeDomain
             item.preferredForwardBufferDuration = track.downloadState == .done ? 0 : 15
             let ctx = TapContext(bus: self.spectrum)
-            ctx.targetGain = self.gain(for: loudness)
-            ctx.skipSilence = self.settings.value.skipSilence
-            ctx.onSilenceChanged = { [weak self] silent in Task { @MainActor in self?.silenceChanged(silent) } }
+            ctx.configure(gain: self.gain(for: loudness), skipSilence: self.settings.value.skipSilence)
+            ctx.onSilenceChanged = { [weak self, weak ctx] silent in
+                Task { @MainActor in
+                    guard let self = self, let ctx = ctx, self.tapContext === ctx else { return }
+                    self.silenceChanged(silent)
+                }
+            }
             self.tapContext = ctx
             // AVPlayer doesn't apply audio mixes to HTTP Live Streaming items.
             if !hls, let audio = try? await asset.loadTracks(withMediaType: .audio).first, !Task.isCancelled {
@@ -459,8 +463,7 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func applyAudioSettings() {
-        tapContext?.targetGain = gain(for: current?.loudnessDb)
-        tapContext?.skipSilence = settings.value.skipSilence
+        tapContext?.configure(gain: gain(for: current?.loudnessDb), skipSilence: settings.value.skipSilence)
         if !settings.value.skipSilence && silenceBoost { silenceChanged(false) }
     }
 
@@ -476,7 +479,7 @@ final class PlayerEngine: ObservableObject {
                 Task { @MainActor in
                     guard let self = self, self.player.currentItem === item else { return }
                     if item.status == .failed { self.handleError(item.error ?? AppError("Playback failed"), trackId: trackId) }
-                    if item.status == .readyToPlay { self.errorRetries = 0; self.updateClock(); self.updateNowPlaying() }
+                    if item.status == .readyToPlay { self.updateClock(); self.updateNowPlaying() }
                 }
             },
         ]
@@ -603,7 +606,7 @@ final class PlayerEngine: ObservableObject {
         countedCurrent = true
         if library.contains(t.id) { library.markPlayed(t.id) }
         if NavidromeId.isSong(t.id) {
-            Task { await NavidromeClient.shared.scrobble(t.id) }
+            Task { await NavidromeClient.shared.scrobble(t.id, artwork: t.thumbnailUrl) }
         }
         library.stats.record(t.id, title: t.title, channel: t.channelName, ms: 0, plays: 1)
     }

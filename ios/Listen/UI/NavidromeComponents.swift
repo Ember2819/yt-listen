@@ -47,7 +47,7 @@ struct NavidromeField: View {
     }
 }
 
-/// Address, username and password. The password only makes the signing token and is dropped once connected.
+/// Address, username and password. The form clears the password after connecting.
 struct NavidromeConnectForm: View {
     var onConnected: (NavidromeServer) -> Void = { _ in }
     @EnvironmentObject var server: NavidromeStore
@@ -72,8 +72,8 @@ struct NavidromeConnectForm: View {
                     .padding(.horizontal, 6)
                     .transition(.opacity)
             }
-            if url.trimmed().lowercased().hasPrefix("http://") {
-                Text("Plain http:// is fine at home or over a VPN. Elsewhere, music and sign-in travel unencrypted.")
+            if Subsonic.normalizeUrl(url)?.hasPrefix("http://") == true {
+                Text("HTTP sends your sign-in and music unencrypted. Use HTTPS whenever possible.")
                     .style(.small).foregroundColor(c.textTertiary).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 6)
             }

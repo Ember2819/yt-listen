@@ -818,33 +818,42 @@ struct VideoRow: View {
     var onHold: (() -> Void)? = nil
     var onAdd: (() -> Void)? = nil
     @EnvironmentObject var theme: Theme
+    @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var app: AppModel
 
     var body: some View {
         let c = theme.colors
         HStack(spacing: 0) {
-            if selectionMode { SelectionBox(selected: selected).padding(.trailing, 14) }
-            ZStack(alignment: .bottomTrailing) {
-                Artwork(url: video.thumbnailUrl, radius: Radius.s, pixels: 320, crop: false)
-                DurationBadge(text: video.isLive ? "LIVE" : Fmt.duration(video.durationSec)).padding(4)
+            HStack(spacing: 0) {
+                if selectionMode { SelectionBox(selected: selected).padding(.trailing, 14) }
+                ZStack(alignment: .bottomTrailing) {
+                    Artwork(url: video.thumbnailUrl, radius: Radius.s, pixels: 320, crop: false)
+                    DurationBadge(text: video.isLive ? "LIVE" : Fmt.duration(video.durationSec)).padding(4)
+                }
+                .frame(width: 120, height: 68)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(video.title).style(.bodyStrong).foregroundColor(c.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    if showChannel { Text(video.channelName).style(.small).foregroundColor(c.textSecondary).lineLimit(1) }
+                    let meta = Fmt.videoMeta(video)
+                    if !meta.isEmpty { Text(meta).style(.monoSmall).foregroundColor(c.textTertiary).lineLimit(1) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 14)
             }
-            .frame(width: 120, height: 68)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(video.title).style(.bodyStrong).foregroundColor(c.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                if showChannel { Text(video.channelName).style(.small).foregroundColor(c.textSecondary).lineLimit(1) }
-                let meta = Fmt.videoMeta(video)
-                if !meta.isEmpty { Text(meta).style(.monoSmall).foregroundColor(c.textTertiary).lineLimit(1) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 14)
+            .onTapAndHold(onTap, hold: onHold)
             if !selectionMode {
-                AddButton(added: saved) { onAdd?() }.padding(.leading, 4)
+                if saved, let track = library.track(video.id), !track.isDownloaded {
+                    DownloadIndicator(track: track, onRetry: { app.retry(track.id) }, onCancel: { app.cancelDownload(track.id) })
+                        .frame(width: 44, height: 44).padding(.leading, 4)
+                } else {
+                    AddButton(added: saved) { onAdd?() }.padding(.leading, 4)
+                }
             } else if saved {
                 Overline("Saved").padding(.leading, 10)
             }
         }
         .padding(.leading, 20).padding(.trailing, selectionMode ? 20 : 10).padding(.vertical, 10)
         .background(selected ? c.accentWash : Color.clear)
-        .onTapAndHold(onTap, hold: onHold)
     }
 }
 

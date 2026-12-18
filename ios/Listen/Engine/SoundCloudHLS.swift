@@ -21,17 +21,18 @@ enum SoundCloudHLS {
         return URLSession(configuration: c)
     }()
 
-    /// Downloads [stream] into [file] (replacing it) and returns the audio's file extension, "mp3" or "m4a".
+    /// Downloads [stream] into [file] (replacing it) and returns the audio's file extension, "mp3", "m4a" or "aac".
     /// [progress] runs off the main thread with 0...1.
     static func download(_ stream: ResolvedStream, to file: URL, wifiOnly: Bool,
                          progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let fm = FileManager.default
         var playlist = try await fetchPlaylist(stream.url, stream, wifiOnly)
+        try playlist.validateForDownload()
         if let variant = playlist.variants.first {
             playlist = try await fetchPlaylist(variant, stream, wifiOnly)
+            try playlist.validateForDownload()
+            guard !playlist.isMaster else { throw AppError("Nested SoundCloud playlist") }
         }
-        if playlist.encrypted { throw SoundCloudBackend.Unavailable.drm.error }
-        guard !playlist.segments.isEmpty else { throw AppError("Empty download") }
 
         let container: SoundCloudHLSPlaylist.Container
         switch playlist.container {
@@ -77,15 +78,17 @@ enum SoundCloudHLS {
                 progress(share * Double(next) / Double(urls.count))
             }
         }
-        if written < 10_000 { throw AppError("Empty download") }
+        guard written > 0 else { throw AppError("Empty download") }
         guard rewrap else { return "mp3" }
 
         try Task.checkCancellation()
         if await export(joined, to: exported) {
             try fm.moveItem(at: exported, to: file)
         } else {
-            // AVPlayer plays fragmented MP4 as is; seeking is just less exact.
+            try Task.checkCancellation()
+            // AVPlayer plays fragmented MP4 as is. Raw ADTS needs its own extension.
             try fm.moveItem(at: joined, to: file)
+            if container == .adts { progress(1); return "aac" }
         }
         progress(1)
         return "m4a"
@@ -135,7 +138,8 @@ enum SoundCloudHLS {
         while true {
             do {
                 let resp = try await Http.send(r, session: session)
-                guard resp.status == 200 else { throw HttpError.status(resp.status, url) }
+                guard resp.status == 200 else { throw HttpError.status(resp.status, u.host ?? "SoundCloud") }
+                guard !resp.data.isEmpty else { throw AppError("SoundCloud sent an empty segment") }
                 return resp.data
             } catch let e where attempt == 0 && ErrorText.isNetwork(e) && !Task.isCancelled {
                 attempt += 1

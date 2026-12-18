@@ -233,7 +233,11 @@ struct VideoActionsSheet: View {
             SheetAction(.play, "Play now", detail: saved ? nil : "STREAM") { closeThen(router) { app.play([video]) } }
             SheetAction(.playlistPlay, "Play next") { closeThen(router) { app.playNext(app.transientTrack(video)) } }
             SheetAction(.queue, "Add to queue") { closeThen(router) { app.enqueue(app.transientTrack(video)) } }
-            if saved {
+            if saved, let state = library.track(video.id)?.downloadState, state == .failed || state == .paused {
+                SheetAction(.download, state == .failed ? "Retry download" : "Resume download") {
+                    closeThen(router) { app.retry(video.id) }
+                }
+            } else if saved {
                 SheetAction(.taskAlt, "In your library", enabled: false) {}
             } else {
                 SheetAction(.add, "Add to library") { closeThen(router) { app.add(video) } }

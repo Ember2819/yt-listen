@@ -314,10 +314,10 @@ private struct StorageCard: View {
     let bytes: Int64
     let count: Int
     @EnvironmentObject var theme: Theme
+    @State private var free: Int64 = 0
 
     var body: some View {
         let c = theme.colors
-        let free = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? 0
         let share = bytes + free > 0 ? Double(bytes) / Double(bytes + free) : 0
         VStack(alignment: .leading, spacing: 0) {
             Overline("Storage used")
@@ -342,6 +342,13 @@ private struct StorageCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+        .task(id: bytes) {
+            let available = await Task.detached(priority: .utility) { () -> Int64 in
+                let folder = URL(fileURLWithPath: NSHomeDirectory())
+                return (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? 0
+            }.value
+            if !Task.isCancelled { free = available }
+        }
     }
 }
 

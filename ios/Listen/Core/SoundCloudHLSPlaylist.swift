@@ -12,6 +12,17 @@ struct SoundCloudHLSPlaylist: Equatable {
     var segments: [String] = []
     /// `#EXT-X-KEY` with a method other than NONE: copy-protected, never saved.
     var encrypted = false
+    private(set) var ended = false
+    private(set) var unsupportedLayout = false
+
+    /// Saving a moving window or repeating a whole file for each byte range produces corrupt audio.
+    func validateForDownload() throws {
+        if encrypted { throw SoundCloudBackend.Unavailable.drm.error }
+        if unsupportedLayout { throw AppError("SoundCloud sent an unsupported playlist") }
+        if isMaster { return }
+        guard ended else { throw AppError("SoundCloud sent an incomplete or live playlist") }
+        guard !segments.isEmpty else { throw AppError("Empty download") }
+    }
 
     var isMaster: Bool { !variants.isEmpty }
 
@@ -25,7 +36,7 @@ struct SoundCloudHLSPlaylist: Equatable {
         return .unknown
     }
 
-    private static let bandwidth = Rx(#"(?:^|,)BANDWIDTH=(\d+)"#)
+    private static let bandwidth = Rx(#"(?:^|[:,])BANDWIDTH=(\d+)"#)
     private static let uri = Rx(#"URI="([^"]+)""#)
     private static let method = Rx(#"METHOD=([A-Z0-9-]+)"#)
 
@@ -40,8 +51,18 @@ struct SoundCloudHLSPlaylist: Equatable {
             if line.hasPrefix("#") {
                 if line.hasPrefix("#EXT-X-STREAM-INF:") {
                     pendingBandwidth = bandwidth.first(line).flatMap { Int64($0.group(1)) } ?? 0
-                } else if line.hasPrefix("#EXT-X-MAP:"), let u = uri.first(line) {
-                    p.initSegment = absolute(u.group(1))
+                } else if line == "#EXT-X-ENDLIST" {
+                    p.ended = true
+                } else if line.hasPrefix("#EXT-X-BYTERANGE:") || line == "#EXT-X-GAP" {
+                    p.unsupportedLayout = true
+                } else if line.hasPrefix("#EXT-X-MAP:") {
+                    guard !line.contains("BYTERANGE="), let u = uri.first(line) else {
+                        p.unsupportedLayout = true
+                        continue
+                    }
+                    let part = absolute(u.group(1))
+                    if let previous = p.initSegment, previous != part { p.unsupportedLayout = true }
+                    p.initSegment = part
                 } else if line.hasPrefix("#EXT-X-KEY:") || line.hasPrefix("#EXT-X-SESSION-KEY:") {
                     if (method.first(line)?.group(1) ?? "NONE") != "NONE" { p.encrypted = true }
                 }

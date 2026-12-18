@@ -340,22 +340,25 @@ actor NavidromeClient {
 
     /// A signed stream for an `nd.` song. The address holds the sign-in: hand it to the player or downloader only,
     /// never store or log it.
-    func stream(_ id: String, quality: AudioQuality) async throws -> ResolvedStream {
+    func stream(_ id: String, quality: AudioQuality, artwork: String? = nil) async throws -> ResolvedStream {
         guard let songId = NavidromeId.songId(id) else { throw NavidromeError(0, "Not a Navidrome song") }
         let a = try requireAccount()
+        // A saved song belongs to the account it came from, including after a server switch.
+        if let ref = artwork, NavidromeArt.parse(ref)?.fingerprint != a.fingerprint {
+            throw NavidromeError.serverChanged
+        }
         let song = try await call(a, "getSong", [("id", songId)])["song"]
+        guard account() == a else { throw NavidromeError.serverChanged }
         guard song.object != nil else { throw NavidromeError(70, "The server doesn't have that song any more") }
         let suffix = song["suffix"].string?.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(5).description
         let ext = (suffix?.isEmpty ?? true) ? nil : suffix
         let mime = song["contentType"].string
         let kbps = song["bitRate"].int ?? 0
         let plan = NavidromeStreamPlan.choose(suffix: ext, contentType: mime, bitRateKbps: kbps, quality: quality)
-        // `expire` is ignored by servers; ResolvedStream.expiresAt reads it to drop the address after streamLifetime.
-        let expire = ("expire", "\(Int(Date().timeIntervalSince1970 + Self.streamLifetime + 5 * 60))")
         let params: [(String, String)]
         switch plan {
-        case .raw: params = [("id", songId), ("format", "raw"), expire]
-        case .mp3(let k): params = [("id", songId), ("format", "mp3"), ("maxBitRate", "\(k)"), ("estimateContentLength", "true"), expire]
+        case .raw: params = [("id", songId), ("format", "raw")]
+        case .mp3(let k): params = [("id", songId), ("format", "mp3"), ("maxBitRate", "\(k)"), ("estimateContentLength", "true")]
         }
         guard let url = a.endpoint("stream", params) else { throw NavidromeError(0, "That isn't a server address") }
         let isRaw = plan == .raw
@@ -375,13 +378,15 @@ actor NavidromeClient {
             channelName: song["artist"].string,
             channelId: nil,
             durationSec: song["duration"].int64 ?? -1,
-            thumbnailUrl: NavidromeArt.ref(song["coverArt"].string ?? song["albumId"].string ?? songId, size: 600, fingerprint: a.fingerprint)
+            thumbnailUrl: NavidromeArt.ref(song["coverArt"].string ?? song["albumId"].string ?? songId, size: 600, fingerprint: a.fingerprint),
+            validFor: Self.streamLifetime
         )
     }
 
     /// Tells the server a song was played, so its play counts and "recently played" stay right. Best effort.
-    func scrobble(_ id: String) async {
+    func scrobble(_ id: String, artwork: String? = nil) async {
         guard let songId = NavidromeId.songId(id), let a = account() else { return }
+        if let ref = artwork, NavidromeArt.parse(ref)?.fingerprint != a.fingerprint { return }
         _ = try? await call(a, "scrobble", [("id", songId), ("submission", "true")])
     }
 

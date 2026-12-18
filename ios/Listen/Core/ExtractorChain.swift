@@ -43,12 +43,12 @@ actor StreamResolver {
         self.quality = quality
     }
 
-    func resolve(_ videoId: String, exclude: Set<String> = [], useCache: Bool = true, quality q: AudioQuality? = nil) async throws -> ResolvedStream {
+    func resolve(_ videoId: String, exclude: Set<String> = [], useCache: Bool = true, quality q: AudioQuality? = nil, artwork: String? = nil) async throws -> ResolvedStream {
         try Task.checkCancellation()
         let wanted = q ?? quality()
         // Never retain a private server URL past a disconnect/account change.
         if NavidromeId.isSong(videoId) {
-            return try await NavidromeClient.shared.stream(videoId, quality: wanted)
+            return try await NavidromeClient.shared.stream(videoId, quality: wanted, artwork: artwork)
         }
         if useCache, let entry = cache[videoId], entry.quality == wanted,
            !exclude.contains(entry.stream.backend), entry.stream.expiresAt > Date() { return entry.stream }
@@ -75,7 +75,7 @@ actor StreamResolver {
 
     /// A resolved URL isn't a success until its audio is saved. Exclude the client that
     /// actually served the rejection, never a newly resolved (and possibly good) URL.
-    func downloading<T>(_ id: String, quality: AudioQuality, _ save: @Sendable (ResolvedStream) async throws -> T) async throws -> (ResolvedStream, T) {
+    func downloading<T>(_ id: String, quality: AudioQuality, artwork: String? = nil, _ save: @Sendable (ResolvedStream) async throws -> T) async throws -> (ResolvedStream, T) {
         var rejected = Set<String>()
         var lastRejection: Error?
         let youtube = YouTubeLinks.isVideoId(id)
@@ -84,7 +84,7 @@ actor StreamResolver {
             try Task.checkCancellation()
             let stream: ResolvedStream
             do {
-                stream = try await resolve(id, exclude: rejected, useCache: attempt == 0, quality: quality)
+                stream = try await resolve(id, exclude: rejected, useCache: attempt == 0, quality: quality, artwork: artwork)
             } catch let failure as AllSourcesFailed {
                 if let rejection = lastRejection, failure.failures.isEmpty { throw rejection }
                 throw failure

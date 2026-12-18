@@ -424,8 +424,13 @@ struct SharedLinkSheet: View {
             Text(v.title).style(.headline).foregroundColor(c.text).lineLimit(3).padding(.top, 14)
             Text(v.channelName).style(.body).foregroundColor(c.textSecondary).padding(.top, 4)
             if !meta.isEmpty { Overline(meta).padding(.top, 4) }
-            PillButton(saved ? "In your library" : "Add to library", sym: saved ? .check : .add, style: saved ? .secondary : .primary, enabled: !saved) { app.add(v) }
-                .expanded().padding(.top, 18)
+            if saved, let state = library.track(v.id)?.downloadState, state == .failed || state == .paused {
+                PillButton(state == .failed ? "Retry download" : "Resume download", sym: .download) { app.retry(v.id) }
+                    .expanded().padding(.top, 18)
+            } else {
+                PillButton(saved ? "In your library" : "Add to library", sym: saved ? .check : .add, style: saved ? .secondary : .primary, enabled: !saved) { app.add(v) }
+                    .expanded().padding(.top, 18)
+            }
             HStack(spacing: 8) {
                 PillButton("Play now", sym: .play, style: .secondary) { closeThen(router) { app.play([v]) } }.expanded()
                 if let cid = v.channelId {
