@@ -307,7 +307,7 @@ final class PlayerEngine: ObservableObject {
         index = -1
         clock.positionMs = 0
         clock.durationMs = 0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        updateNowPlaying()
         saveSession()
     }
 
@@ -767,7 +767,18 @@ final class PlayerEngine: ObservableObject {
         c.likeCommand.isActive = current?.favorite ?? false
     }
 
+    private var widgetState = WidgetState()
+    private var widgetID: String?
     private func updateNowPlaying(newTrack: Bool = false) {
+        if widgetID != current?.id || widgetState.playing != isPlaying || widgetState.title != (current?.title ?? "Listen") {
+            if widgetID != current?.id { widgetState.artwork = nil }
+            widgetID = current?.id
+            widgetState.title = current?.title ?? "Listen"
+            widgetState.artist = current?.channelName ?? "Open your library"
+            widgetState.playing = isPlaying
+            widgetState.date = Date()
+            widgetState.publish()
+        }
         guard let t = current else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: t.title,
@@ -789,6 +800,8 @@ final class PlayerEngine: ObservableObject {
                 guard let u = url, let img = await ImageLoader.shared.image(u, pixels: 600, trackId: id) else { return }
                 let art = ImageLoader.cropLetterbox(img)
                 guard let self = self, self.current?.id == id else { return }
+                self.widgetState.artwork = art.jpegData(compressionQuality: 0.65)
+                self.widgetState.publish()
                 self.nowPlayingArtwork = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
                 self.updateNowPlaying()
             }

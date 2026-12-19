@@ -728,6 +728,7 @@ private struct PlayButton: View {
 }
 
 private struct BottomActions: View {
+    @State private var showLyrics = false
     let compact: Bool
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var router: Router
@@ -742,6 +743,10 @@ private struct BottomActions: View {
             } content: { tint in Text(speed).style(.mono).foregroundColor(tint).lineLimit(1) }
             Spacer()
             SleepCaption(compact: compact)
+            Spacer()
+            action(label: "Lyrics", caption: "Lyrics", active: false) { showLyrics = true } content: { tint in
+                Image(systemName: "quote.bubble").foregroundColor(tint)
+            }.sheet(isPresented: $showLyrics) { LyricsView(player: player, clock: player.clock) }
             Spacer()
             action(label: "Queue", caption: "Queue", active: false) {
                 router.present(.queue)
@@ -959,5 +964,58 @@ struct SleepSheet: View {
             .padding(.leading, 20).padding(.trailing, 16).padding(.top, 12)
         }
         .padding(.bottom, 12)
+    }
+}
+
+private struct LyricsView: View {
+    @ObservedObject var player: PlayerEngine
+    @ObservedObject var clock: PlaybackClock
+    @Environment(\.dismiss) private var dismiss
+    @State private var lines = [Lyric]()
+    @State private var status = "Looking up lyrics…"
+
+    private var active: Int? {
+        lines.lastIndex { line in line.time.map { $0 <= clock.positionMs } ?? false }
+    }
+
+    var body: some View {
+        VStack {
+            HStack {
+                Text(player.current?.title ?? "Lyrics").font(.headline).lineLimit(2)
+                Spacer()
+                Button("Done") { dismiss() }
+            }.padding()
+            if lines.isEmpty { Text(status).foregroundColor(.secondary).padding() }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        ForEach(lines.indices, id: \.self) { i in
+                            let line = lines[i]
+                            Text(line.text).font(.title2.bold())
+                                .foregroundColor(active == i ? .accentColor : .primary)
+                                .onTapGesture { if let time = line.time { player.seek(toMs: time) } }
+                                .id(i)
+                        }
+                    }.padding()
+                }.onChange(of: active) { i in
+                    if let i = i { withAnimation { proxy.scrollTo(i, anchor: .center) } }
+                }
+            }
+            if let t = player.current {
+                Text(NavidromeId.isSong(t.id) ? "Navidrome" : "Lyrics from LRCLIB").font(.caption)
+            }
+        }.task(id: player.current?.id) {
+            lines = []
+            status = "Looking up lyrics…"
+            guard let t = player.current else { status = "Nothing playing"; return }
+            do {
+                let result = try await Lyric.load(t)
+                guard !Task.isCancelled else { return }
+                lines = result
+                status = "No lyrics found"
+            } catch {
+                if !Task.isCancelled { status = "Couldn’t load lyrics" }
+            }
+        }
     }
 }

@@ -15,11 +15,17 @@ final class SpectrumBus: @unchecked Sendable {
     private var beatTime: Double = 0
 
     private var enabled = false
+    private var haptics = false
+    func setHaptics(_ on: Bool) {
+        os_unfair_lock_lock(&lock)
+        haptics = on
+        os_unfair_lock_unlock(&lock)
+    }
     var analyze: Bool {
         get {
             guard os_unfair_lock_trylock(&lock) else { return false }
             defer { os_unfair_lock_unlock(&lock) }
-            return enabled
+            return enabled || haptics
         }
         set {
             os_unfair_lock_lock(&lock)

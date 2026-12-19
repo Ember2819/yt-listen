@@ -178,14 +178,15 @@ final class LibraryStore: ObservableObject {
 
     /// Inserts videos (QUEUED). Returns the ids whose download should start: new ones and failed/paused ones.
     @discardableResult
-    func insert(_ videos: [VideoItem]) -> [String] {
+    func insert(_ videos: [VideoItem], download: Bool = true) -> [String] {
         let now = nowMs()
         var toEnqueue: [String] = []
         var fresh: [Track] = []
         var seen = Set<String>()
         for (i, v) in videos.enumerated() where v.canDownload && seen.insert(v.id).inserted {
             if let idx = byId[v.id] {
-                if tracks[idx].downloadState == .failed || tracks[idx].downloadState == .paused {
+                guard download else { continue }
+                if tracks[idx].downloadState == .streaming || tracks[idx].downloadState == .failed || tracks[idx].downloadState == .paused {
                     tracks[idx].downloadState = .queued
                     tracks[idx].errorMessage = nil
                     tracks[idx].progress = 0
@@ -193,8 +194,8 @@ final class LibraryStore: ObservableObject {
                 }
             } else {
                 fresh.append(Track(id: v.id, title: v.title, channelName: v.channelName, channelId: v.channelId, durationSec: v.durationSec,
-                                   thumbnailUrl: v.artworkURL, addedAt: now - Int64(i), downloadState: .queued))
-                toEnqueue.append(v.id)
+                                   thumbnailUrl: v.artworkURL, addedAt: now - Int64(i), downloadState: download ? .queued : .streaming))
+                if download { toEnqueue.append(v.id) }
             }
         }
         tracks = fresh + tracks
@@ -349,4 +350,44 @@ final class StatsStore: ObservableObject {
 
     /// Demo mode only: replaces the records without saving them.
     func seedDemo(_ list: [ListenRecord]) { records = list; reindex() }
+}
+
+extension LibraryStore {
+    func merge(_ archive: LibraryArchive) {
+        var merged = tracks
+        var index = byId
+        for song in archive.tracks ?? [] {
+            if let i = index[song.id] {
+                merged[i].favorite = merged[i].favorite || song.favorite == true
+                merged[i].playCount = max(merged[i].playCount, song.playCount ?? 0)
+                if (song.lastPlayedAt ?? 0) > (merged[i].lastPlayedAt ?? 0) {
+                    merged[i].lastPlayedAt = song.lastPlayedAt
+                    merged[i].lastPositionMs = song.lastPositionMs ?? 0
+                }
+                continue
+            }
+            index[song.id] = merged.count
+            let art = YouTubeLinks.isVideoId(song.id) ? YouTubeLinks.videoThumbnail(song.id) : LibraryArchive.publicImage(song.thumbnailUrl)
+            merged.append(Track(id: song.id, title: song.title ?? song.id, channelName: song.channelName ?? "",
+                                channelId: song.channelId, durationSec: song.durationSec ?? -1, thumbnailUrl: art,
+                                addedAt: song.addedAt ?? 0, downloadState: .streaming, lastPlayedAt: song.lastPlayedAt,
+                                playCount: song.playCount ?? 0, lastPositionMs: song.lastPositionMs ?? 0, favorite: song.favorite ?? false))
+        }
+        tracks = merged
+        reindex()
+        var saved = Set(channels.map(\.id))
+        for ch in archive.channels ?? [] where YouTubeLinks.isChannelId(ch.id) && saved.insert(ch.id).inserted {
+            channels.append(SavedChannel(id: ch.id, name: ch.name ?? ch.id, avatarUrl: LibraryArchive.publicImage(ch.avatarUrl),
+                                         addedAt: ch.addedAt ?? 0, autoDownload: ch.autoDownload ?? false))
+        }
+        var existing = Set(playlists.map { LibraryArchive.ListEntry(name: $0.name, trackIds: $0.trackIds) })
+        for list in archive.playlists ?? [] {
+            var seen = Set<String>()
+            let ids = (list.trackIds ?? []).filter { index[$0] != nil && seen.insert($0).inserted }
+            guard existing.insert(.init(name: list.name, trackIds: ids)).inserted else { continue }
+            playlists.append(Playlist(id: nextPlaylistId, name: list.name, trackIds: ids, createdAt: list.createdAt ?? 0))
+            nextPlaylistId += 1
+        }
+        persist()
+    }
 }

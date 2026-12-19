@@ -103,6 +103,7 @@ struct ChannelDetails {
 }
 
 enum DownloadState: String, Codable {
+    case streaming = "STREAMING"
     case queued = "QUEUED", resolving = "RESOLVING", downloading = "DOWNLOADING", done = "DONE", failed = "FAILED", paused = "PAUSED"
 
     var isActive: Bool { self == .queued || self == .resolving || self == .downloading }

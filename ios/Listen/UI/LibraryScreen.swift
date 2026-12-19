@@ -27,7 +27,7 @@ struct LibraryScreen: View {
 
     var body: some View {
         let all = app.visibleTracks(library.tracks)
-        let active = all.filter { $0.downloadState != .done && $0.downloadState != .paused }.count
+        let active = all.filter { $0.downloadState.isActive || $0.downloadState == .failed }.count
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 header(all)
@@ -237,6 +237,9 @@ struct LibraryScreen: View {
     @ViewBuilder
     private func playlistsTab(_ all: [Track]) -> some View {
         let c = theme.colors
+        PillButton("Import link", sym: .link, style: .secondary) {
+            router.present(.text(title: "Import playlist", initial: "", placeholder: "Playlist URL", hint: "Paste a public or unlisted YouTube playlist.", confirm: "Preview", validate: { YouTubeLinks.playlistID($0) == nil ? "Enter a YouTube playlist URL" : nil }) { _ = app.openLink($0) })
+        }.expanded().padding(.horizontal, 16).padding(.top, 12)
         if library.playlists.isEmpty {
             EmptyState(title: "No playlists yet", message: "Group tracks the way you like to hear them.", seed: "playlists", action: "New playlist") { newPlaylist() }
                 .padding(.top, 48)

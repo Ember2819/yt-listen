@@ -349,3 +349,27 @@ final class InnerTube: SearchBackend, ChannelBackend, StreamBackend, @unchecked 
                            subscriberCount: subs, description: c["descriptionSnippet"].text, videoCount: videos)
     }
 }
+
+extension InnerTube {
+    func playlist(_ id: String) async throws -> (String?, [VideoItem]) {
+        var params = ["browseId": "VL" + id]
+        var title: String?
+        var items = [VideoItem]()
+        var seen = Set<String>()
+        var cursors = Set<String>()
+        repeat {
+            try Task.checkCancellation()
+            let page = try await call(Self.web, "browse", params)
+            title = title ?? page.at("metadata", "playlistMetadataRenderer", "title").string
+            for row in page.findAll("playlistVideoRenderer") where row["isPlayable"].bool != false {
+                if let item = Self.video(fromRenderer: row), item.canDownload, seen.insert(item.id).inserted {
+                    items.append(item)
+                }
+            }
+            guard let next = Self.continuation(page) else { break }
+            guard cursors.insert(next).inserted, cursors.count < 200 else { throw URLError(.badServerResponse) }
+            params = ["continuation": next]
+        } while true
+        return (title, items)
+    }
+}

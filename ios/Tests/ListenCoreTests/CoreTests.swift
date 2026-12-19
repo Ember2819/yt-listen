@@ -3,6 +3,10 @@ import XCTest
 
 final class LinkTests: XCTestCase {
     func testYouTubeLinks() {
+        XCTAssertEqual(YouTubeLinks.playlistID("https://music.youtube.com/playlist?list=PL1234567890"), "PL1234567890")
+        XCTAssertNil(YouTubeLinks.playlistID("https://youtube.com/watch?v=abcdefghijk&list=PL1234567890"))
+        XCTAssertEqual(Lyric.parse("[00:12.50][00:03.2]line").compactMap(\.time), [3200, 12500])
+        XCTAssertEqual(Lyric.parse("one\ntwo").map(\.text), ["one", "two"])
         XCTAssertFalse(YouTubeLinks.isVideoId("abcdefghijk\n"))
         XCTAssertFalse(SoundCloudID.isTrack("sc.band." + String(repeating: "x", count: 200)))
         XCTAssertEqual(YouTubeLinks.parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1"), .video("dQw4w9WgXcQ"))

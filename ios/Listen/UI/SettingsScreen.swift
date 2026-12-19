@@ -1,7 +1,9 @@
+import UniformTypeIdentifiers
 import SwiftUI
 import UIKit
 
 struct SettingsScreen: View {
+    @AppStorage("bassHaptics") private var bassHaptics = false
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var router: Router
     @EnvironmentObject var settings: SettingsStore
@@ -64,6 +66,7 @@ struct SettingsScreen: View {
                     }
 
                     SettingsGroup(title: "Playback") {
+                        ToggleRow(title: "Haptic bass", detail: "Feel bass beats while Listen is open on a supported iPhone.", isOn: $bassHaptics)
                         ToggleRow(title: "Skip silence", detail: "Jumps over quiet gaps.", isOn: toggle(\.skipSilence))
                         ToggleRow(title: "Normalize volume", detail: "Evens out loud and quiet tracks.", isOn: toggle(\.normalizeVolume))
                         ToggleRow(title: "Loop playlists", detail: "Starts again from the first track when the queue ends.", isOn: toggle(\.loopQueue))
@@ -77,6 +80,7 @@ struct SettingsScreen: View {
 
                     // Group keeps the builder under ten children.
                     Group {
+                        BackupSettings()
                         SettingsGroup(title: "Storage") {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -563,5 +567,49 @@ private struct UpdateStatusCard: View {
         f.timeStyle = .short
         f.dateStyle = Calendar.current.isDateInToday(d) ? .none : .short
         return f.string(from: d)
+    }
+}
+
+private struct BackupSettings: View {
+    @EnvironmentObject var app: AppModel
+    @EnvironmentObject var library: LibraryStore
+    @EnvironmentObject var router: Router
+    @State private var importing = false
+    @State private var busy = false
+
+    var body: some View {
+        SettingsGroup(title: "Library backup") {
+            Text("Merge tracks, favourites, playlists, channels and play history. Audio and sign-in details stay on this device.")
+                .font(.footnote).foregroundColor(.secondary)
+            HStack {
+                Button("Export .listen") {
+                    busy = true
+                    let archive = LibraryArchive(tracks: library.tracks, playlists: library.playlists, channels: library.channels)
+                    Task {
+                        defer { busy = false }
+                        do {
+                            let url = try await Task.detached { try Backup.export(archive) }.value
+                            app.share([url])
+                        } catch { router.show("Couldn’t export this library") }
+                    }
+                }
+                Spacer()
+                if busy { ProgressView() }
+                Button("Import backup") { importing = true }
+            }.disabled(busy).padding(.vertical, 10)
+        }.fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            guard case .success(let url) = result else { return }
+            busy = true
+            Task {
+                defer { busy = false }
+                do {
+                    let archive = try await Task.detached { try Backup.read(url) }.value
+                    router.present(.confirm(title: "Merge library?", message: "This backup contains \(archive.tracks?.count ?? 0) tracks and \(archive.playlists?.count ?? 0) playlists. Existing downloads will be kept.", confirm: "Merge", danger: false) {
+                        library.merge(archive)
+                        router.show("Library merged")
+                    })
+                } catch { router.show("Couldn’t read this Listen backup") }
+            }
+        }
     }
 }

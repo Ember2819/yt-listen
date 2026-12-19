@@ -166,3 +166,13 @@ enum YouTubeLinks {
 
     static func videoThumbnail(_ id: String, quality: String = "hqdefault") -> String { "https://i.ytimg.com/vi/\(id)/\(quality).jpg" }
 }
+
+extension YouTubeLinks {
+    static func playlistID(_ text: String) -> String? {
+        guard let raw = urlInText.first(text)?.value.trimTrailing(".,)]!?"),
+              let url = components(raw.hasPrefix("http") ? raw : "https://" + raw),
+              url.path == "/playlist", let id = queryMap(url)["list"],
+              id.range(of: "^[A-Za-z0-9_-]{10,128}$", options: .regularExpression) != nil else { return nil }
+        return id
+    }
+}

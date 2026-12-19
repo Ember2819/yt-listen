@@ -353,6 +353,7 @@ private struct TopRow: View {
 
 /// What a shared or pasted link points to, with the obvious next step.
 struct SharedLinkSheet: View {
+    @State private var downloadAudio = false
     let maxHeight: CGFloat
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var router: Router
@@ -424,8 +425,8 @@ struct SharedLinkSheet: View {
             Text(v.title).style(.headline).foregroundColor(c.text).lineLimit(3).padding(.top, 14)
             Text(v.channelName).style(.body).foregroundColor(c.textSecondary).padding(.top, 4)
             if !meta.isEmpty { Overline(meta).padding(.top, 4) }
-            if saved, let state = library.track(v.id)?.downloadState, state == .failed || state == .paused {
-                PillButton(state == .failed ? "Retry download" : "Resume download", sym: .download) { app.retry(v.id) }
+            if saved, let state = library.track(v.id)?.downloadState, state == .failed || state == .paused || state == .streaming {
+                PillButton(state == .failed ? "Retry download" : state == .streaming ? "Download" : "Resume download", sym: .download) { app.retry(v.id) }
                     .expanded().padding(.top, 18)
             } else {
                 PillButton(saved ? "In your library" : "Add to library", sym: saved ? .check : .add, style: saved ? .secondary : .primary, enabled: !saved) { app.add(v) }
@@ -451,10 +452,12 @@ struct SharedLinkSheet: View {
             Text(name).style(.headline).foregroundColor(c.text).multilineTextAlignment(.center).padding(.top, 14)
             Overline(plural(items.count, "track") + (length > 0 ? "  \u{00B7}  \(Fmt.total(length))" : "")).padding(.top, 6)
             if let n = note { Text(n).style(.monoSmall).foregroundColor(c.textTertiary).multilineTextAlignment(.center).padding(.top, 4) }
+            Toggle("Download audio", isOn: $downloadAudio).foregroundColor(c.text).padding(.top, 12)
             PillButton("Save as playlist", sym: .add) {
                 closeThen(router) {
                     let id = library.createPlaylist(name)
-                    app.add(items, announce: false)
+                    if downloadAudio { app.add(items, announce: false) }
+                    else { library.insert(items, download: false) }
                     library.addToPlaylist(id, items.map(\.id))
                     router.show("Saved \u{201C}\(name)\u{201D}")
                     router.push(.playlist(id))

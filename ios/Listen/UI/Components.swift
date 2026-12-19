@@ -61,6 +61,7 @@ enum Fmt {
         case .downloading: return "Downloading \(Int((min(1, max(0, t.progress)) * 100).rounded()))%"
         case .failed: return (t.errorMessage?.nilIfBlank).map { "Failed \u{00B7} \($0)" } ?? "Download failed"
         case .paused: return "Paused"
+        case .streaming: return "Streaming"
         case .done: return "On device"
         }
     }

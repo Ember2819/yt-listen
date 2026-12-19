@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.7.0"
-    CURRENT_PROJECT_VERSION: "10700"
+    MARKETING_VERSION: "1.8.0"
+    CURRENT_PROJECT_VERSION: "1.8.0"
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_BITCODE: NO
@@ -24,6 +24,8 @@ targets:
     type: application
     platform: iOS
     dependencies:
+      - target: ListenWidget
+        embed: true
       - target: ListenShare
         embed: true
     sources:
@@ -98,3 +100,26 @@ targets:
             NSExtensionActivationRule:
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsWebURLWithMaxCount: 50
+  ListenWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ListenWidget/ListenWidget.swift
+      - path: Listen/Engine/WidgetState.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ytlisten.widget
+        PRODUCT_NAME: ListenWidget
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Manual
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: ListenWidget/Info.plist
+    info:
+      path: ListenWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Listen
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

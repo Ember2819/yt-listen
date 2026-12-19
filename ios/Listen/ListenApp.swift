@@ -19,6 +19,7 @@ struct ListenApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .background(BassFeedback(player: model.player))
                 .environmentObject(model)
                 .environmentObject(model.router)
                 .environmentObject(model.library)
@@ -30,6 +31,29 @@ struct ListenApp: App {
                 .environmentObject(theme)
                 .tint(theme.colors.accent)
                 .onAppear { DemoData.applyLaunchArguments(model) }
+        }
+    }
+}
+
+private struct BassFeedback: View {
+    @ObservedObject var player: PlayerEngine
+    @AppStorage("bassHaptics") private var enabled = false
+    @Environment(\.scenePhase) private var phase
+    @State private var feedback = UIImpactFeedbackGenerator(style: .rigid)
+
+    var body: some View {
+        Color.clear.task(id: enabled && player.isPlaying && phase == .active) {
+            guard enabled && player.isPlaying && phase == .active else { return }
+            player.spectrum.setHaptics(true)
+            defer { player.spectrum.setHaptics(false) }
+            while !Task.isCancelled {
+                let frame = player.spectrum.snapshot()
+                if frame.beatAge < 0.05 {
+                    feedback.impactOccurred(intensity: CGFloat(min(1, frame.level + 0.35)))
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
         }
     }
 }

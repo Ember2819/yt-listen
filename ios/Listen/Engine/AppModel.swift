@@ -391,10 +391,11 @@ final class AppModel: ObservableObject {
     /// Opens a YouTube, Spotify, SoundCloud or Pandora link (or several YouTube links). Returns false if [text] holds none.
     @discardableResult
     func openLink(_ text: String) -> Bool {
+        let playlist = YouTubeLinks.playlistID(text)
         let collection = YouTubeLinks.collection(text)
         let hasMusic = collection == nil && MusicLinks.find(text) != nil
         let single = YouTubeLinks.parse(text)
-        guard hasMusic || collection != nil || single != nil else { return false }
+        guard playlist != nil || hasMusic || collection != nil || single != nil else { return false }
         sharedLinkTask?.cancel()
         let importID = UUID()
         activeImport = importID
@@ -404,7 +405,11 @@ final class AppModel: ObservableObject {
             guard let self = self else { return }
             defer { if self.activeImport == importID { self.activeImport = nil } }
             do {
-                if hasMusic {
+                if let playlist = playlist {
+                    let (name, items) = try await InnerTube().playlist(playlist)
+                    guard !Task.isCancelled else { return }
+                    self.sharedLink = items.isEmpty ? .failed("No accessible tracks. Check that the playlist is public or unlisted.") : .collection(name, items)
+                } else if hasMusic {
                     let r = try await self.search.resolveMusicLink(text) { done, total in
                         Task { @MainActor in
                             guard self.activeImport == importID else { return }
@@ -443,6 +448,15 @@ final class AppModel: ObservableObject {
     }
 
     func handleIncomingURL(_ url: URL) {
+        if url.scheme == "listen", url.host == "player" {
+            switch url.path {
+            case "/toggle": player.playPause()
+            case "/previous": player.previous()
+            case "/next": player.next()
+            default: break
+            }
+            return
+        }
         // listen://open?url=<link>  or a plain https link handed to the app.
         if url.scheme == "listen" || url.scheme == "ytlisten" {
             let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)

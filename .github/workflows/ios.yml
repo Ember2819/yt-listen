@@ -60,6 +60,9 @@ jobs:
           EXT="$APP/PlugIns/ListenShare.appex"
           ldid -SListenShare/ListenShare.entitlements "$EXT/ListenShare"
           test "$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$EXT/Info.plist")" = "15.0"
+          WIDGET="$APP/PlugIns/ListenWidget.appex/ListenWidget"
+          ldid -SListenWidget/ListenWidget.entitlements "$WIDGET"
+          lipo "$WIDGET" -verify_arch arm64
           ldid -SListen/Listen.entitlements "$APP/Listen"
           VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$APP/Info.plist")
           rm -rf dist && mkdir -p dist/Payload
