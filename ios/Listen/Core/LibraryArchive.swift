@@ -50,11 +50,22 @@ struct LibraryArchive: Codable {
         guard format == "dev.ytlisten.library", version == 1, (tracks?.count ?? 0) <= 100000,
               (channels?.count ?? 0) <= 10000, (playlists?.count ?? 0) <= 5000,
               (playlists ?? []).reduce(0, { $0 + ($1.trackIds?.count ?? 0) }) <= 500000 else { throw CocoaError(.fileReadCorruptFile) }
+        var ids = Set<String>()
         for song in tracks ?? [] {
+            guard ids.insert(song.id).inserted else { throw CocoaError(.fileReadCorruptFile) }
             guard YouTubeLinks.isVideoId(song.id) || SoundCloudID.isTrack(song.id) || NavidromeId.isSong(song.id),
                   (-1...31536000).contains(song.durationSec ?? -1),
                   (0...1000000000).contains(song.playCount ?? 0),
                   (0...31536000000).contains(song.lastPositionMs ?? 0) else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        for list in playlists ?? [] {
+            guard (list.trackIds ?? []).allSatisfy(ids.contains) else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        var saved = Set<String>()
+        for channel in channels ?? [] {
+            guard YouTubeLinks.isChannelId(channel.id), saved.insert(channel.id).inserted else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
         }
     }
 }

@@ -29,6 +29,7 @@ struct Lyric {
         if let id = NavidromeId.songId(track.id) {
             let client = NavidromeClient.shared
             guard let account = await client.account() else { return [] }
+            if let ref = track.thumbnailUrl, NavidromeArt.parse(ref)?.fingerprint != account.fingerprint { return [] }
             if let result = try? await client.call(account, "getLyricsBySongId", [("id", id)]),
                let lyrics = result.at("lyricsList", "structuredLyrics", 0, "line").array, !lyrics.isEmpty {
                 return lyrics.map { Lyric(time: $0["start"].int64, text: $0["value"].string ?? "") }

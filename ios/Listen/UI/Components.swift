@@ -699,7 +699,10 @@ struct DownloadIndicator: View {
     var body: some View {
         let c = theme.colors
         let st = track.downloadState
-        if st == .done {
+        if st == .streaming {
+            Button(action: onRetry) { Glyph(.download, size: 18, color: c.textSecondary).frame(width: 40, height: 40) }
+                .accessibilityLabel("Download audio")
+        } else if st == .done {
             Glyph(.downloaded, size: 16, color: c.textTertiary, weight: .medium).frame(width: 24, height: 24).accessibilityLabel("Downloaded")
         } else {
             let retry = st == .failed || st == .paused

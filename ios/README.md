@@ -1,6 +1,6 @@
 # Listen for iOS
 
-Listen 1.7 runs on arm64 iPhones and iPads. The app and its share extension target **iOS 15.0**. That includes the iPhone 6s on iOS 15.8.8. The iOS code and build workflow live on `ios-port`.
+Listen 1.8 runs on arm64 iPhones and iPads. The app, widget and share extension target **iOS 15.0**. That includes the iPhone 6s on iOS 15.8.8. The iOS code and build workflow live on `ios-port`.
 
 ## Install or update
 
@@ -11,6 +11,12 @@ Listen 1.7 runs on arm64 iPhones and iPads. The app and its share extension targ
 **Settings → Updates** checks GitHub releases for an IPA. A workflow artifact alone does not appear as an in-app update.
 
 ## Listen and save
+
+- Open **Library → Playlists → Import link** to preview a public or unlisted YouTube or YouTube Music playlist. Turn on **Download audio** for offline listening. Otherwise tracks stream when played.
+- Tap **Lyrics** in Now Playing. Tap a timed line to seek. Public songs use LRCLIB and Navidrome songs use your connected server.
+- In **Settings → Library backup**, export or merge an Android-compatible `.listen` archive. Sign in to the original server for restored Navidrome songs. Audio and account details stay on your device.
+- Add the Listen widget to your Home Screen. Tap the small widget to play or pause. Larger sizes also show artwork and skip controls. Controls open Listen.
+- Enable **Haptic bass** in Playback settings for foreground feedback on supported iPhones. Streaming HLS does not supply audio to the beat detector.
 
 - Search YouTube for videos and channels. Tap a result to play, or use **+** to save it. Follow channels and optionally download new uploads.
 - Paste a music link in Search, or choose **Listen** in the iOS share sheet and open the app after sending. Spotify and Pandora links use YouTube matches. Public SoundCloud audio plays directly where available. Restricted tracks fall back to a YouTube match.
@@ -49,6 +55,7 @@ xcodebuild -project Listen.xcodeproj -scheme Listen -configuration Release -sdk 
   -destination 'generic/platform=iOS' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
 APP=build/Build/Products/Release-iphoneos/Listen.app
 ldid -SListenShare/ListenShare.entitlements "$APP/PlugIns/ListenShare.appex/ListenShare"
+ldid -SListenWidget/ListenWidget.entitlements "$APP/PlugIns/ListenWidget.appex/ListenWidget"
 ldid -SListen/Listen.entitlements "$APP/Listen"
 mkdir -p dist/Payload
 cp -R "$APP" dist/Payload/

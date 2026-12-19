@@ -96,3 +96,37 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(ListeningStats.from([r(100, "a", 30_000)], today: 100).currentStreak, 0)
     }
 }
+
+final class ArchiveTests: XCTestCase {
+    func testSparseAndroidArchive() throws {
+        let data = Data(#"{"format":"dev.ytlisten.library","version":1,"tracks":[{"id":"abcdefghijk"}],"playlists":[{"name":"Empty"}]}"#.utf8)
+        var archive = try JSONDecoder().decode(LibraryArchive.self, from: data)
+        try archive.validate()
+        XCTAssertEqual(archive.playlists?.first?.name, "Empty")
+        archive.version = 2
+        XCTAssertThrowsError(try archive.validate())
+        archive.version = 1
+        archive.tracks?[0].id = "../unsafe"
+        XCTAssertThrowsError(try archive.validate())
+    }
+
+    func testPrivateArtworkExcluded() throws {
+        let song = Track(id: "nd.123", title: "Song", channelName: "Artist", durationSec: 200,
+                         thumbnailUrl: "https://private.example/art?token=secret", addedAt: 1,
+                         downloadState: .done, fileName: "secret.mp3", favorite: true)
+        let archive = LibraryArchive(tracks: [song], playlists: [], channels: [])
+        let encoded = try JSONEncoder().encode(archive)
+        XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("secret"))
+        XCTAssertEqual(archive.tracks?.first?.favorite, true)
+    }
+
+    #if canImport(zlib)
+    func testGzipAndTruncation() throws {
+        let data = Data("Listen".utf8)
+        let compressed = try Gzip.transform(data, writing: true)
+        XCTAssertEqual(Array(compressed.prefix(2)), [31, 139])
+        XCTAssertEqual(try Gzip.transform(compressed, writing: false), data)
+        XCTAssertThrowsError(try Gzip.transform(compressed.dropLast(), writing: false))
+    }
+    #endif
+}
