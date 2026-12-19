@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.room.withTransaction
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
 import dev.ytlisten.core.ListenRecord
 import dev.ytlisten.core.ListeningStats
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.io.OutputStream
 import java.time.LocalDate
 
 class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
@@ -67,43 +70,68 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     override suspend fun addVideo(video: VideoItem) = addVideos(listOf(video))
 
     override suspend fun addVideos(videos: List<VideoItem>) {
+        storeVideos(videos, download = true)
+    }
+
+    override suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long =
+        checkNotNull(storeVideos(videos, download, name))
+
+    /** One transaction keeps a large playlist out of observers until every member is in place. */
+    private suspend fun storeVideos(videos: List<VideoItem>, download: Boolean, playlistName: String? = null): Long? {
         val now = System.currentTimeMillis()
         val toEnqueue = ArrayList<String>()
-        db.withTransaction {
-            videos.filter { !it.isLive && (YouTubeLinks.isVideoId(it.id) || SoundCloudId.isTrack(it.id) || NavidromeId.isSong(it.id)) }.distinctBy { it.id }.forEachIndexed { i, v ->
-                val inserted = tracks.insertIgnore(
-                    TrackEntity(
-                        id = v.id,
-                        title = v.title,
-                        channelName = v.channelName,
-                        channelId = v.channelId,
-                        durationSec = v.durationSec,
-                        thumbnailUrl = v.thumbnailUrl ?: if (YouTubeLinks.isVideoId(v.id)) YouTubeLinks.videoThumbnail(v.id) else null,
-                        localThumbPath = null,
-                        addedAt = now - i, // keep the given order stable for "recently added"
-                        downloadState = DownloadState.QUEUED.name,
-                        progress = 0f,
-                        localPath = null,
-                        fileSizeBytes = 0,
-                        errorMessage = null,
-                        lastPlayedAt = null,
-                        playCount = 0,
-                        lastPositionMs = 0,
-                        favorite = false,
-                        sourceUsed = null,
-                        mimeType = null,
-                    ),
+        val playlistId = db.withTransaction {
+            val items = videos.filter {
+                !it.isLive && (YouTubeLinks.isVideoId(it.id) || SoundCloudId.isTrack(it.id) || NavidromeId.isSong(it.id))
+            }.distinctBy { it.id }
+            if (playlistName != null) require(items.isNotEmpty()) { "No playable tracks" }
+            val rows = items.mapIndexed { i, v ->
+                TrackEntity(
+                    id = v.id,
+                    title = v.title,
+                    channelName = v.channelName,
+                    channelId = v.channelId,
+                    durationSec = v.durationSec,
+                    thumbnailUrl = v.thumbnailUrl ?: if (YouTubeLinks.isVideoId(v.id)) YouTubeLinks.videoThumbnail(v.id) else null,
+                    localThumbPath = null,
+                    addedAt = now - i, // keep the given order stable for "recently added"
+                    downloadState = if (download) DownloadState.QUEUED.name else DownloadState.STREAMING.name,
+                    progress = 0f,
+                    localPath = null,
+                    fileSizeBytes = 0,
+                    errorMessage = null,
+                    lastPlayedAt = null,
+                    playCount = 0,
+                    lastPositionMs = 0,
+                    favorite = false,
+                    sourceUsed = null,
+                    mimeType = null,
                 )
-                if (inserted != -1L) {
-                    toEnqueue += v.id
-                } else {
-                    // Already in the library: re-queue if it previously failed / was cancelled.
-                    val n = tracks.transition(v.id, listOf(DownloadState.FAILED.name, DownloadState.PAUSED.name), DownloadState.QUEUED.name, null)
-                    if (n > 0) toEnqueue += v.id
+            }
+            val inserted = tracks.insertAllIgnore(rows)
+            val id = playlistName?.let { name ->
+                val ids = items.map { it.id }
+                // Only an exact repeat is the same import. Preserve local edits and distinct lists with the same name.
+                val existing = playlists.playlists().firstOrNull { it.name == name && playlists.trackIds(it.id) == ids }
+                existing?.id ?: createPlaylist(name).also { newId ->
+                    playlists.insertRefs(ids.mapIndexed { i, trackId -> PlaylistTrackRef(newId, trackId, i) })
                 }
             }
+            if (download) {
+                val retryable = listOf(DownloadState.FAILED.name, DownloadState.PAUSED.name, DownloadState.STREAMING.name)
+                items.forEachIndexed { i, v ->
+                    // Existing files and active downloads are left alone.
+                    if (inserted[i] != -1L || tracks.transition(v.id, retryable, DownloadState.QUEUED.name, null) > 0) {
+                        toEnqueue += v.id
+                    }
+                }
+            }
+            id
         }
-        toEnqueue.forEach { engine.downloads.enqueue(it) }
+        if (toEnqueue.isNotEmpty()) withContext(Dispatchers.IO) {
+            toEnqueue.forEach { engine.downloads.enqueue(it) }
+        }
+        return playlistId
     }
 
     override suspend fun removeTrack(id: String) {
@@ -273,6 +301,44 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
     override suspend fun clearListeningStats() = db.listening().clear()
+
+    // ---- backup ----
+
+    /**
+     * Writes the library backup (see [LibraryBackup]) to [output], which stays open. Reads one consistent snapshot,
+     * then writes outside the transaction so a slow document provider never holds up the database. Throws
+     * [LibraryBackupException] (TOO_LARGE) or the stream's own IOException; part of a file may then be written.
+     */
+    override suspend fun exportLibrary(output: OutputStream) {
+        val snapshot = db.withTransaction { snapshot() }
+        val backup = withContext(Dispatchers.Default) { LibraryBackup.fromLibrary(snapshot, System.currentTimeMillis()) }
+        withContext(Dispatchers.IO) { LibraryBackup.write(backup, output) }
+    }
+
+    /**
+     * Reads and validates a whole backup from [input] (left open) before changing anything, then merges it in one
+     * transaction (see [LibraryImportPlanner]): nothing is removed or overwritten and nothing is downloaded. Throws
+     * [LibraryBackupException] for a file that can't be imported; the library is then unchanged.
+     */
+    override suspend fun importLibrary(input: InputStream): LibraryImportResult {
+        val backup = withContext(Dispatchers.IO) { LibraryBackup.read(input) }
+        return db.withTransaction {
+            val (plan, summary) = LibraryImportPlanner.plan(snapshot(), backup)
+            if (plan.newTracks.isNotEmpty()) tracks.insertAllIgnore(plan.newTracks)
+            for (m in plan.trackMerges) tracks.mergeImported(m.id, m.favorite, m.playCount, m.lastPlayedAt, m.lastPositionMs)
+            for (p in plan.newPlaylists) {
+                val id = playlists.insert(PlaylistEntity(name = p.name, createdAt = p.createdAt))
+                if (p.trackIds.isNotEmpty()) playlists.insertRefs(p.trackIds.mapIndexed { i, t -> PlaylistTrackRef(id, t, i) })
+            }
+            for (a in plan.appends) {
+                playlists.insertRefs(a.trackIds.mapIndexed { i, t -> PlaylistTrackRef(a.playlistId, t, a.startPosition + i) })
+            }
+            if (plan.newChannels.isNotEmpty()) channels.insertAllIgnore(plan.newChannels)
+            summary
+        }
+    }
+
+    private suspend fun snapshot() = LibrarySnapshot(tracks.all(), playlists.playlists(), playlists.refs(), channels.all())
 
     companion object {
         private const val TAG = "Library"

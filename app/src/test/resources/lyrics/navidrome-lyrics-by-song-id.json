@@ -1,0 +1,37 @@
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "type": "navidrome",
+    "serverVersion": "0.53.3",
+    "openSubsonic": true,
+    "lyricsList": {
+      "structuredLyrics": [
+        {
+          "displayArtist": "Home Artist",
+          "displayTitle": "Home Song",
+          "lang": "xxx",
+          "synced": false,
+          "line": [
+            { "value": "First line" },
+            { "value": "" },
+            { "value": "Second line" }
+          ]
+        },
+        {
+          "displayArtist": "Home Artist",
+          "displayTitle": "Home Song",
+          "lang": "eng",
+          "offset": 500,
+          "synced": true,
+          "line": [
+            { "start": 10500, "value": "Second line" },
+            { "start": 2000, "value": "First line" },
+            { "start": 300, "value": "" },
+            { "value": "No time, skipped" }
+          ]
+        }
+      ]
+    }
+  }
+}

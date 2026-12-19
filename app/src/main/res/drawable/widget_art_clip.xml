@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Outline for artwork views: on Android 12+ (clipToOutline) the artwork is cut to these corners. Transparent,
+     so on older versions, where the artwork arrives with its corners already rounded, nothing shows. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <corners android:radius="8dp" />
+</shape>

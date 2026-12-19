@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Widget.Listen.Title" parent="">
+        <item name="android:textColor">@color/widget_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">@font/geist</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="Widget.Listen.Subtitle" parent="">
+        <item name="android:textColor">@color/widget_text_secondary</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:fontFamily">@font/geist</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="Widget.Listen.Button" parent="">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:padding">9dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:background">@drawable/widget_button_bg</item>
+    </style>
+
+    <!-- Play/pause: a container (it takes the click) over a disc and an icon, so the disc can be tinted. -->
+    <style name="Widget.Listen.Play" parent="">
+        <item name="android:layout_width">44dp</item>
+        <item name="android:layout_height">44dp</item>
+        <item name="android:foreground">@drawable/widget_play_ripple</item>
+        <item name="android:contentDescription">@string/widget_play</item>
+    </style>
+
+    <style name="Widget.Listen.PlayDisc" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:scaleType">fitXY</item>
+        <item name="android:src">@drawable/widget_play_disc</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:contentDescription">@null</item>
+    </style>
+
+    <style name="Widget.Listen.PlayIcon" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:padding">11dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:src">@drawable/widget_ic_play</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:contentDescription">@null</item>
+    </style>
+
+    <!-- Artwork: cut to rounded corners on Android 12+; older versions get artwork already rounded. -->
+    <style name="Widget.Listen.Art" parent="">
+        <item name="android:scaleType">fitXY</item>
+        <item name="android:src">@drawable/widget_art_placeholder</item>
+        <item name="android:background">@drawable/widget_art_clip</item>
+        <item name="android:clipToOutline" tools:targetApi="31">true</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:contentDescription">@null</item>
+    </style>
+
+    <!-- The animated "playing" meter: an indeterminate ProgressBar, so the launcher animates it on its own. -->
+    <style name="Widget.Listen.Meter" parent="">
+        <item name="android:layout_width">18dp</item>
+        <item name="android:layout_height">14dp</item>
+        <item name="android:minWidth">18dp</item>
+        <item name="android:maxWidth">18dp</item>
+        <item name="android:minHeight">14dp</item>
+        <item name="android:maxHeight">14dp</item>
+        <item name="android:indeterminate">true</item>
+        <item name="android:indeterminateOnly">true</item>
+        <item name="android:indeterminateDrawable">@drawable/widget_eq</item>
+        <item name="android:visibility">gone</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <!-- Playback position: 0 to 1000. -->
+    <style name="Widget.Listen.Position" parent="@android:style/Widget.ProgressBar.Horizontal">
+        <item name="android:layout_height">3dp</item>
+        <item name="android:minHeight">3dp</item>
+        <item name="android:maxHeight">3dp</item>
+        <item name="android:max">1000</item>
+        <item name="android:progress">0</item>
+        <item name="android:indeterminate">false</item>
+        <item name="android:progressDrawable">@drawable/widget_progress</item>
+        <item name="android:visibility">invisible</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <style name="Widget.Listen.Time" parent="">
+        <item name="android:textColor">@color/widget_text_tertiary</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:fontFamily">@font/geist_mono</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="Widget.Listen.Caption" parent="">
+        <item name="android:textColor">@color/widget_text_tertiary</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:fontFamily">@font/geist</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+</resources>

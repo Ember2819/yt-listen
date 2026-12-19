@@ -144,8 +144,13 @@ interface ListenDao {
     suspend fun clear()
 }
 
+data class SearchableTrack(val id: String, val title: String, val channelName: String)
+
 @Dao
 interface TrackDao {
+    @Query("SELECT id, title, channelName FROM tracks ORDER BY lastPlayedAt DESC, addedAt DESC")
+    suspend fun searchable(): List<SearchableTrack>
+
     @Query("SELECT * FROM tracks ORDER BY addedAt DESC")
     fun byAdded(): Flow<List<TrackEntity>>
 
@@ -191,8 +196,15 @@ interface TrackDao {
     @Query("SELECT id FROM tracks")
     suspend fun allIds(): List<String>
 
+    @Query("SELECT * FROM tracks")
+    suspend fun all(): List<TrackEntity>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertIgnore(track: TrackEntity): Long
+    suspend fun insertAllIgnore(tracks: List<TrackEntity>): List<Long>
+
+    /** Merges a backup's plays, position and favourite into a track (see LibraryImportPlanner). */
+    @Query("UPDATE tracks SET favorite = :favorite, playCount = :playCount, lastPlayedAt = :lastPlayedAt, lastPositionMs = :lastPositionMs WHERE id = :id")
+    suspend fun mergeImported(id: String, favorite: Boolean, playCount: Int, lastPlayedAt: Long?, lastPositionMs: Long)
 
     @Upsert
     suspend fun upsert(track: TrackEntity)
@@ -262,6 +274,12 @@ interface ChannelDao {
     @Query("SELECT * FROM channels WHERE id = :id")
     suspend fun get(id: String): ChannelEntity?
 
+    @Query("SELECT * FROM channels")
+    suspend fun all(): List<ChannelEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(channels: List<ChannelEntity>): List<Long>
+
     @Upsert
     suspend fun upsert(channel: ChannelEntity)
 
@@ -288,6 +306,12 @@ interface PlaylistDao {
 
     @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :id ORDER BY position")
     suspend fun trackIds(id: Long): List<String>
+
+    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position")
+    suspend fun refs(): List<PlaylistTrackRef>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRefs(refs: List<PlaylistTrackRef>): List<Long>
 
     @Insert
     suspend fun insert(p: PlaylistEntity): Long

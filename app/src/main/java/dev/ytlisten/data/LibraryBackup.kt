@@ -1,0 +1,515 @@
+package dev.ytlisten.data
+
+import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.LibraryImportResult
+import dev.ytlisten.core.NavidromeId
+import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.extract.YouTubeLinks
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.URI
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+/**
+ * A library backup (`.listen` file): gzip-compressed JSON holding what the listener built up by hand — saved tracks
+ * from every source (titles, favourites, when they were added, plays and resume positions), playlists in order
+ * (empty ones too) and saved channels.
+ *
+ * Deliberately left out: audio and thumbnails on the device (paths and files), download state, recent searches,
+ * daily listening stats, settings and Navidrome sign-in details. Server tracks retain their song IDs. Navidrome cover links are signed
+ * with the account's token (sometimes its password), so no Navidrome thumbnail is ever written; YouTube thumbnails
+ * are rebuilt from the video id, and only SoundCloud's public CDN artwork links are kept.
+ *
+ * Importing never deletes or overwrites what is already there: see [LibraryImportPlanner].
+ */
+@Serializable
+internal data class BackupFile(
+    val format: String,
+    val version: Int,
+    val exportedAt: Long = 0,
+    val tracks: List<BackupTrack> = emptyList(),
+    val playlists: List<BackupPlaylist> = emptyList(),
+    val channels: List<BackupChannel> = emptyList(),
+)
+
+@Serializable
+internal data class BackupTrack(
+    val id: String,
+    val title: String = "",
+    val channelName: String = "",
+    val channelId: String? = null,
+    val durationSec: Long = -1,
+    val thumbnailUrl: String? = null,
+    val addedAt: Long = 0,
+    val favorite: Boolean = false,
+    val playCount: Int = 0,
+    val lastPlayedAt: Long? = null,
+    val lastPositionMs: Long = 0,
+)
+
+@Serializable
+internal data class BackupPlaylist(
+    val name: String,
+    val createdAt: Long = 0,
+    val trackIds: List<String> = emptyList(),
+)
+
+@Serializable
+internal data class BackupChannel(
+    val id: String,
+    val name: String = "",
+    val avatarUrl: String? = null,
+    val addedAt: Long = 0,
+    val autoDownload: Boolean = false,
+)
+
+/** Only the header, read first so a newer file is reported as such even when the rest has changed shape. */
+@Serializable
+private data class BackupHeader(val format: String? = null, val version: Int? = null)
+
+/**
+ * Why a backup can't be written or read. A subclass of [IOException], so callers that already handle I/O failures
+ * handle these too; [message] is written for the listener and can be shown as is.
+ */
+class LibraryBackupException(val reason: Reason, message: String, cause: Throwable? = null) : IOException(message, cause) {
+    enum class Reason {
+        /** Not gzip, or gzip that isn't a Listen backup. */
+        NOT_A_BACKUP,
+        /** Made by a newer Listen with a format this version can't read. */
+        UNSUPPORTED_VERSION,
+        /** Over [LibraryBackupLimits] (a huge library on export, or a file too big / too many items on import). */
+        TOO_LARGE,
+        /** A Listen backup that is cut short, corrupt or holds values that can't be imported. */
+        INVALID,
+    }
+
+    internal companion object {
+        fun notABackup(cause: Throwable? = null) =
+            LibraryBackupException(Reason.NOT_A_BACKUP, "This file isn’t a Listen library backup.", cause)
+        fun newer() =
+            LibraryBackupException(Reason.UNSUPPORTED_VERSION, "This backup was made by a newer version of Listen. Update the app to import it.")
+        fun tooLargeToImport() = LibraryBackupException(Reason.TOO_LARGE, "This backup is too large to import.")
+        fun tooLargeToExport() = LibraryBackupException(Reason.TOO_LARGE, "The library is too large to back up in one file.")
+        fun invalid(detail: String, cause: Throwable? = null) =
+            LibraryBackupException(Reason.INVALID, "This backup is damaged or incomplete.", cause ?: IllegalArgumentException(detail))
+    }
+}
+
+/**
+ * Bounds for reading untrusted files (and, so every file written can be read back, for writing). Defaults allow far
+ * bigger libraries than anyone keeps (a 10 000-track library is about 2 MB of JSON, ~400 KB compressed) while keeping
+ * a hostile or corrupt file from exhausting memory.
+ */
+internal data class LibraryBackupLimits(
+    val maxCompressedBytes: Long = 16L * 1024 * 1024,
+    val maxJsonBytes: Int = 24 * 1024 * 1024,
+    val maxTracks: Int = 100_000,
+    val maxPlaylists: Int = 5_000,
+    val maxPlaylistEntries: Int = 500_000,
+    val maxChannels: Int = 10_000,
+)
+
+/** A backup that passed validation: ids are well formed and unique, every playlist entry names a track in the file. */
+internal data class ValidBackup(
+    val tracks: List<BackupTrack>,
+    val playlists: List<BackupPlaylist>,
+    val channels: List<BackupChannel>,
+    /** Tracks of a source this version doesn't know (from a newer app); left out along with their playlist entries. */
+    val skippedTracks: Int = 0,
+)
+
+internal object LibraryBackup {
+    const val FORMAT = "dev.ytlisten.library"
+    const val VERSION = 1
+
+    private const val MAX_ID = 200
+    private const val MAX_TEXT = 1_000
+    private const val MAX_URL = 2_000
+    private const val MAX_POSITION_MS = 7L * 24 * 3600 * 1000
+
+    private val CHANNEL_ID = Regex("^[A-Za-z0-9_-]{1,100}$")
+    /** Public image CDNs whose links carry no account data. Anything else (proxies, private servers) is dropped. */
+    private val PUBLIC_IMAGE_HOSTS = listOf("sndcdn.com", "ytimg.com", "ggpht.com", "googleusercontent.com")
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+        encodeDefaults = false
+    }
+
+    fun isSupportedTrackId(id: String) = YouTubeLinks.isVideoId(id) || SoundCloudId.isTrack(id) || NavidromeId.isSong(id)
+
+    // ---- export ----
+
+    /** The backup of [library]: what's written, without anything device- or server-specific. */
+    fun fromLibrary(library: LibrarySnapshot, exportedAt: Long): BackupFile {
+        val refsByPlaylist = library.refs.groupBy { it.playlistId }
+        return BackupFile(
+            format = FORMAT,
+            version = VERSION,
+            exportedAt = exportedAt,
+            tracks = library.tracks.sortedWith(compareByDescending<TrackEntity> { it.addedAt }.thenBy { it.id }).map { t ->
+                BackupTrack(
+                    id = t.id,
+                    title = t.title,
+                    channelName = t.channelName,
+                    channelId = t.channelId,
+                    durationSec = t.durationSec,
+                    thumbnailUrl = exportedThumbnail(t.id, t.thumbnailUrl),
+                    addedAt = t.addedAt,
+                    favorite = t.favorite,
+                    playCount = t.playCount,
+                    lastPlayedAt = t.lastPlayedAt,
+                    lastPositionMs = t.lastPositionMs,
+                )
+            },
+            playlists = library.playlists.sortedWith(compareBy<PlaylistEntity> { it.createdAt }.thenBy { it.id }).map { p ->
+                BackupPlaylist(p.name, p.createdAt, refsByPlaylist[p.id].orEmpty().sortedBy { it.position }.map { it.trackId })
+            },
+            channels = library.channels.sortedWith(compareBy<ChannelEntity> { it.addedAt }.thenBy { it.id }).map { c ->
+                BackupChannel(c.id, c.name, publicImage(c.avatarUrl), c.addedAt, c.autoDownload)
+            },
+        )
+    }
+
+    /**
+     * Writes [backup] to [output] as gzip JSON. [output] is finished and flushed but not closed: the caller owns it.
+     * On failure part of a file may have been written; the caller should delete the document.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun write(backup: BackupFile, output: OutputStream, limits: LibraryBackupLimits = LibraryBackupLimits()) {
+        if (backup.tracks.size > limits.maxTracks || backup.playlists.size > limits.maxPlaylists ||
+            backup.channels.size > limits.maxChannels || backup.playlists.sumOf { it.trackIds.size.toLong() } > limits.maxPlaylistEntries
+        ) throw LibraryBackupException.tooLargeToExport()
+        // Enforce the same limits in both directions, including gzip's header and trailer.
+        if (backup.tracks.any { it.id.length !in 1..MAX_ID || !isSupportedTrackId(it.id) } ||
+            backup.channels.any { !CHANNEL_ID.matches(it.id) }
+        ) throw LibraryBackupException(LibraryBackupException.Reason.INVALID, "The library contains an unsupported track or channel.")
+        GZIPOutputStream(LimitedOutputStream(output, limits.maxCompressedBytes), 64 * 1024).use { gzip ->
+            json.encodeToStream(BackupFile.serializer(), backup, LimitedOutputStream(gzip, limits.maxJsonBytes.toLong()))
+        }
+    }
+
+    // ---- import ----
+
+    /**
+     * Reads and validates a backup from [input] without touching the library. [input] is not closed. Throws
+     * [LibraryBackupException] for anything that isn't a valid backup this version can import.
+     */
+    fun read(input: InputStream, limits: LibraryBackupLimits = LibraryBackupLimits()): ValidBackup =
+        validate(decode(input, limits), limits)
+
+    @OptIn(ExperimentalSerializationApi::class)
+    internal fun decode(input: InputStream, limits: LibraryBackupLimits = LibraryBackupLimits()): BackupFile {
+        val bytes = inflate(input, limits)
+        val header = try {
+            json.decodeFromStream(BackupHeader.serializer(), ByteArrayInputStream(bytes))
+        } catch (e: SerializationException) {
+            throw LibraryBackupException.notABackup(e)
+        } catch (e: IllegalArgumentException) {
+            throw LibraryBackupException.notABackup(e)
+        }
+        if (header.format != FORMAT) throw LibraryBackupException.notABackup()
+        val version = header.version ?: throw LibraryBackupException.invalid("no version")
+        if (version > VERSION) throw LibraryBackupException.newer()
+        if (version < 1) throw LibraryBackupException.invalid("version $version")
+        return try {
+            json.decodeFromStream(BackupFile.serializer(), ByteArrayInputStream(bytes))
+        } catch (e: SerializationException) {
+            throw LibraryBackupException.invalid("unreadable JSON", e)
+        } catch (e: IllegalArgumentException) {
+            throw LibraryBackupException.invalid("unreadable JSON", e)
+        }
+    }
+
+    /** Decompresses into memory, never reading more than the limits allow from the file or out of gzip. */
+    private fun inflate(input: InputStream, limits: LibraryBackupLimits): ByteArray {
+        val raw = LimitedInputStream(input, limits.maxCompressedBytes)
+        val out = ByteArrayOutputStream()
+        var opened = false
+        try {
+            GZIPInputStream(raw, 64 * 1024).use { gz ->
+                opened = true // the gzip header parsed
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = gz.read(buf)
+                    if (n < 0) break
+                    if (out.size().toLong() + n > limits.maxJsonBytes) throw LibraryBackupException.tooLargeToImport()
+                    out.write(buf, 0, n)
+                }
+            }
+        } catch (e: LibraryBackupException) {
+            throw e
+        } catch (e: IOException) {
+            if (raw.exceeded) throw LibraryBackupException.tooLargeToImport()
+            // Before the header: not gzip at all ("Not in GZIP format", or an empty file). After: cut short or corrupt.
+            throw if (opened) LibraryBackupException.invalid("bad gzip", e) else LibraryBackupException.notABackup(e)
+        }
+        if (raw.exceeded) throw LibraryBackupException.tooLargeToImport()
+        return out.toByteArray()
+    }
+
+    internal fun validate(file: BackupFile, limits: LibraryBackupLimits = LibraryBackupLimits()): ValidBackup {
+        if (file.format != FORMAT) throw LibraryBackupException.notABackup()
+        if (file.version > VERSION) throw LibraryBackupException.newer()
+        if (file.version < 1) throw LibraryBackupException.invalid("version ${file.version}")
+        if (file.tracks.size > limits.maxTracks || file.playlists.size > limits.maxPlaylists ||
+            file.channels.size > limits.maxChannels || file.playlists.sumOf { it.trackIds.size.toLong() } > limits.maxPlaylistEntries
+        ) throw LibraryBackupException.tooLargeToImport()
+
+        val seen = HashSet<String>()
+        val skipped = HashSet<String>()
+        val tracks = ArrayList<BackupTrack>(file.tracks.size)
+        for (t in file.tracks) {
+            if (t.id.isEmpty() || t.id.length > MAX_ID) throw LibraryBackupException.invalid("track id")
+            if (!seen.add(t.id)) throw LibraryBackupException.invalid("duplicate track ${t.id}")
+            if (!isSupportedTrackId(t.id)) {
+                skipped += t.id
+                continue
+            }
+            tracks += BackupTrack(
+                id = t.id,
+                title = t.title.take(MAX_TEXT),
+                channelName = t.channelName.take(MAX_TEXT),
+                channelId = t.channelId?.takeIf { CHANNEL_ID.matches(it) },
+                durationSec = t.durationSec.coerceIn(-1, MAX_POSITION_MS / 1000),
+                thumbnailUrl = exportedThumbnail(t.id, t.thumbnailUrl),
+                addedAt = t.addedAt.coerceAtLeast(0),
+                favorite = t.favorite,
+                playCount = t.playCount.coerceAtLeast(0),
+                lastPlayedAt = t.lastPlayedAt?.takeIf { it > 0 },
+                lastPositionMs = t.lastPositionMs.coerceIn(0, MAX_POSITION_MS),
+            )
+        }
+
+        val playlists = file.playlists.map { p ->
+            for (id in p.trackIds) if (id !in seen) throw LibraryBackupException.invalid("playlist entry $id has no track")
+            BackupPlaylist(
+                name = playlistName(p.name),
+                createdAt = p.createdAt.coerceAtLeast(0),
+                trackIds = p.trackIds.filter { it !in skipped }.distinct(),
+            )
+        }
+
+        val channelIds = HashSet<String>()
+        val channels = file.channels.map { c ->
+            if (!CHANNEL_ID.matches(c.id)) throw LibraryBackupException.invalid("channel id")
+            if (!channelIds.add(c.id)) throw LibraryBackupException.invalid("duplicate channel ${c.id}")
+            BackupChannel(c.id, c.name.take(MAX_TEXT), publicImage(c.avatarUrl), c.addedAt.coerceAtLeast(0), c.autoDownload)
+        }
+        return ValidBackup(tracks, playlists, channels, skipped.size)
+    }
+
+    /** As [RoomLibraryRepository.createPlaylist] names them, so names compare equal after a round trip. */
+    fun playlistName(name: String) = name.trim().ifEmpty { "Playlist" }.take(MAX_TEXT)
+
+    /**
+     * The thumbnail link worth keeping for a track: none for YouTube (rebuilt from the id) or Navidrome (signed with
+     * the server account), and SoundCloud's own artwork only when it's a plain public CDN link.
+     */
+    fun exportedThumbnail(id: String, url: String?): String? = if (SoundCloudId.isTrack(id)) publicImage(url) else null
+
+    /** [url] when it's an https link on a public image CDN with no credentials, query or fragment; else null. */
+    fun publicImage(url: String?): String? {
+        if (url == null || url.length > MAX_URL) return null
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val publicHost = PUBLIC_IMAGE_HOSTS.any { host == it || host.endsWith(".$it") }
+        val ok = uri.scheme.equals("https", ignoreCase = true) && publicHost && uri.rawUserInfo == null &&
+            uri.rawQuery == null && uri.rawFragment == null && uri.port == -1
+        return url.takeIf { ok }
+    }
+}
+
+/** What's in the library now, as read inside the import transaction. */
+internal data class LibrarySnapshot(
+    val tracks: List<TrackEntity>,
+    val playlists: List<PlaylistEntity>,
+    val refs: List<PlaylistTrackRef>,
+    val channels: List<ChannelEntity>,
+)
+
+/** Plays, last played time, resume position and favourite merged into a track already in the library. */
+internal data class TrackMerge(val id: String, val favorite: Boolean, val playCount: Int, val lastPlayedAt: Long?, val lastPositionMs: Long)
+
+internal data class NewPlaylist(val name: String, val createdAt: Long, val trackIds: List<String>)
+
+/** Entries added to the end of a playlist already in the library, from [startPosition] on. */
+internal data class PlaylistAppend(val playlistId: Long, val startPosition: Int, val trackIds: List<String>)
+
+internal data class ImportPlan(
+    val newTracks: List<TrackEntity>,
+    val trackMerges: List<TrackMerge>,
+    val newPlaylists: List<NewPlaylist>,
+    val appends: List<PlaylistAppend>,
+    val newChannels: List<ChannelEntity>,
+)
+
+/**
+ * Works out what an import adds, keeping everything already in the library. Importing the same backup again adds
+ * nothing:
+ *  - Tracks are matched by id. New ones are added *not downloaded* (STREAMING, to download by hand) with their
+ *    title, added time, plays, position and favourite. Existing ones keep their title, added time and download; they
+ *    gain the favourite if the backup has it, the higher play count, the later last-played time and the resume
+ *    position that goes with it.
+ *  - Playlists are matched by name and creation time, so two different playlists with the same name stay apart and
+ *    one already imported is found again. A matched playlist keeps its order; tracks it lacks are added at the end.
+ *    A playlist renamed since it was imported counts as a different one and is imported again.
+ *  - Channels are matched by id; existing ones are left alone. New ones keep their auto-download setting, starting
+ *    from the next refresh (only uploads published after that are added).
+ */
+internal object LibraryImportPlanner {
+    data class Result(val plan: ImportPlan, val summary: LibraryImportResult)
+
+    fun plan(existing: LibrarySnapshot, backup: ValidBackup): Result {
+        val have = existing.tracks.associateBy { it.id }
+        val newTracks = ArrayList<TrackEntity>()
+        val merges = ArrayList<TrackMerge>()
+        var favoritesAdded = 0
+        for (b in backup.tracks) {
+            val e = have[b.id]
+            if (e == null) {
+                newTracks += importedTrack(b)
+                if (b.favorite) favoritesAdded++
+                continue
+            }
+            val favorite = e.favorite || b.favorite
+            val playCount = maxOf(e.playCount, b.playCount)
+            val backupNewer = b.lastPlayedAt != null && (e.lastPlayedAt == null || b.lastPlayedAt > e.lastPlayedAt)
+            val lastPlayedAt = if (backupNewer) b.lastPlayedAt else e.lastPlayedAt
+            val position = if (backupNewer) b.lastPositionMs else e.lastPositionMs
+            if (favorite != e.favorite || playCount != e.playCount || lastPlayedAt != e.lastPlayedAt || position != e.lastPositionMs) {
+                merges += TrackMerge(e.id, favorite, playCount, lastPlayedAt, position)
+            }
+            if (favorite && !e.favorite) favoritesAdded++
+        }
+
+        // Existing playlists by (name, createdAt), each matched at most once, oldest id first.
+        val refsByPlaylist = existing.refs.groupBy { it.playlistId }
+        val candidates = existing.playlists.sortedBy { it.id }.groupBy { LibraryBackup.playlistName(it.name) to it.createdAt }
+            .mapValues { ArrayDeque(it.value) }
+        val newPlaylists = ArrayList<NewPlaylist>()
+        val appends = ArrayList<PlaylistAppend>()
+        for (p in backup.playlists) {
+            val match = candidates[p.name to p.createdAt]?.removeFirstOrNull()
+            if (match == null) {
+                newPlaylists += NewPlaylist(p.name, p.createdAt, p.trackIds)
+                continue
+            }
+            val refs = refsByPlaylist[match.id].orEmpty()
+            val present = refs.mapTo(HashSet()) { it.trackId }
+            val missing = p.trackIds.filter { it !in present }
+            if (missing.isNotEmpty()) appends += PlaylistAppend(match.id, (refs.maxOfOrNull { it.position } ?: -1) + 1, missing)
+        }
+
+        val haveChannels = existing.channels.mapTo(HashSet()) { it.id }
+        val newChannels = backup.channels.filter { it.id !in haveChannels }.map { c ->
+            ChannelEntity(c.id, c.name, c.avatarUrl, c.addedAt, c.autoDownload, lastSeenVideoId = null, lastRefreshedAt = 0)
+        }
+
+        return Result(
+            ImportPlan(newTracks, merges, newPlaylists, appends, newChannels),
+            LibraryImportResult(
+                tracksAdded = newTracks.size,
+                playlistsAdded = newPlaylists.size,
+                channelsAdded = newChannels.size,
+                favoritesAdded = favoritesAdded,
+                tracksUpdated = merges.size,
+                playlistsUpdated = appends.size,
+                skippedTracks = backup.skippedTracks,
+                serverTracksAdded = newTracks.count { NavidromeId.isSong(it.id) },
+            ),
+        )
+    }
+
+    private fun importedTrack(b: BackupTrack) = TrackEntity(
+        id = b.id,
+        title = b.title,
+        channelName = b.channelName,
+        channelId = b.channelId,
+        durationSec = b.durationSec,
+        thumbnailUrl = if (YouTubeLinks.isVideoId(b.id)) YouTubeLinks.videoThumbnail(b.id) else b.thumbnailUrl,
+        localThumbPath = null,
+        addedAt = b.addedAt,
+        // Not queued: importing never starts downloads. The track streams until the listener downloads it.
+        downloadState = DownloadState.STREAMING.name,
+        progress = 0f,
+        localPath = null,
+        fileSizeBytes = 0,
+        errorMessage = null,
+        lastPlayedAt = b.lastPlayedAt,
+        playCount = b.playCount,
+        lastPositionMs = b.lastPositionMs,
+        favorite = b.favorite,
+        sourceUsed = null,
+        mimeType = null,
+    )
+}
+
+/** Fails the write once more than [limit] bytes went through, so export never makes a file import would refuse. */
+private class LimitedOutputStream(out: OutputStream, private val limit: Long) : FilterOutputStream(out) {
+    private var count = 0L
+    override fun write(b: Int) {
+        check(1)
+        out.write(b)
+    }
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        check(len)
+        out.write(b, off, len)
+    }
+    private fun check(n: Int) {
+        count += n
+        if (count > limit) throw LibraryBackupException.tooLargeToExport()
+    }
+    override fun close() = flush() // The caller owns the underlying stream.
+}
+
+/** Reads at most [limit] bytes, then reports end of input and sets [exceeded]; never closes the stream under it. */
+private class LimitedInputStream(input: InputStream, private val limit: Long) : FilterInputStream(input) {
+    private var count = 0L
+    var exceeded = false
+        private set
+
+    override fun read(): Int {
+        if (count >= limit) return over()
+        val b = super.read()
+        if (b >= 0) count++
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        if (count >= limit) return over()
+        val n = super.read(b, off, minOf(len.toLong(), limit - count).toInt())
+        if (n > 0) count += n
+        return n
+    }
+
+    /** At the limit: end of input if the file ends here too, otherwise it's over the limit. */
+    private fun over(): Int {
+        if (super.read() >= 0) exceeded = true
+        return -1
+    }
+
+    override fun skip(n: Long): Long {
+        var skipped = 0L
+        while (skipped < n && read() >= 0) skipped++
+        return skipped
+    }
+    override fun available(): Int = 0
+    override fun markSupported() = false
+    override fun close() {}
+}

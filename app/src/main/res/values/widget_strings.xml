@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_label">Listen</string>
+    <string name="widget_description">What\'s playing, with live progress, favourites and playback controls</string>
+    <string name="widget_nothing_playing">Nothing playing</string>
+    <string name="widget_tap_to_open">Tap to open Listen</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_previous">Previous track</string>
+    <string name="widget_next">Next track</string>
+    <string name="widget_favourite_add">Add to favourites</string>
+    <string name="widget_favourite_remove">Remove from favourites</string>
+    <string name="widget_shuffle_on">Turn on shuffle</string>
+    <string name="widget_shuffle_off">Turn off shuffle</string>
+    <!-- The next track in the queue, under the current one. -->
+    <string name="widget_up_next">Next · %1$s</string>
+</resources>

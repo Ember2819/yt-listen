@@ -132,8 +132,8 @@ fun PlaylistScreen(playlistId: Long) {
                     }
                     Spacer(Modifier.height(18.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PillButton("Play", { app.play(tracks) }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, enabled = tracks.isNotEmpty())
-                        PillButton("Shuffle", { app.play(tracks, shuffle = true) }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Shuffle, enabled = tracks.isNotEmpty())
+                        PillButton("Play", { app.playAll(tracks) }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, enabled = tracks.isNotEmpty())
+                        PillButton("Shuffle", { app.playAll(tracks, shuffle = true) }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Shuffle, enabled = tracks.isNotEmpty())
                         CircleIconButton(Icons.Rounded.Add, "Add tracks", { adding = true }, style = CircleStyle.Outline)
                     }
                 }
@@ -196,7 +196,14 @@ private fun AddTracksSheet(state: PlaylistState, model: PlaylistViewModel, onDis
         Column(Modifier.navigationBarsPadding()) {
             SectionHeader("Add tracks", count = "${members.size} in playlist", actionLabel = "Done", onAction = { close {} })
             SlateTextField(query, { query = it }, "Filter library", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), leading = Icons.Rounded.Search, height = 44.dp)
-            LazyColumn(Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 460.dp)) {
+            val list = rememberLazyListState()
+            LazyColumn(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 240.dp, max = 460.dp)
+                    .ditherScrollEdges(list, top = 18.dp, bottom = 18.dp, color = Slate.colors.surface),
+                list,
+            ) {
                 if (visible.isEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {

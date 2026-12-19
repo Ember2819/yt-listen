@@ -9,6 +9,7 @@ object EngineFactory {
     fun search(context: Context, settings: SettingsRepository): SearchRepository = Engine.get(context).search
     fun library(context: Context, settings: SettingsRepository): LibraryRepository = Engine.get(context).library
     fun player(context: Context, library: LibraryRepository, settings: SettingsRepository): PlayerController = Engine.get(context).player
+    fun lyrics(context: Context): LyricsRepository = Engine.get(context).lyrics
 
     fun updates(context: Context, settings: SettingsRepository): UpdateManager = Engine.get(context).updates
     fun navidrome(context: Context): NavidromeRepository = Engine.get(context).navidrome

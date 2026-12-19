@@ -85,6 +85,7 @@ import dev.ytlisten.ui.components.TrackActionsSheet
 import dev.ytlisten.ui.components.TrackRow
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.Illustration
+import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.dither.ditherShelfEdges
 import dev.ytlisten.ui.library.PlaylistArt
 import dev.ytlisten.ui.theme.Radius
@@ -121,7 +122,7 @@ fun HomeScreen() {
             OnReselect(0) { list.animateScrollToItem(0) }
             PullToRefreshBox(model.refreshing, model::refresh, Modifier.fillMaxSize()) {
                 LazyColumn(
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().ditherScrollEdges(list),
                     state = list,
                     contentPadding = PaddingValues(top = 10.dp, bottom = bottom + 12.dp),
                 ) {

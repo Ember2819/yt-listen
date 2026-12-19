@@ -120,6 +120,34 @@ fun DitherFade(modifier: Modifier = Modifier, color: Color = Slate.colors.bg, he
     )
 }
 
+/**
+ * Fills the node with [color], solid along [edge] and dissolving across the node to nothing at the far side, so it
+ * never ends in a line. [alpha] is read in the draw phase.
+ */
+fun Modifier.ditherRamp(edge: DitherEdge, color: Color, alpha: () -> Float = { 1f }): Modifier = drawWithCache {
+    val vertical = edge == DitherEdge.Top || edge == DitherEdge.Bottom
+    val length = if (vertical) size.height else size.width
+    // Coarser cells on a long ramp: a tile holds at most 256 of them.
+    val cell = max(fineCellPx(), kotlin.math.ceil(length / 256f).toInt())
+    val cells = max(2, (length / cell).roundToInt())
+    val brush = tileBrush(
+        DitherTiles.ramp(color.toArgb(), cell, cells, edge),
+        x = if (vertical) TileMode.Repeated else TileMode.Clamp,
+        y = if (vertical) TileMode.Clamp else TileMode.Repeated,
+    )
+    // Anchor the ramp at its solid edge.
+    val shift = length - cells * cell
+    onDrawBehind {
+        val a = alpha()
+        if (a <= 0f) return@onDrawBehind
+        when (edge) {
+            DitherEdge.Right -> translate(left = shift) { drawRect(brush, Offset(-shift, 0f), size, alpha = a) }
+            DitherEdge.Bottom -> translate(top = shift) { drawRect(brush, Offset(0f, -shift), size, alpha = a) }
+            else -> drawRect(brush, alpha = a)
+        }
+    }
+}
+
 /** A flat, static dither texture. */
 fun Modifier.ditherTexture(color: Color, density: Float): Modifier = drawWithCache {
     val brush = tileBrush(DitherTiles.density(color.toArgb(), fineCellPx(), density))

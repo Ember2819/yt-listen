@@ -69,7 +69,7 @@ val MiniPlayerHeight = 64.dp
 private val MiniArtSize = 44.dp
 private val MiniArtStart = 10.dp
 
-internal enum class PlayerOverlay { None, Queue, Sleep, Speed, Menu }
+internal enum class PlayerOverlay { None, Queue, Sleep, Speed, Lyrics, Menu }
 
 private data class ArtKey(val id: String, val url: String?)
 
@@ -290,6 +290,7 @@ fun PlayerHost(
         PlayerOverlay.Queue -> QueueSheet(state) { overlay = PlayerOverlay.None }
         PlayerOverlay.Sleep -> SleepTimerSheet(state) { overlay = PlayerOverlay.None }
         PlayerOverlay.Speed -> SpeedSheet(state) { overlay = PlayerOverlay.None }
+        PlayerOverlay.Lyrics -> LyricsSheet(track, clock, state.isPlaying || state.isBuffering) { overlay = PlayerOverlay.None }
         PlayerOverlay.Menu -> TrackActionsSheet(track, onDismiss = { overlay = PlayerOverlay.None }, showQueueActions = false)
     }
 }

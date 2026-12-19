@@ -17,7 +17,7 @@ import kotlinx.serialization.json.contentOrNull
 import java.net.URLEncoder
 
 /** Piped API (https://docs.piped.video/docs/api-documentation/). Streams are proxied, so URLs work from any IP. */
-class PipedBackend(context: Context, private val settings: SettingsRepository) : SearchBackend, ChannelBackend, StreamBackend {
+class PipedBackend(context: Context, private val settings: SettingsRepository) : SearchBackend, ChannelBackend, StreamBackend, PlaylistBackend {
     override val name = "Piped"
 
     private val pool = InstancePool(
@@ -151,6 +151,26 @@ class PipedBackend(context: Context, private val settings: SettingsRepository) :
         return api("/nextpage/channel/$channelId?nextpage=${enc(page.nextpage)}") { o, _ ->
             val videos = o?.arrAt("relatedStreams")?.mapNotNull { it.obj()?.let { v -> mapVideo(v, page.name, channelId) } } ?: emptyList()
             Page(videos, o?.str("nextpage")?.let { ChannelCursor(channelId, it, page.name) })
+        }
+    }
+
+    // ---- playlists ----
+
+    private data class PlaylistCursor(val nextpage: String)
+
+    override suspend fun playlistPage(id: String, cursor: Any?): PlaylistPage {
+        val c = cursor as? PlaylistCursor
+        val path = if (c != null) "/nextpage/playlists/${enc(id)}?nextpage=${enc(c.nextpage)}" else "/playlists/${enc(id)}"
+        return api(path) { o, _ ->
+            o ?: throw java.io.IOException("Malformed playlist response")
+            val raw = o.arrAt("relatedStreams") ?: throw java.io.IOException("Malformed playlist response")
+            val items = raw.mapNotNull { it.obj()?.let { v -> mapVideo(v) } }
+            PlaylistPage(
+                name = if (c == null) o.str("name") else null,
+                items = items,
+                unavailable = raw.size - items.size,
+                next = o.str("nextpage")?.let { PlaylistCursor(it) },
+            )
         }
     }
 

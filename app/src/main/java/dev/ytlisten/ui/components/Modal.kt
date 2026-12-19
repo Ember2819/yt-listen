@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
@@ -48,9 +47,6 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.ytlisten.ui.dither.DitherEdge
-import dev.ytlisten.ui.dither.ditherEdge
-import dev.ytlisten.ui.theme.LocalDither
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Slate
 
@@ -82,7 +78,6 @@ private fun ModalLayer(
 ) {
     val colors = Slate.colors
     val still = LocalReduceMotion.current
-    val dither = LocalDither.current
     val shown = remember { Animatable(0f) }
     val focus = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
@@ -138,8 +133,7 @@ private fun ModalLayer(
                         }
                     },
             ) {
-                Box(Modifier.fillMaxWidth().height(14.dp).ditherEdge(DitherEdge.Top, colors.hairlineStrong, 14.dp, dither))
-                Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 16.dp)) {
+                Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 16.dp)) {
                     Text(title, Modifier.semantics { heading() }, style = Slate.type.headline)
                     Column(Modifier.weight(1f, fill = false).padding(top = 12.dp), content = content)
                     Row(

@@ -1,0 +1,42 @@
+[
+  {
+    "id": 201,
+    "trackName": "Hello, Goodbye",
+    "artistName": "The Beatles",
+    "albumName": "Magical Mystery Tour",
+    "duration": 208.0,
+    "instrumental": false,
+    "plainLyrics": "You say yes, I say no",
+    "syncedLyrics": "[00:05.00] You say yes, I say no"
+  },
+  {
+    "id": 202,
+    "trackName": "Hello",
+    "artistName": "Adele",
+    "albumName": "25",
+    "duration": 295.0,
+    "instrumental": false,
+    "plainLyrics": "Hello, it's me",
+    "syncedLyrics": "[00:12.50] Hello, it's me\n[00:16.00] I was wondering"
+  },
+  {
+    "id": 203,
+    "trackName": "Hello",
+    "artistName": "Lionel Richie",
+    "albumName": "Can't Slow Down",
+    "duration": 251.0,
+    "instrumental": false,
+    "plainLyrics": "Hello, is it me you're looking for",
+    "syncedLyrics": null
+  },
+  {
+    "id": 204,
+    "trackName": "Hello",
+    "artistName": "Some Lofi Producer",
+    "albumName": "Beats",
+    "duration": 296.0,
+    "instrumental": true,
+    "plainLyrics": null,
+    "syncedLyrics": null
+  }
+]

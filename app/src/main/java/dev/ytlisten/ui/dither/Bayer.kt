@@ -47,7 +47,7 @@ enum class DitherEdge { Top, Bottom, Left, Right }
  * device pixels (so they stay crisp) and are cached, so effects cost one textured rect.
  */
 internal object DitherTiles {
-    private data class Key(val kind: Int, val color: Int, val cell: Int, val a: Int)
+    private data class Key(val kind: Int, val color: Int, val cell: Int, val a: Int, val b: Int = 0)
 
     private val cache = object : LruCache<Key, Bitmap>(4 * 1024 * 1024) {
         override fun sizeOf(key: Key, value: Bitmap) = value.byteCount
@@ -78,16 +78,23 @@ internal object DitherTiles {
         }
     }
 
-    /** A fade that is solid at [edge] and dissolves away from it over [length] cells. */
-    fun ramp(color: Int, cell: Int, length: Int, edge: DitherEdge): Bitmap {
+    /**
+     * A fade that is solid at [edge] and dissolves away from it over [length] cells. [peak] (0..1) is the density
+     * it starts from. [phase] shifts the pattern along the ramp by that many cells, so a ramp drawn [phase] cells
+     * into a grid lines up with a [density] tile drawn from the grid's start.
+     */
+    fun ramp(color: Int, cell: Int, length: Int, edge: DitherEdge, peak: Float = 1f, phase: Int = 0): Bitmap {
         val n = length.coerceIn(2, 256)
-        return cached(Key(1 + edge.ordinal, color, cell, n)) {
+        val level = (peak.coerceIn(0f, 1f) * 64).roundToInt()
+        val shift = phase and 7
+        return cached(Key(1 + edge.ordinal, color, cell, n, level * 8 + shift)) {
             val vertical = edge == DitherEdge.Top || edge == DitherEdge.Bottom
             val reversed = edge == DitherEdge.Bottom || edge == DitherEdge.Right
             render(if (vertical) 8 else n, if (vertical) n else 8, cell, color) { x, y ->
                 val i = if (vertical) y else x
                 val t = (if (reversed) n - 1 - i else i) / (n - 1f)
-                Bayer.threshold(x, y) < (1f - t).pow(1.35f)
+                val threshold = if (vertical) Bayer.threshold(x, y + shift) else Bayer.threshold(x + shift, y)
+                threshold < level / 64f * (1f - t).pow(1.35f)
             }
         }
     }

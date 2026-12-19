@@ -294,7 +294,7 @@ private fun Suggestions(model: SearchViewModel, bottom: Dp, onPick: (String) -> 
     val rows = remember(typed, suggestions) { (listOf(typed) + suggestions).filter { it.isNotEmpty() }.distinct() }
     val state = rememberLazyListState()
     TopThenFocus(state)
-    LazyColumn(Modifier.fillMaxSize(), state, PaddingValues(top = 6.dp, bottom = bottom + 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(state), state, PaddingValues(top = 6.dp, bottom = bottom + 16.dp)) {
         items(rows, key = { it }) { text ->
             Row(
                 Modifier

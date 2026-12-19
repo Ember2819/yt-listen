@@ -46,6 +46,7 @@ fun downloadStatusText(track: Track): String = when (track.downloadState) {
     DownloadState.DOWNLOADING -> "Downloading ${(track.progress.coerceIn(0f, 1f) * 100).roundToInt()}%"
     DownloadState.FAILED -> track.errorMessage?.takeIf { it.isNotBlank() }?.let { "Failed · $it" } ?: "Download failed"
     DownloadState.PAUSED -> "Paused"
+    DownloadState.STREAMING -> "Streaming"
     DownloadState.DONE -> "On device"
 }
 
@@ -71,6 +72,10 @@ fun DownloadIndicator(track: Track, onRetry: () -> Unit, onCancel: () -> Unit, m
         Box(modifier.size(24.dp), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.DownloadDone, "Downloaded", Modifier.size(16.dp), tint = colors.textTertiary)
         }
+        return
+    }
+    if (track.downloadState == DownloadState.STREAMING) {
+        CircleIconButton(Icons.Rounded.ArrowDownward, "Download for offline listening", onRetry, modifier, size = CircleSize.S)
         return
     }
     val retry = track.downloadState == DownloadState.FAILED || track.downloadState == DownloadState.PAUSED

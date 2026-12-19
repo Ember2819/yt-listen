@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Favorite
@@ -90,6 +91,7 @@ import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SortOrder
 import dev.ytlisten.core.Track
+import dev.ytlisten.extract.YouTubeLinks
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalDeps
@@ -194,7 +196,7 @@ fun LibraryScreen() {
                     }
                 }
             }
-            val active = tracks?.total.orEmpty().count { it.downloadState != DownloadState.DONE && it.downloadState != DownloadState.PAUSED }
+            val active = tracks?.total.orEmpty().count { it.downloadState.showInDownloadStatus }
             SegmentedTabs(
                 tabs,
                 tab,
@@ -495,16 +497,27 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
 @Composable
 private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: Dp) {
     val playlists by model.playlists.collectAsStateWithLifecycle()
+    val app = LocalApp.current
     val nav = LocalNav.current
     val context = LocalContext.current
     val byId = remember(tracks) { tracks.associateBy { it.id } }
     var creating by rememberSaveable { mutableStateOf(false) }
+    var importing by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf<Playlist?>(null) }
     var renaming by remember { mutableStateOf<Playlist?>(null) }
     var deleting by remember { mutableStateOf<Playlist?>(null) }
 
     TabList(bottom) {
         val list = playlists
+        item(key = "new") {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PillButton("New playlist", { creating = true }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Add)
+                PillButton("Import link", { importing = true }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Link)
+            }
+        }
         if (list == null) {
             item { SkeletonRows(SkeletonKind.Track, 5, Modifier.padding(top = 12.dp)) }
         } else if (list.isEmpty()) {
@@ -512,16 +525,11 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
                 EmptyState(
                     Illustration.Stack,
                     "No playlists yet",
-                    "Group tracks the way you like to hear them.",
+                    "Group tracks from your library or import a playlist from YouTube.",
                     Modifier.padding(top = 24.dp),
-                    actionLabel = "New playlist",
-                    onAction = { creating = true },
                 )
             }
         } else {
-            item(key = "new") {
-                PillButton("New playlist", { creating = true }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp), PillStyle.Secondary, Icons.Rounded.Add)
-            }
             items(list, key = { it.id }) { playlist ->
                 val members = playlist.trackIds.mapNotNull { byId[it] }
                 Row(
@@ -547,6 +555,16 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
 
     if (creating) {
         NameDialog("New playlist", "Create", { name -> model.createPlaylist(name) { nav.openPlaylist(it) } }, { creating = false })
+    }
+    if (importing) {
+        NameDialog(
+            "Import YouTube playlist", "Preview",
+            onConfirm = { YouTubeLinks.playlistId(it)?.let(app::openPlaylistLink) },
+            onDismiss = { importing = false },
+            placeholder = "Paste a playlist link",
+            hint = "Use a public or unlisted playlist from YouTube or YouTube Music.",
+            error = { if (it.isNotBlank() && YouTubeLinks.playlistId(it) == null) "Enter a YouTube playlist link." else null },
+        )
     }
     menu?.let { playlist ->
         SlateSheet({ menu = null }) { close ->
@@ -615,7 +633,7 @@ private fun DownloadsTab(model: LibraryViewModel, list: TrackList?, storage: Lon
                 EmptyState(
                     Illustration.Download,
                     "Nothing downloading",
-                    if (done.isEmpty()) "Anything you add is downloaded here automatically." else "Everything in your library is on this device.",
+                    if (all.size > done.size) "Tap the download arrow beside a track to keep it offline." else if (done.isEmpty()) "Downloads will appear here." else "Everything in your library is on this device.",
                 )
             }
         }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,10 +31,12 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -42,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.extract.YouTubeLinks
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
@@ -61,6 +65,7 @@ import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SkeletonBlock
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.SlateSheet
+import dev.ytlisten.ui.components.SlateToggle
 import dev.ytlisten.ui.components.rememberInLibrary
 import dev.ytlisten.ui.components.videoMeta
 import dev.ytlisten.ui.dither.rememberShimmerPhase
@@ -87,7 +92,15 @@ fun SharedLinkSheet() {
             ) { shown ->
                 when (shown) {
                     LinkState.Idle -> Box(Modifier.fillMaxWidth().height(1.dp))
-                    is LinkState.Resolving -> Resolving(shown.text)
+                    is LinkState.Resolving -> Resolving(shown.text) { close {} }
+                    is LinkState.VideoOrPlaylist -> {
+                        Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("This video is part of a YouTube playlist.", style = Slate.type.body)
+                            val mix = shown.playlistId.startsWith("RD") && !shown.playlistId.startsWith("RDCLAK")
+                            PillButton(if (mix) "Open mix (up to 100 tracks)" else "Open playlist", { app.openPlaylistLink(shown.playlistId) }, Modifier.fillMaxWidth())
+                            PillButton("Just the video", { app.openLink(YouTubeLinks.shortVideoUrl(shown.videoId)) }, Modifier.fillMaxWidth(), PillStyle.Secondary)
+                        }
+                    }
                     is LinkState.Failed -> ErrorState(
                         shown.message,
                         if (shown.canRetry) ({ app.openLink(shown.text) }) else null,
@@ -97,7 +110,7 @@ fun SharedLinkSheet() {
                         is SearchItem.Video -> FoundVideo(item.video, shown.note, close)
                         is SearchItem.Channel -> FoundChannel(item.channel, close)
                     }
-                    is LinkState.FoundCollection -> FoundCollection(shown.name, shown.items, shown.note, close)
+                    is LinkState.FoundCollection -> FoundCollection(shown, close)
                 }
             }
         }
@@ -105,13 +118,16 @@ fun SharedLinkSheet() {
 }
 
 @Composable
-private fun Resolving(link: String) {
+private fun Resolving(link: String, cancel: () -> Unit) {
     val phase = rememberShimmerPhase()
     Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SkeletonBlock(phase, Modifier.fillMaxWidth().aspectRatio(16f / 9f), Radius.l)
         SkeletonBlock(phase, Modifier.fillMaxWidth(0.8f).height(18.dp))
         SkeletonBlock(phase, Modifier.fillMaxWidth(0.45f).height(12.dp))
-        Text(link, style = Slate.type.monoSmall, color = Slate.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(link, Modifier.weight(1f), style = Slate.type.mono, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            PillButton("Cancel", cancel, style = PillStyle.Ghost, compact = true)
+        }
     }
 }
 
@@ -151,9 +167,11 @@ private fun FoundVideo(video: VideoItem, note: String?, close: (() -> Unit) -> U
 }
 
 @Composable
-private fun FoundCollection(name: String?, items: List<VideoItem>, note: String?, close: (() -> Unit) -> Unit) {
+private fun FoundCollection(collection: LinkState.FoundCollection, close: (() -> Unit) -> Unit) {
     val app = LocalApp.current
     val nav = LocalNav.current
+    val (name, items, note, youtubePlaylist) = collection
+    var download by remember(collection) { mutableStateOf(!youtubePlaylist) }
     val tracks = remember(items) { items.map { it.asStreamTrack() } }
     Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         PlaylistArt(tracks, Modifier.size(120.dp), Radius.l)
@@ -164,10 +182,19 @@ private fun FoundCollection(name: String?, items: List<VideoItem>, note: String?
         if (note != null) {
             Text(note, Modifier.padding(top = 4.dp), style = Slate.type.monoSmall, color = Slate.colors.textTertiary, textAlign = TextAlign.Center)
         }
-        Spacer(Modifier.height(18.dp))
+        if (youtubePlaylist) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 10.dp).toggleable(download, role = Role.Switch) { download = it },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Download ${plural(items.size, "track")} for offline listening", Modifier.weight(1f), style = Slate.type.bodyStrong)
+                SlateToggle(download, null)
+            }
+        }
+        Spacer(Modifier.height(if (youtubePlaylist) 8.dp else 18.dp))
         PillButton(
-            "Save as playlist",
-            { close { app.saveCollection(name, items) { id -> nav.openPlaylist(id) } } },
+            if (youtubePlaylist) "Import playlist" else "Save as playlist",
+            { close { app.saveCollection(name, items, download) { id -> nav.openPlaylist(id) } } },
             Modifier.fillMaxWidth(),
             PillStyle.Primary,
             Icons.Rounded.Add,

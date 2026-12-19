@@ -66,6 +66,7 @@ import dev.ytlisten.core.ColorPalette
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.ThemeMode
 import dev.ytlisten.core.WallpaperStyle
+import dev.ytlisten.playback.HapticBass
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalNav
@@ -88,6 +89,7 @@ import dev.ytlisten.ui.components.SegmentedTabs
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SlateToggle
 import dev.ytlisten.ui.components.tappable
+import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.LocalWallpaper
@@ -114,6 +116,15 @@ fun SettingsScreen() {
         }
     }
     val update by model.update.collectAsStateWithLifecycle()
+    val backup = app.backup
+    val resolver = context.applicationContext.contentResolver
+    val backupState by backup.state.collectAsStateWithLifecycle()
+    val exportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(LibraryTransfer.EXPORT_TYPE),
+    ) { uri -> if (uri != null) backup.export(resolver, uri) }
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) backup.pickedImport(resolver, uri)
+    }
     var editingPiped by rememberSaveable { mutableStateOf(false) }
     var editingRepo by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -122,6 +133,7 @@ fun SettingsScreen() {
     val server by model.server.collectAsStateWithLifecycle()
     val bottom = LocalBottomInset.current
     val nav = LocalNav.current
+    val canVibrate = remember(context) { HapticBass.isAvailable(context) }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Settings", large = true)
@@ -131,7 +143,7 @@ fun SettingsScreen() {
         }
         val scroll = rememberLazyListState()
         OnReselect(3) { scroll.animateScrollToItem(0) }
-        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(scroll), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
             group("Appearance") {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Text("Theme", style = Slate.type.bodyStrong)
@@ -205,6 +217,13 @@ fun SettingsScreen() {
                 ToggleRow("Loop playlists", "Starts again from the first track when the queue ends.", current.loopQueue) { on ->
                     set { it.copy(loopQueue = on) }
                 }
+                if (canVibrate) {
+                    ToggleRow(
+                        "Haptic bass",
+                        "Pulses your phone with the kick drum and bass, at your media vibration strength.",
+                        current.hapticBass,
+                    ) { on -> set { it.copy(hapticBass = on) } }
+                }
             }
             group("Sources") {
                 ToggleRow("yt-dlp fallback", "Tries yt-dlp when the faster sources fail.", current.enableYtDlpFallback) { on ->
@@ -238,6 +257,14 @@ fun SettingsScreen() {
                     }
                     PillButton("Clear downloads", { confirmClear = true }, style = PillStyle.Danger, enabled = storage.downloaded.isNotEmpty())
                 }
+            }
+            group("Library backup") {
+                LibraryBackupContent(
+                    state = backupState,
+                    onExport = { runCatching { exportPicker.launch(backup.suggestedFileName()) }.onFailure { app.message("No file manager to save with") } },
+                    onImport = { runCatching { importPicker.launch(LibraryTransfer.IMPORT_TYPES) }.onFailure { app.message("No file manager to open with") } },
+                    onDismiss = backup::dismiss,
+                )
             }
             group("Updates") {
                 val repo = model.effectiveRepo(current)
@@ -312,6 +339,15 @@ fun SettingsScreen() {
             model::disconnectServer,
             { confirmDisconnect = false },
             danger = true,
+        )
+    }
+    (backupState as? BackupState.ConfirmImport)?.let { pending ->
+        ConfirmDialog(
+            "Import library?",
+            listOfNotNull(pending.name, IMPORT_CONSEQUENCES).joinToString("\n\n"),
+            "Import",
+            { backup.confirmImport(resolver) },
+            backup::dismiss,
         )
     }
     if (confirmClear) {

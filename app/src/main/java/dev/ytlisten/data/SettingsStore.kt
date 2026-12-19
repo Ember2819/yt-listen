@@ -75,6 +75,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
         val skipSilence = booleanPreferencesKey("skip_silence")
         val normalize = booleanPreferencesKey("normalize_volume")
         val loopQueue = booleanPreferencesKey("loop_queue")
+        val hapticBass = booleanPreferencesKey("haptic_bass")
         val ytDlp = booleanPreferencesKey("enable_ytdlp")
         val piped = stringPreferencesKey("piped_instance")
         val updateRepo = stringPreferencesKey("update_repo")
@@ -98,6 +99,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             skipSilence = p.safe(K.skipSilence) ?: d.skipSilence,
             normalizeVolume = p.safe(K.normalize) ?: d.normalizeVolume,
             loopQueue = p.safe(K.loopQueue) ?: d.loopQueue,
+            hapticBass = p.safe(K.hapticBass) ?: d.hapticBass,
             enableYtDlpFallback = p.safe(K.ytDlp) ?: d.enableYtDlpFallback,
             pipedInstance = p.safe(K.piped)?.takeIf { it.isNotBlank() },
             updateRepo = p.safe(K.updateRepo)?.takeIf { it.isNotBlank() },
@@ -126,6 +128,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             p[K.skipSilence] = n.skipSilence
             p[K.normalize] = n.normalizeVolume
             p[K.loopQueue] = n.loopQueue
+            p[K.hapticBass] = n.hapticBass
             p[K.ytDlp] = n.enableYtDlpFallback
             p.putOrRemove(K.piped, n.pipedInstance?.trim())
             p.putOrRemove(K.updateRepo, n.updateRepo?.trim())

@@ -65,14 +65,40 @@ class SpectrumTapTest {
         assertTrue(read(120_000_000).all { it == 0f })
     }
 
-    @Test fun stoppedTracesSettleAndStopInvalidating() {
+    @Test fun stoppedLevelsSettleAndStopInvalidating() {
         val levels = VisualizerLevels()
         AudioSpectrum.publish(FloatArray(AudioSpectrum.BANDS) { 0.8f }, 100_000_000)
         assertTrue(levels.update(100_000_000 + outputDelay, true))
-        assertTrue(levels.traces.first()[0] > levels.traces.last()[0])
+        assertTrue(levels.bands[0] > 0f)
+        assertTrue(levels.peaks[0] >= levels.bands[0])
         repeat(160) { levels.update(180_000_000L + it * 20_000_000L, false) }
+        assertEquals(0f, levels.bands.max())
+        assertEquals(0f, levels.peaks.max())
         val frame = levels.frame
         assertTrue(!levels.update(4_000_000_000, false))
         assertEquals(frame, levels.frame)
+    }
+
+    @Test fun capsHoldTheirHighThenFallBehindTheBars() {
+        val levels = VisualizerLevels()
+        AudioSpectrum.publish(FloatArray(AudioSpectrum.BANDS) { 0.9f }, 100_000_000)
+        val start = 100_000_000 + outputDelay
+        levels.update(start, true)
+        val high = levels.peaks[3]
+        // Silence from here: the bars drop straight away, the caps wait a moment.
+        fun at(ms: Long) {
+            var t = start + 16_000_000L
+            while (t <= start + ms * 1_000_000L) {
+                levels.update(t, false)
+                t += 16_000_000L
+            }
+        }
+        at(200)
+        assertEquals(high, levels.peaks[3], 0f)
+        assertTrue(levels.bands[3] < high)
+        val levels2 = levels.peaks[3]
+        at(700)
+        assertTrue(levels.peaks[3] < levels2)
+        assertTrue(levels.peaks[3] >= levels.bands[3])
     }
 }

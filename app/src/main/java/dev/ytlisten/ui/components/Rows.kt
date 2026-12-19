@@ -211,7 +211,7 @@ fun TrackRow(
                         Spacer(Modifier.width(6.dp))
                     }
                     Text(
-                        if (done) track.channelName else downloadStatusText(track),
+                        if (done || track.downloadState == DownloadState.STREAMING) track.channelName else downloadStatusText(track),
                         Modifier.weight(1f, fill = false),
                         style = Slate.type.small,
                         color = if (track.downloadState == DownloadState.FAILED) colors.danger else colors.textSecondary,
@@ -236,7 +236,7 @@ fun TrackRow(
             } else if (!selectionMode) {
                 DownloadIndicator(
                     track,
-                    onRetry = { app.perform { library.retryDownload(track.id) } },
+                    onRetry = { app.download(track) },
                     onCancel = { app.perform { library.cancelDownload(track.id) } },
                 )
                 if (onMore != null) {

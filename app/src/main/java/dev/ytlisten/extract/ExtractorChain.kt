@@ -14,11 +14,14 @@ import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.MusicService
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.YouTubePlaylist
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -135,6 +138,7 @@ class ChainSearchRepository(
 ) : SearchRepository {
     private val searchBackends: List<SearchBackend> = listOf(newPipe, piped, invidious)
     private val channelBackends: List<ChannelBackend> = listOf(newPipe, piped, invidious)
+    private val playlistBackends: List<PlaylistBackend> = listOf(newPipe, piped, invidious)
 
     private fun timeout(b: Backend) = if (b is NewPipeBackend) 20_000L else 35_000L
 
@@ -238,6 +242,43 @@ class ChainSearchRepository(
                 }
             }
         }.awaitAll().filterNotNull()
+    }
+
+    /**
+     * The first page comes from the first source that can read it (NewPipe → Piped → Invidious); every later page
+     * from that same source, since their cursors don't mix. YouTube saying the playlist is private or gone ends the
+     * search at once rather than waiting on instances that will say the same. A source that reads the playlist as
+     * having nothing in it at all is only believed when no other source reads more.
+     */
+    override suspend fun youtubePlaylist(id: String, onProgress: (Int) -> Unit): YouTubePlaylist {
+        val listId = YouTubePlaylists.normalizeId(id)
+        val failures = ArrayList<Pair<String, Throwable>>()
+        var found: Pair<PlaylistPage, PlaylistBackend>? = null
+        var empty: Pair<PlaylistPage, PlaylistBackend>? = null
+        for (b in playlistBackends) {
+            try {
+                val page = withTimeout(timeout(b)) { b.playlistPage(listId, null) }
+                if (page.items.isEmpty() && page.unavailable == 0 && page.next == null) {
+                    if (empty == null) empty = page to b
+                    continue
+                }
+                found = page to b
+                break
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                failures += b.name to e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PlaylistUnavailableException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w("ExtractorChain", "Playlist lookup failed on ${b.name}: ${e.javaClass.simpleName}")
+                failures += b.name to e
+            }
+        }
+        val (first, backend) = found ?: empty ?: throw Chain.failed("playlist", failures)
+        val limits = YouTubePlaylists.Limits(pageTimeoutMs = timeout(backend))
+        return YouTubePlaylists.collect(first, limits, onProgress = onProgress) { cursor -> backend.playlistPage(listId, cursor) }
     }
 
     /** Songs from music links already matched this session, so a retry or a second share of the same list is instant. */

@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -60,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,6 +79,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
@@ -99,7 +102,9 @@ import dev.ytlisten.ui.components.PlayPauseIcon
 import dev.ytlisten.ui.components.SeekBar
 import dev.ytlisten.ui.components.downloadStatusText
 import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.ditherTexture
+import dev.ytlisten.ui.dither.DitherEdge
+import dev.ytlisten.ui.dither.ditherRamp
+import dev.ytlisten.ui.theme.LocalDither
 import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
@@ -296,7 +301,16 @@ private fun ArtSlot(
                         .fillMaxHeight()
                         .fillMaxWidth(0.42f)
                         .graphicsLayer { alpha = flash.value }
-                        .ditherTexture(Slate.colors.bg, 0.72f),
+                        .then(
+                            // Darkest at the edge that was tapped, thinning out towards the middle.
+                            if (LocalDither.current > 0f) {
+                                Modifier.ditherRamp(if (flashSide < 0) DitherEdge.Left else DitherEdge.Right, Slate.colors.bg) { 0.85f }
+                            } else {
+                                val shade = Slate.colors.bg.copy(alpha = 0.7f)
+                                val clear = Color.Transparent
+                                Modifier.background(Brush.horizontalGradient(if (flashSide < 0) listOf(shade, clear) else listOf(clear, shade)))
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -327,7 +341,7 @@ private fun TitleBlock(track: Track, compact: Boolean, onCollapse: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             if (shown.localPath == null) {
-                Overline(if (saved) "Streaming · ${downloadStatusText(shown)}" else "Streaming", color = colors.accent)
+                Overline(if (saved && shown.downloadState != DownloadState.STREAMING) "Streaming · ${downloadStatusText(shown)}" else "Streaming", color = colors.accent)
                 Spacer(Modifier.height(4.dp))
             }
             Text(
@@ -562,6 +576,14 @@ private fun PlayerActions(state: PlayerState, overlay: PlayerOverlay, compact: B
             onClick = { onOverlay(PlayerOverlay.Sleep) },
         ) { tint -> Icon(Icons.Rounded.Bedtime, null, Modifier.size(20.dp), tint = tint) }
         Action(
+            "Lyrics",
+            "Lyrics",
+            active = overlay == PlayerOverlay.Lyrics,
+            stateText = null,
+            compact = compact,
+            onClick = { onOverlay(PlayerOverlay.Lyrics) },
+        ) { tint -> Icon(Icons.Rounded.Lyrics, null, Modifier.size(22.dp), tint = tint) }
+        Action(
             "Queue",
             "Queue",
             active = overlay == PlayerOverlay.Queue,
@@ -578,7 +600,7 @@ private fun RowScope.Action(
     description: String,
     caption: String,
     active: Boolean,
-    stateText: String,
+    stateText: String?,
     compact: Boolean,
     onClick: () -> Unit,
     content: @Composable (Color) -> Unit,
