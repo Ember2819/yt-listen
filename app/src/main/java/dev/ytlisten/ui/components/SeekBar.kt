@@ -162,7 +162,16 @@ fun SeekBar(
                         }
                     }
                     if (value > 0f) drawLine(played, Offset(pad, mid), Offset(x, mid), thickness, StrokeCap.Round)
-                    if (enabled) drawCircle(accent, radius, Offset(x, mid))
+                    if (enabled) {
+                        val center = Offset(x, mid)
+                        if (dots == null) {
+                            drawCircle(accent, radius, center)
+                        } else {
+                            // A slightly smaller solid thumb whose rim breaks up into the same dots as the track.
+                            drawCircle(dots, radius + 2.5.dp.toPx(), center, alpha = 0.5f + 0.5f * dither)
+                            drawCircle(accent, radius - 1.dp.toPx(), center)
+                        }
+                    }
                 }
             },
     ) {}
