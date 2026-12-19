@@ -13,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.ListExtractor.InfoItemsPage
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -23,12 +24,17 @@ import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.playlist.PlaylistExtractor
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
+import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeMixPlaylistExtractor
+import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubePlaylistExtractor
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
@@ -77,7 +83,7 @@ object NewPipeInit {
 }
 
 /** In-process extraction via NewPipeExtractor (no server involved). */
-class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend {
+class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend, PlaylistBackend {
     override val name = "NewPipe"
     private val yt get() = ServiceList.YouTube
 
@@ -201,6 +207,57 @@ class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend {
         }
         val videos = items.filterIsInstance<StreamInfoItem>().mapNotNull { mapStream(it, channelName, channelId) }
         return Page(videos, next?.takeIf { org.schabi.newpipe.extractor.Page.isValid(it) }?.let { ChannelCursor(handler, it, channelName, channelId) })
+    }
+
+    // ---- playlists ----
+
+    /** Continues a playlist on the extractor that read its first page. Equal when it points at the same page. */
+    private class PlaylistCursor(val extractor: PlaylistExtractor, val page: org.schabi.newpipe.extractor.Page) {
+        private val key = listOf(page.url, page.id, page.ids?.joinToString(","), page.body?.contentHashCode()).joinToString("|")
+        override fun equals(other: Any?) = other is PlaylistCursor && other.key == key
+        override fun hashCode() = key.hashCode()
+    }
+
+    override suspend fun playlistPage(id: String, cursor: Any?): PlaylistPage = blocking {
+        if (cursor is PlaylistCursor) {
+            playlistPageOf(cursor.extractor, cursor.extractor.getPage(cursor.page), name = null)
+        } else {
+            val extractor = openPlaylist(id)
+            playlistPageOf(extractor, extractor.initialPage, runCatching { extractor.name }.getOrNull())
+        }
+    }
+
+    private fun openPlaylist(id: String): PlaylistExtractor {
+        val url = "https://www.youtube.com/playlist?list=$id"
+        // NewPipe reads every RD… id as an endless mix, but RDCLAK… ids are YouTube Music's fixed playlists,
+        // which youtube.com serves like any other playlist.
+        val extractor = if (id.startsWith("RDCLAK")) {
+            YoutubePlaylistExtractor(yt, ListLinkHandler(url, url, id, emptyList(), ""))
+        } else {
+            yt.getPlaylistExtractor(url)
+        }
+        try {
+            extractor.fetchPage()
+        } catch (e: ContentNotAvailableException) {
+            // YouTube's own "This playlist is private / does not exist" alert. A region block might still be
+            // readable through an instance elsewhere, so that one is left for the next source.
+            if (e is GeographicRestrictionException) throw e
+            throw PlaylistUnavailableException("This playlist is private, deleted or unavailable", e)
+        }
+        return extractor
+    }
+
+    private fun playlistPageOf(extractor: PlaylistExtractor, page: InfoItemsPage<StreamInfoItem>, name: String?): PlaylistPage {
+        val items = page.items.mapNotNull { mapStream(it) }
+        return PlaylistPage(
+            name = name,
+            items = items,
+            // Entries NewPipe couldn't parse (private and deleted videos have no length or channel) plus any
+            // whose link held no video id.
+            unavailable = page.errors.size + (page.items.size - items.size),
+            next = page.nextPage?.takeIf { org.schabi.newpipe.extractor.Page.isValid(it) }?.let { PlaylistCursor(extractor, it) },
+            endless = extractor is YoutubeMixPlaylistExtractor,
+        )
     }
 
     // ---- streams ----

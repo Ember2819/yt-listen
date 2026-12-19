@@ -1,5 +1,7 @@
 package dev.ytlisten.core
 
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -13,6 +15,8 @@ interface SearchRepository {
     suspend fun resolveLink(text: String): SearchItem?
     /** Metadata for several videos, in order; ids that fail to resolve are skipped. */
     suspend fun resolveVideos(ids: List<String>): List<VideoItem>
+    /** Public YouTube or YouTube Music playlist, in source order. */
+    suspend fun youtubePlaylist(id: String, onProgress: (Int) -> Unit = {}): YouTubePlaylist
     /**
      * Accepts text holding a Spotify, SoundCloud or Pandora link (song, album, playlist or artist). SoundCloud tracks
      * are returned as they are where SoundCloud streams them; every other song is found on YouTube, the only service
@@ -20,6 +24,11 @@ interface SearchRepository {
      * [onProgress] is called with (songs looked up so far, songs in total) from a background thread.
      */
     suspend fun resolveMusicLink(text: String, onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): MusicLinkMatches?
+}
+
+fun interface LyricsRepository {
+    /** Called only while the listener has the lyrics view open. Null indicates no match. */
+    suspend fun lookup(track: Track): Lyrics?
 }
 
 /** Local library (Room-backed). Adding a video enqueues its audio download automatically. */
@@ -51,6 +60,8 @@ interface LibraryRepository {
     suspend fun refreshChannels(): Int
 
     suspend fun createPlaylist(name: String): Long
+    /** Save the playlist and missing tracks together. Reuse an exact match of name and ordered membership. */
+    suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long
     suspend fun deletePlaylist(id: Long)
     suspend fun renamePlaylist(id: Long, name: String)
     suspend fun addToPlaylist(playlistId: Long, trackId: String)
@@ -58,6 +69,10 @@ interface LibraryRepository {
 
     suspend fun addRecentSearch(query: String)
     suspend fun clearRecentSearches()
+
+    /** Portable metadata only. The caller owns both streams. */
+    suspend fun exportLibrary(output: OutputStream)
+    suspend fun importLibrary(input: InputStream): LibraryImportResult
 
     /** Listening time and plays, recorded by the player from the day this was installed. */
     fun listeningStats(): Flow<ListeningStats>
@@ -127,6 +142,8 @@ data class Settings(
     val normalizeVolume: Boolean = false,
     /** When the queue runs out (and repeat is off), start again from its first track. */
     val loopQueue: Boolean = false,
+    /** Pulse the vibration motor with the kick drum and bass while music plays. */
+    val hapticBass: Boolean = false,
     val enableYtDlpFallback: Boolean = true,
     val pipedInstance: String? = null,   // custom override; null = automatic
     /** Public GitHub repo to pull app updates from, e.g. "https://github.com/owner/repo" or "owner/repo". */

@@ -11,7 +11,8 @@ object AudioSpectrum {
     @Volatile var listening = false
     @Volatile var simulated = false // DemoActivity only
 
-    private const val OUTPUT_LATENCY_NS = 60_000_000L
+    /** How long decoded audio takes from the sink to the speaker, beyond what the sink has buffered. */
+    const val OUTPUT_LATENCY_NS = 60_000_000L
     private const val STALE_NS = 180_000_000L
     private const val HISTORY = 128
     private val lock = Any()

@@ -16,7 +16,9 @@ import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.sourceUrl
 import dev.ytlisten.extract.MusicLinkException
 import dev.ytlisten.extract.MusicLinks
+import dev.ytlisten.extract.PlaylistUnavailableException
 import dev.ytlisten.extract.YouTubeLinks
+import dev.ytlisten.ui.settings.LibraryTransfer
 import dev.ytlisten.ui.theme.Wallpaper
 import dev.ytlisten.ui.server.serverStatus
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,10 +47,16 @@ data class UiMessage(
 sealed interface LinkState {
     data object Idle : LinkState
     data class Resolving(val text: String) : LinkState
+    data class VideoOrPlaylist(val videoId: String, val playlistId: String) : LinkState
     /** [note] says where the item came from when that isn't obvious (a Spotify, SoundCloud or Pandora song matched on YouTube). */
     data class Found(val item: SearchItem, val note: String? = null) : LinkState
     /** Several videos shared together (a playlist or a batch of tracks), in order. */
-    data class FoundCollection(val name: String?, val items: List<VideoItem>, val note: String? = null) : LinkState
+    data class FoundCollection(
+        val name: String?,
+        val items: List<VideoItem>,
+        val note: String? = null,
+        val youtubePlaylist: Boolean = false,
+    ) : LinkState
     data class Failed(val text: String, val message: String, val canRetry: Boolean) : LinkState
 }
 
@@ -94,6 +103,7 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     val serverStatus = deps.serverStatus(viewModelScope)
     private val library = deps.library
     private val player = deps.player
+    internal val backup = LibraryTransfer(library, viewModelScope)
 
     private val messageChannel = Channel<UiMessage>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
@@ -124,10 +134,12 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
         val job = viewModelScope.launch {
             delay(UNDO_WINDOW_MS)
             ids.forEach { id ->
+                // Saving an imported playlist may have restored just one track from a selection.
+                if (pending[id] != coroutineContext.job) return@forEach
                 pending.remove(id)
                 attempt { library.removeTrack(id) }.onFailure { message("Couldn't remove a track") }
             }
-            hiddenIds.update { it - ids }
+            hiddenIds.update { it - ids.filterNot(pending::containsKey).toSet() }
         }
         ids.forEach { pending[it] = job }
         val label = if (tracks.size == 1) "Removed from library" else "Removed ${tracks.size} tracks"
@@ -135,7 +147,7 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     }
 
     private fun restore(ids: Set<String>) {
-        ids.mapNotNull { pending.remove(it) }.distinct().forEach { it.cancel() }
+        ids.forEach { pending.remove(it) }
         hiddenIds.update { it - ids }
     }
 
@@ -149,6 +161,11 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
 
     fun notificationsHandled() {
         notificationWish.value = false
+    }
+
+    fun download(track: Track) {
+        notificationWish.value = true
+        perform("Couldn’t start the download") { library.retryDownload(track.id) }
     }
 
     fun add(video: VideoItem) {
@@ -192,10 +209,11 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
         player.playQueue(tracks, start, shuffle)
     }
 
-    /** "Play all": prefer what is already on the device. */
+    /** Every track can stream, including one whose download is paused or still in progress. */
     fun playAll(tracks: List<Track>, shuffle: Boolean = false) {
-        val ready = tracks.filter { it.downloadState == DownloadState.DONE }
-        play(ready.ifEmpty { tracks }, 0, shuffle)
+        val available = if (deps.hasNetwork()) tracks else tracks.filter { it.downloadState == DownloadState.DONE }
+        if (available.isEmpty() && tracks.isNotEmpty()) message("Connect to the internet to stream these tracks.")
+        else play(available, 0, shuffle)
     }
 
     /** Plays a track and returns to where the listener left off. */
@@ -238,7 +256,14 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
         linkJob?.cancel()
         linkJob = viewModelScope.launch {
             val collection = YouTubeLinks.collection(text)
-            if (collection == null && findYouTubeLink(text) == null && MusicLinks.find(text) != null) {
+            val listId = if (collection == null) YouTubeLinks.playlistId(text)?.takeUnless {
+                YouTubeLinks.isPersonalPlaylist(it) && YouTubeLinks.parse(text) is YouTubeLinks.Parsed.Video
+            } else null
+            if (listId != null) {
+                val video = YouTubeLinks.parse(text) as? YouTubeLinks.Parsed.Video
+                if (video == null) loadPlaylist(listId)
+                else link.value = LinkState.VideoOrPlaylist(video.id, listId)
+            } else if (collection == null && findYouTubeLink(text) == null && MusicLinks.find(text) != null) {
                 openMusicLink(text)
             } else if (collection != null) {
                 link.value = LinkState.Resolving(plural(collection.ids.size, "track"))
@@ -255,12 +280,49 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
                 attempt { deps.search.resolveLink(target) }.fold(
                     onSuccess = { item ->
                         link.value = if (item != null) LinkState.Found(item)
-                        else LinkState.Failed(target, "That doesn't look like a YouTube video or channel link.", false)
+                        else LinkState.Failed(target, "That doesn't look like a YouTube video, playlist or channel link.", false)
                     },
                     onFailure = { link.value = LinkState.Failed(target, friendlyError(it), true) },
                 )
             }
         }
+    }
+
+    fun openPlaylistLink(id: String) = openLink("https://www.youtube.com/playlist?list=$id")
+
+    private suspend fun loadPlaylist(id: String) {
+        link.value = LinkState.Resolving("Loading YouTube playlist…")
+        val job = currentCoroutineContext().job
+        val result = attempt {
+            deps.search.youtubePlaylist(id) { count ->
+                link.update {
+                    if (job.isActive && it is LinkState.Resolving) LinkState.Resolving("Loading playlist · ${plural(count, "track")}") else it
+                }
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        val url = "https://www.youtube.com/playlist?list=$id"
+        link.value = result.fold(
+            onSuccess = { playlist ->
+                if (playlist.items.isEmpty()) {
+                    LinkState.Failed(url, "This playlist is empty or has no available tracks.", true)
+                } else {
+                    val note = listOfNotNull(
+                        "YouTube",
+                        "${playlist.unavailable} unavailable".takeIf { playlist.unavailable > 0 },
+                        "Only the first ${playlist.items.size} tracks loaded".takeIf { playlist.truncated },
+                    ).joinToString(" · ")
+                    LinkState.FoundCollection(playlist.name, playlist.items, note, youtubePlaylist = true)
+                }
+            },
+            onFailure = {
+                when (it) {
+                    is PlaylistUnavailableException -> LinkState.Failed(url, "This playlist is private or unavailable. Try a public or unlisted link.", false)
+                    is IllegalArgumentException -> LinkState.Failed(url, "Check the YouTube playlist link and try again.", false)
+                    else -> LinkState.Failed(url, "Couldn’t load the playlist. Check your connection and try again.", true)
+                }
+            },
+        )
     }
 
     /**
@@ -315,13 +377,12 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     }
 
     /** Saves a shared collection of videos as a new playlist and reports its id. */
-    fun saveCollection(name: String?, items: List<VideoItem>, then: (Long) -> Unit) {
+    fun saveCollection(name: String?, items: List<VideoItem>, download: Boolean, then: (Long) -> Unit) {
         if (items.isEmpty()) return
-        notificationWish.value = true
+        if (download) notificationWish.value = true
         perform("Couldn't save that playlist") {
-            val id = library.createPlaylist(name?.trim().takeIf { it?.isNotEmpty() == true } ?: "Shared playlist")
-            library.addVideos(items)
-            items.forEach { library.addToPlaylist(id, it.id) }
+            restore(items.map { it.id }.toSet().intersect(hiddenIds.value))
+            val id = library.savePlaylist(name?.trim().takeUnless { it.isNullOrEmpty() } ?: "Shared playlist", items, download)
             message("Playlist saved")
             then(id)
         }

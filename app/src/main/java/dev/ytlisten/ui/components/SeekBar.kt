@@ -18,8 +18,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
@@ -29,10 +33,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.ui.common.rememberHaptics
+import dev.ytlisten.ui.dither.DitherEdge
+import dev.ytlisten.ui.dither.DitherTiles
 import dev.ytlisten.ui.dither.rememberProgressDots
+import dev.ytlisten.ui.dither.tileBrush
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** How far the end of the buffered stretch takes to dissolve into the track. */
+private val BUFFER_TAIL = 28.dp
 
 /** Read playback ticks in draw only. The thumb grows under the finger during a scrub. */
 @Composable
@@ -111,6 +122,15 @@ fun SeekBar(
             .drawWithCache {
                 width = size.width
                 insetPx = inset.toPx()
+                // The buffered stretch's end dissolves into the track over a few cells instead of stopping dead.
+                // One ramp per pattern phase, so it lines up with the dots wherever the end falls.
+                val cell = max(1, 1.dp.roundToPx())
+                val tailCells = max(2, (BUFFER_TAIL.toPx() / cell).roundToInt())
+                val tails = if (dots != null) {
+                    Array(8) { phase ->
+                        tileBrush(DitherTiles.ramp(accent.toArgb(), cell, tailCells, DitherEdge.Left, peak = 0.5f, phase = phase), x = TileMode.Clamp)
+                    }
+                } else null
                 onDrawBehind {
                     val pad = inset.toPx()
                     val span = size.width - pad * 2
@@ -126,10 +146,19 @@ fun SeekBar(
                     }
                     val loaded = buffered().coerceIn(0f, 1f)
                     if (loaded > value) {
-                        val end = Offset(pad + loaded * span, mid)
-                        drawLine(colors.textTertiary, Offset(x, mid), end, thickness, StrokeCap.Round, alpha = 0.55f * (1f - dither))
-                        if (dots != null) {
-                            drawLine(dots, Offset(x, mid), end, thickness, StrokeCap.Round, alpha = 0.54f * dither)
+                        val end = pad + loaded * span
+                        if (dots == null || tails == null) {
+                            drawLine(colors.textTertiary, Offset(x, mid), Offset(end, mid), thickness, StrokeCap.Round, alpha = 0.55f)
+                        } else {
+                            val alpha = 0.54f * (0.5f + 0.5f * dither)
+                            val top = mid - thickness / 2
+                            // Whole cells from the start of the bar, so the ramp's pattern continues the dots'.
+                            val first = ((end - tailCells * cell) / cell).toInt().coerceAtLeast(0)
+                            val tailStart = (first * cell).toFloat()
+                            if (tailStart > x) drawRect(dots, Offset(x, top), Size(tailStart - x, thickness), alpha = alpha)
+                            translate(left = tailStart) {
+                                drawRect(tails[first and 7], Offset(0f, top), Size(end - tailStart, thickness), alpha = alpha)
+                            }
                         }
                     }
                     if (value > 0f) drawLine(played, Offset(pad, mid), Offset(x, mid), thickness, StrokeCap.Round)

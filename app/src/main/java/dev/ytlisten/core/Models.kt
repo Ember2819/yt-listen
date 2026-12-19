@@ -157,7 +157,13 @@ data class ChannelDetails(
     val videos: Page<VideoItem>,
 )
 
-enum class DownloadState { QUEUED, RESOLVING, DOWNLOADING, DONE, FAILED, PAUSED }
+enum class DownloadState {
+    QUEUED, RESOLVING, DOWNLOADING, DONE, FAILED, PAUSED,
+    /** Imported metadata. No download was requested. */
+    STREAMING;
+
+    val showInDownloadStatus: Boolean get() = this != DONE && this != PAUSED && this != STREAMING
+}
 
 /** A video saved in the library. Audio is stored locally once [downloadState] == DONE. */
 data class Track(
@@ -190,6 +196,33 @@ data class SavedChannel(
 )
 
 data class Playlist(val id: Long, val name: String, val trackIds: List<String>, val createdAt: Long)
+
+data class YouTubePlaylist(
+    val name: String,
+    val items: List<VideoItem>,
+    val unavailable: Int = 0,
+    val truncated: Boolean = false,
+)
+
+data class LibraryImportResult(
+    val tracksAdded: Int,
+    val playlistsAdded: Int,
+    val channelsAdded: Int,
+    val favoritesAdded: Int,
+    val tracksUpdated: Int = 0,
+    val playlistsUpdated: Int = 0,
+    val skippedTracks: Int = 0,
+    val serverTracksAdded: Int = 0,
+)
+
+data class LyricLine(val timeMs: Long, val text: String)
+
+data class Lyrics(
+    val synced: List<LyricLine> = emptyList(),
+    val plain: String? = null,
+    val instrumental: Boolean = false,
+    val source: String = "LRCLIB",
+)
 
 enum class RepeatMode { OFF, ALL, ONE }
 

@@ -1,0 +1,11 @@
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "lyrics": {
+      "artist": "Home Artist",
+      "title": "Home Song",
+      "value": "First line\nSecond line\n"
+    }
+  }
+}

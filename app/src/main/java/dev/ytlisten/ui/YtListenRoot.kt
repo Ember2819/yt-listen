@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -96,7 +97,12 @@ import dev.ytlisten.ui.theme.WallpaperBackground
 import dev.ytlisten.ui.theme.rememberWallpaper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** How long a widget's "open Now playing" waits for a cold start to restore the queue. */
+private const val OPEN_PLAYER_WAIT_MS = 5_000L
 
 /** Entry composable. */
 @Composable
@@ -106,9 +112,11 @@ fun YtListenRoot(
     onSharedTextConsumed: () -> Unit = {},
     openSettings: Boolean = false,
     onOpenSettingsConsumed: () -> Unit = {},
+    openPlayer: Boolean = false,
+    onOpenPlayerConsumed: () -> Unit = {},
 ) {
     val deps = remember(container) { container.toUiDeps() }
-    ListenApp(deps, sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed)
+    ListenApp(deps, sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, openPlayer = openPlayer, onOpenPlayerConsumed = onOpenPlayerConsumed)
 }
 
 /** The whole app over any [UiDeps], real or fake. */
@@ -122,6 +130,9 @@ fun ListenApp(
     /** Debug/demo only: a route to open first, and whether to open the player over it. */
     startRoute: Any? = null,
     startExpanded: Boolean = false,
+    /** Show Now playing as soon as there's a track (the home screen widget asks for this). */
+    openPlayer: Boolean = false,
+    onOpenPlayerConsumed: () -> Unit = {},
 ) {
     val settings by remember(deps) { deps.settings.settings }.collectAsStateWithLifecycle(Settings())
     SlateTheme(
@@ -142,7 +153,7 @@ fun ListenApp(
             LocalWallpaper provides wallpaper,
             LocalVisualizerEnabled provides settings.visualizer,
         ) {
-            Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, startRoute, startExpanded)
+            Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, startRoute, startExpanded, openPlayer, onOpenPlayerConsumed)
         }
     }
 }
@@ -155,6 +166,8 @@ private fun Shell(
     onOpenSettingsConsumed: () -> Unit,
     startRoute: Any?,
     startExpanded: Boolean,
+    openPlayer: Boolean,
+    onOpenPlayerConsumed: () -> Unit,
 ) {
     val deps = LocalDeps.current
     val app = LocalApp.current
@@ -267,6 +280,16 @@ private fun Shell(
 
     // With nothing to play there is no sheet to be open (the tab bar must not stay tucked away).
     LaunchedEffect(hasPlayer) { if (!hasPlayer && sheet.expanded) sheet.collapse() }
+
+    // Tapping the home screen widget opens Now playing. A cold start restores the queue a moment after the UI
+    // is up, so wait a little for a track; if none comes, just stay where the app opened.
+    LaunchedEffect(openPlayer, graphReady) {
+        if (!openPlayer || !graphReady) return@LaunchedEffect
+        val ready = withTimeoutOrNull(OPEN_PLAYER_WAIT_MS) { snapshotFlow { hasPlayer }.first { it } } == true
+        focus.clearFocus()
+        if (ready) sheet.expand()
+        onOpenPlayerConsumed()
+    }
 
     val density = LocalDensity.current
     val reduceMotion = LocalReduceMotion.current

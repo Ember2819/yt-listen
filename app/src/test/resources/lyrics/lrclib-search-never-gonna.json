@@ -1,0 +1,62 @@
+[
+  {
+    "id": 101,
+    "name": "Never Gonna Give You Up",
+    "trackName": "Never Gonna Give You Up",
+    "artistName": "Rick Astley",
+    "albumName": "Whenever You Need Somebody",
+    "duration": 213.0,
+    "instrumental": false,
+    "plainLyrics": "We're no strangers to love\nYou know the rules and so do I",
+    "syncedLyrics": "[00:18.70] We're no strangers to love\n[00:22.83] You know the rules and so do I"
+  },
+  {
+    "id": 102,
+    "name": "Never Gonna Give You Up (Live)",
+    "trackName": "Never Gonna Give You Up (Live)",
+    "artistName": "Rick Astley",
+    "albumName": "Live at Brixton",
+    "duration": 236.0,
+    "instrumental": false,
+    "plainLyrics": "We're no strangers to love (live)",
+    "syncedLyrics": "[00:25.00] We're no strangers to love (live)"
+  },
+  {
+    "id": 103,
+    "name": "Never Gonna Give You Up",
+    "trackName": "Never Gonna Give You Up",
+    "artistName": "Karaoke Hits Band",
+    "albumName": "Karaoke 80s Vol. 3",
+    "duration": 213.0,
+    "instrumental": false,
+    "plainLyrics": "We're no strangers to love (karaoke)",
+    "syncedLyrics": null
+  },
+  {
+    "id": 104,
+    "name": "Never Gonna Give You Up - Cake Mix",
+    "trackName": "Never Gonna Give You Up - Cake Mix",
+    "artistName": "Rick Astley",
+    "albumName": "Whenever You Need Somebody (Deluxe)",
+    "duration": 345.0,
+    "instrumental": false,
+    "plainLyrics": "We're no strangers to love (cake mix)",
+    "syncedLyrics": "[00:40.00] We're no strangers to love (cake mix)"
+  },
+  {
+    "id": 105,
+    "name": "Never Gonna Give You Up",
+    "trackName": "Never Gonna Give You Up",
+    "artistName": "Rick Astley",
+    "albumName": "Empty entry",
+    "duration": 213.0,
+    "instrumental": false,
+    "plainLyrics": null,
+    "syncedLyrics": null
+  },
+  {
+    "id": 106,
+    "trackName": null,
+    "artistName": "Nobody"
+  }
+]

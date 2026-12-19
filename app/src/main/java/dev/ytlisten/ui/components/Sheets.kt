@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PersonOutline
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Share
@@ -80,9 +82,11 @@ import dev.ytlisten.ui.common.asVideo
 import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.formatDuration
 import dev.ytlisten.ui.common.plural
+import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.common.shareAudioFile
 import dev.ytlisten.ui.common.shareLink
 import dev.ytlisten.ui.common.url
+import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.theme.Slate
 import java.text.DateFormat
 import java.util.Date
@@ -158,31 +162,34 @@ fun VideoActionsSheet(video: VideoItem, onDismiss: () -> Unit, showChannelAction
     val context = LocalContext.current
     val inLibrary = rememberInLibrary(video.id)
     SlateSheet(onDismiss) { close ->
-        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            SheetHeader(video.thumbnailUrl, video.title, video.channelName)
-            SheetAction(Icons.Rounded.PlayArrow, "Play now", { close { app.playNow(video) } }, detail = if (inLibrary) null else "STREAM")
-            SheetAction(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", { close { app.playNext(video) } })
-            SheetAction(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", { close { app.enqueue(video) } })
+        val actions = buildList {
+            add(SongAction(Icons.Rounded.PlayArrow, "Play now", { close { app.playNow(video) } }, short = "Play"))
+            add(SongAction(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", { close { app.playNext(video) } }))
+            add(SongAction(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", { close { app.enqueue(video) } }, short = "Queue"))
             if (inLibrary) {
-                SheetAction(Icons.Rounded.TaskAlt, "In your library", {}, enabled = false)
+                add(SongAction(Icons.Rounded.TaskAlt, "In your library", {}, short = "Saved", enabled = false))
             } else {
-                SheetAction(Icons.Rounded.Add, "Add to library", { close { app.add(video) } })
+                add(SongAction(Icons.Rounded.Add, "Add to library", { close { app.add(video) } }, short = "Save"))
             }
             val channelId = video.channelId
             if (channelId != null && showChannelAction) {
-                SheetAction(Icons.Rounded.PersonOutline, "Open channel", { close { nav.openChannel(channelId) } })
+                add(SongAction(Icons.Rounded.PersonOutline, "Open channel", { close { nav.openChannel(channelId) } }))
             }
             if (isShareable(video.id)) {
-                SheetAction(Icons.Rounded.Link, "Copy link", {
+                add(SongAction(Icons.Rounded.Link, "Copy link", {
                     close {
                         ClipboardMemory.copy(context, video.title, video.url)
                         app.message("Link copied")
                     }
-                })
-                SheetAction(Icons.Rounded.Share, "Share", { close { shareLink(context, video.title, video.url) } })
+                }))
+                add(SongAction(Icons.Rounded.Share, "Share", { close { shareLink(context, video.title, video.url) } }))
             }
-            Spacer(Modifier.height(10.dp))
         }
+        val meta = listOfNotNull(
+            if (video.isLive) "Live" else video.durationSec.takeIf { it > 0 }?.let(::formatDuration),
+            if (inLibrary) "In your library" else "Streaming",
+        ).joinToString(" · ")
+        SongMenu(video.thumbnailUrl, video.id, video.title, video.channelName, meta, actions)
     }
 }
 
@@ -200,6 +207,7 @@ fun TrackActionsSheet(
     val library = LocalDeps.current.library
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = rememberHaptics()
     val saved = rememberInLibrary(track.id)
     val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(track)
     val current = live ?: track
@@ -229,53 +237,73 @@ fun TrackActionsSheet(
         return
     }
     SlateSheet(onDismiss) { close ->
-        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-            SheetHeader(current.thumbnailUrl, current.title, current.channelName)
-            if (showQueueActions) {
-                SheetAction(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", { close { app.playNextTrack(current) } })
-                SheetAction(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", { close { app.enqueueTrack(current) } })
-            }
-            SheetAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", { picking = true })
+        val channelId = current.channelId
+        val shareable = isShareable(current.id)
+        val downloaded = current.downloadState == DownloadState.DONE
+        val streaming = current.downloadState == DownloadState.STREAMING
+        // In order of use: the first four become the tiles.
+        val actions = buildList {
             if (saved) {
-                SheetAction(
-                    if (current.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    if (current.favorite) "Remove from favourites" else "Add to favourites",
-                    { close { app.perform { library.setFavorite(current.id, !current.favorite) } } },
-                )
+                val favourite = current.favorite
+                add(SongAction(
+                    if (favourite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (favourite) "Remove from favourites" else "Add to favourites",
+                    {
+                        // Stays open: the tile shows the change.
+                        haptics.toggle(!favourite)
+                        app.perform { library.setFavorite(current.id, !favourite) }
+                    },
+                    short = "Favourite",
+                    description = "Favourite",
+                    active = favourite,
+                ))
             } else {
-                SheetAction(Icons.Rounded.Add, "Add to library", { close { app.add(current.asVideo()) } })
+                add(SongAction(Icons.Rounded.Add, "Add to library", { close { app.add(current.asVideo()) } }, short = "Save"))
             }
-            val channelId = current.channelId
+            add(SongAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", { picking = true }, short = "Playlist"))
+            if (saved && streaming) {
+                add(SongAction(Icons.Rounded.ArrowDownward, "Download for offline listening", { close { app.download(current) } }, short = "Download"))
+            }
+            if (shareable) {
+                add(SongAction(Icons.Rounded.Share, "Share link", { close { shareLink(context, current.title, current.url) } }, short = "Share"))
+            }
+            if (showQueueActions) {
+                add(SongAction(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play next", { close { app.playNextTrack(current) } }))
+                add(SongAction(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", { close { app.enqueueTrack(current) } }, short = "Queue"))
+            }
             if (channelId != null) {
-                SheetAction(Icons.Rounded.PersonOutline, "Open channel", { close { nav.openChannel(channelId) } })
+                add(SongAction(Icons.Rounded.PersonOutline, "Open channel", { close { nav.openChannel(channelId) } }, short = "Channel"))
             }
-            if (isShareable(current.id)) {
-                SheetAction(Icons.Rounded.Link, "Copy link", {
+            if (shareable) {
+                add(SongAction(Icons.Rounded.Link, "Copy link", {
                     close {
                         ClipboardMemory.copy(context, current.title, current.url)
                         app.message("Link copied")
                     }
-                })
-                SheetAction(Icons.Rounded.Share, "Share link", { close { shareLink(context, current.title, current.url) } })
+                }))
             }
-            if (current.downloadState == DownloadState.DONE) {
-                SheetAction(Icons.Rounded.MusicNote, "Share audio file", {
-                    close { scope.launch { shareAudioFile(context, current) } }
-                })
+            if (downloaded) {
+                add(SongAction(Icons.Rounded.MusicNote, "Share audio file", { close { scope.launch { shareAudioFile(context, current) } } }))
             }
-            if (saved && current.downloadState == DownloadState.DONE) {
-                SheetAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { renaming = true })
+            if (saved && (downloaded || streaming)) {
+                add(SongAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { renaming = true }))
             }
-            SheetAction(Icons.Rounded.Info, "Details", { details = true })
-            if (onSelect != null) SheetAction(Icons.Rounded.CheckCircle, "Select", { close(onSelect) })
+            add(SongAction(Icons.Rounded.Info, "Details", { details = true }))
+            if (onSelect != null) add(SongAction(Icons.Rounded.CheckCircle, "Select", { close(onSelect) }))
+        }
+        val danger = buildList {
             if (onRemoveFromPlaylist != null) {
-                SheetAction(Icons.Rounded.DeleteOutline, "Remove from this playlist", { close(onRemoveFromPlaylist) })
+                add(SongAction(Icons.Rounded.DeleteOutline, "Remove from this playlist", { close(onRemoveFromPlaylist) }, danger = true))
             }
             if (saved) {
-                SheetAction(Icons.Rounded.DeleteOutline, "Remove from library", { close { app.removeTracks(listOf(current)) } }, danger = true)
+                add(SongAction(Icons.Rounded.DeleteOutline, "Remove from library", { close { app.removeTracks(listOf(current)) } }, danger = true))
             }
-            Spacer(Modifier.height(10.dp))
         }
+        val meta = listOfNotNull(
+            current.durationSec.takeIf { it > 0 }?.let(::formatDuration),
+            if (saved) downloadStatusText(current) else "Streaming",
+        ).joinToString(" · ")
+        SongMenu(current.thumbnailUrl, current.id, current.title, current.channelName, meta, actions, danger)
     }
 }
 
@@ -307,7 +335,11 @@ fun PlaylistPickerSheet(tracks: List<Track>, onDismiss: () -> Unit, onDone: () -
             SectionHeader("Add to playlist", count = plural(tracks.size, "track"))
             SheetAction(Icons.Rounded.Add, "New playlist", { creating = true })
             Hairline()
-            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+            val list = rememberLazyListState()
+            LazyColumn(
+                Modifier.heightIn(max = 360.dp).ditherScrollEdges(list, top = 18.dp, bottom = 18.dp, color = Slate.colors.surface),
+                list,
+            ) {
                 items(playlists, key = { it.id }) { playlist ->
                     val containsAll = tracks.all { it.id in playlist.trackIds }
                     SheetAction(
@@ -364,7 +396,7 @@ fun ConfirmDialog(
             )
         },
     ) {
-        Text(body, style = Slate.type.body, color = Slate.colors.textSecondary)
+        Text(body, Modifier.verticalScroll(rememberScrollState()), style = Slate.type.body, color = Slate.colors.textSecondary)
     }
 }
 

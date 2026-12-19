@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.player
 
+import android.graphics.Paint
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -10,33 +11,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.ytlisten.core.AudioSpectrum
 import dev.ytlisten.ui.dither.ArtSample
-import dev.ytlisten.ui.dither.DitherTiles
+import dev.ytlisten.ui.dither.Bayer
 import dev.ytlisten.ui.dither.VisualizerLevels
-import dev.ytlisten.ui.dither.fineCellPx
-import dev.ytlisten.ui.dither.tileBrush
 import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.LocalWallpaper
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.WallpaperBackground
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A static, pre-blurred base and a separate spectrum layer. Neither needs a platform shader. */
@@ -69,102 +62,184 @@ internal fun PlayerBackdrop(
             0.70f to colors.bg.copy(alpha = 0.78f),
             1f to colors.bg.copy(alpha = 0.96f),
         )))
-        Spectrum(levels, slot, tint, sample)
+        Spectrum(levels, slot, tint)
     }
 }
 
+/**
+ * The live spectrum: a grid of pixel cells under the artwork, bass on the left, running the full width of the
+ * artwork's side of the screen. Each column is a dim bar under a bright top cell, so the spectrum's outline reads
+ * first; with dither accents on, bar tops dissolve into Bayer-scattered cells. A cap above each bar marks its recent
+ * high and drops back under gravity.
+ */
 @Composable
-private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color, sample: ArtSample?) {
+private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
     val colors = Slate.colors
     val dither = LocalDitherAccents.current
-    val density = LocalDensity.current
-    val cell = with(density) { 2.dp.roundToPx().coerceAtLeast(1) }
-    val halo = if (dither > 0f && sample != null) {
-        val cover = (slot.width / cell).roundToInt().coerceAtLeast(1)
-        val reach = minOf(cover / 2, with(density) { (96.dp.toPx() / cell).roundToInt() }).coerceAtLeast(1)
-        rememberDitherHalo(sample, cover, reach)
-    } else null
     Box(Modifier.fillMaxSize().drawWithCache {
         val landscape = size.width > size.height
-        val width = if (landscape) size.width * 0.5f else size.width
-        val radius = width * 0.78f
-        val light = Brush.radialGradient(listOf(tint, tint.copy(alpha = 0f)), Offset.Zero, radius)
-        val accent = Brush.radialGradient(listOf(colors.accent, colors.accent.copy(alpha = 0f)), Offset.Zero, radius)
-        val trace = Brush.horizontalGradient(listOf(tint, lerp(tint, colors.accent, 0.5f), colors.accent), endX = width)
-        val ink = lerp(tint, colors.accent, 0.35f)
-        val haloTint = halo?.let { ColorFilter.tint(ink) }
-        val stipple = if (dither > 0f) tileBrush(DitherTiles.density(ink.toArgb(), fineCellPx(), 0.25f)) else null
-        val path = Path()
-        val front = Stroke(1.45.dp.toPx())
-        val trailing = Stroke(0.85.dp.toPx())
-        // Reserve the full range of the spectrum below the artwork, including the tails.
         val room = spectrumSpace(landscape, size.height < 670.dp.toPx()).toPx()
-        val base = slot.bottom + room * 0.68f
-        val amplitude = room * 0.61f
-        val gap = room * 0.032f
+        // Centred on the artwork and out to the screen's edge: the whole width in portrait, the artwork's half in
+        // landscape.
+        val half = min(slot.center.x, size.width - slot.center.x).coerceAtLeast(slot.width / 2f)
+        val left = slot.center.x - half
+        val right = slot.center.x + half
+        val cell = 3.dp.roundToPx().coerceAtLeast(2)
+        val gap = 1.5.dp.roundToPx().coerceAtLeast(1)
+        // An end that stops short of the screen's edge (beside the controls, in landscape) tapers off.
+        val taper = (SpectrumTaper.toPx() / (cell + gap)).roundToInt()
+        val grid = SpectrumGrid(
+            left = left,
+            width = right - left,
+            baseline = slot.bottom + room * 0.82f,
+            height = room * 0.64f,
+            cell = cell,
+            gap = gap,
+            dissolve = if (dither > 0f) 1.5f + 1.5f * dither else 0f,
+            taperStart = if (left > cell + gap) taper else 0,
+            taperEnd = if (right < size.width - cell - gap) taper else 0,
+        )
+        val bars = grid.paint(tint)
+        val heads = grid.paint(tint)
+        val caps = grid.paint(colors.text)
+        val floor = grid.paint(tint)
         onDrawBehind {
             levels.frame // Invalidate only the drawing, never the player layout.
-            val bands = levels.traces.first()
-            val low = bands.mean(0, 5)
-            val mid = bands.mean(5, 11)
-            val high = bands.mean(11, bands.size)
-            // Independent washes behind the left, top and right edges of the sleeve.
-            fun glow(brush: Brush, x: Float, y: Float, strength: Float) {
-                if (strength < 0.005f) return
-                translate(x, y) {
-                    scale(0.65f + strength * 0.55f, Offset.Zero) {
-                        drawCircle(brush, radius, Offset.Zero, alpha = strength * 0.52f)
-                    }
-                }
-            }
-            glow(light, 0f, slot.center.y, low)
-            glow(accent, slot.center.x, slot.top + slot.height * 0.16f, mid)
-            glow(light, width, slot.center.y, high)
-            if (halo != null) {
-                // Keep the grid fixed to device pixels. Only its brightness follows the bass.
-                val side = halo.width * cell
-                drawImage(
-                    halo,
-                    dstOffset = IntOffset((slot.center.x - side / 2f).roundToInt(), (slot.center.y - side / 2f).roundToInt()),
-                    dstSize = IntSize(side, side),
-                    colorFilter = haloTint,
-                    alpha = dither * (0.32f + 0.24f * low),
-                    filterQuality = FilterQuality.None,
-                )
-            }
-            for (line in levels.traces.indices.reversed()) {
-                val values = levels.traces[line]
-                val presence = (values.max() * 4f).coerceAtMost(1f)
-                if (presence <= 0.005f) continue
-                val floor = base + line * gap
-                val gain = amplitude * (1f - line * 0.07f)
-                val dx = width / (values.size - 1)
-                // Smooth the measured band heights with quadratic splines, preserving the
-                // frequency axis across the screen. Trailing lines are delayed measurements.
-                path.rewind()
-                var y = floor - values[0] * gain
-                path.moveTo(0f, y)
-                for (i in 1 until values.size) {
-                    val next = floor - values[i] * gain
-                    path.quadraticTo((i - 1) * dx, y, (i - 0.5f) * dx, (y + next) * 0.5f)
-                    y = next
-                }
-                path.lineTo(width, y)
-                drawPath(path, trace, alpha = presence * (if (line == 0) 0.82f else 0.44f - line * 0.057f),
-                    style = if (line == 0) front else trailing)
-                if (line == 0 && stipple != null) {
-                    path.lineTo(width, floor)
-                    path.lineTo(0f, floor)
-                    path.close()
-                    drawPath(path, stipple, alpha = 0.32f * presence * dither)
-                }
+            val presence = (maxOf(levels.bands.max(), levels.peaks.max()) * 4f).coerceAtMost(1f)
+            if (presence <= 0.005f) return@onDrawBehind
+            grid.layout(levels)
+            bars.alpha = (0.5f * presence * 255).roundToInt()
+            heads.alpha = (0.95f * presence * 255).roundToInt()
+            caps.alpha = (0.62f * presence * 255).roundToInt()
+            floor.alpha = (0.2f * presence * 255).roundToInt()
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                native.drawPoints(grid.floor, 0, grid.floorCount, floor)
+                native.drawPoints(grid.bars, 0, grid.barCount, bars)
+                native.drawPoints(grid.heads, 0, grid.headCount, heads)
+                native.drawPoints(grid.caps, 0, grid.capCount, caps)
             }
         }
     })
 }
 
-private fun FloatArray.mean(start: Int, end: Int): Float {
-    var sum = 0f
-    for (i in start until end) sum += this[i]
-    return sum / (end - start)
+/** How far an end of the spectrum that stops short of the screen's edge takes to taper off. */
+private val SpectrumTaper = 40.dp
+
+/**
+ * Where the spectrum's cells go, worked out afresh each frame into reusable arrays of cell centres, so the whole
+ * spectrum is four point draws. Cells are whole device pixels, square, and never anti-aliased.
+ */
+private class SpectrumGrid(
+    left: Float,
+    width: Float,
+    baseline: Float,
+    height: Float,
+    private val cell: Int,
+    gap: Int,
+    /** How many rows a bar's top dissolves over; 0 for solid bars. */
+    private val dissolve: Float,
+    /** Columns at each end over which bars shrink away to nothing; 0 for an end that runs to the screen's edge. */
+    taperStart: Int = 0,
+    taperEnd: Int = 0,
+) {
+    private val pitch = cell + gap
+    private val columns = ((width + gap) / pitch).toInt().coerceAtLeast(2)
+    private val rows = ((height + gap) / pitch).toInt().coerceAtLeast(3)
+    private val x0 = (left + (width - (columns * pitch - gap)) / 2f).roundToInt()
+    private val bottom = baseline.roundToInt()
+
+    /** Each column's place on the band axis, low to high. */
+    private val along = FloatArray(columns) { it * (AudioSpectrum.BANDS - 1f) / (columns - 1) }
+
+    /** How much of its level each column shows: all of it, except within a taper. */
+    private val reach = FloatArray(columns) { c ->
+        val fromStart = if (taperStart > 0) (c + 0.5f) / taperStart else 1f
+        val fromEnd = if (taperEnd > 0) (columns - c - 0.5f) / taperEnd else 1f
+        val t = min(fromStart, fromEnd).coerceIn(0f, 1f)
+        t * t * (3f - 2f * t)
+    }
+
+    val bars = FloatArray(columns * rows * 2)
+    /** Each column's highest lit cell. */
+    val heads = FloatArray(columns * 2)
+    val caps = FloatArray(columns * 2)
+    val floor = FloatArray(columns * 2)
+    var barCount = 0
+        private set
+    var headCount = 0
+        private set
+    var capCount = 0
+        private set
+    var floorCount = 0
+        private set
+
+    fun paint(color: Color) = Paint().apply {
+        this.color = color.toArgb()
+        isAntiAlias = false
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.SQUARE
+        strokeWidth = cell.toFloat()
+    }
+
+    private fun x(column: Int) = (x0 + column * pitch) + cell / 2f
+    private fun y(row: Int) = (bottom - row * pitch - cell) + cell / 2f
+
+    fun layout(levels: VisualizerLevels) {
+        barCount = 0
+        headCount = 0
+        capCount = 0
+        floorCount = 0
+        for (c in 0 until columns) {
+            val height = smooth(levels.bands, along[c]) * rows * reach[c]
+            val peak = smooth(levels.peaks, along[c]) * rows * reach[c]
+            var top = -1
+            for (r in 0 until rows) {
+                val lit = if (dissolve > 0f) {
+                    // Solid below, then scattered more thinly towards the top of the bar.
+                    val cover = ((height - r) / dissolve).coerceIn(0f, 1f)
+                    cover >= 1f || (cover > 0f && Bayer.threshold(c, r) < cover)
+                } else {
+                    height - r >= 0.5f
+                }
+                if (lit) {
+                    bars[barCount++] = x(c)
+                    bars[barCount++] = y(r)
+                    top = r
+                } else if (height - r < 0f) break
+            }
+            if (top < 0) {
+                // The floor thins out through a taper too, rather than running on past the bars.
+                if (Bayer.threshold(c, 0) < reach[c]) {
+                    floor[floorCount++] = x(c)
+                    floor[floorCount++] = y(0)
+                }
+            } else {
+                // The column's last cell is its top: draw it bright instead.
+                barCount -= 2
+                heads[headCount++] = bars[barCount]
+                heads[headCount++] = bars[barCount + 1]
+            }
+            // The cap sits just above the bar, once the bar has dropped away from it.
+            val capRow = peak.toInt().coerceAtMost(rows - 1)
+            if (peak >= 1f && capRow > top) {
+                caps[capCount++] = x(c)
+                caps[capCount++] = y(capRow)
+            }
+        }
+    }
+
+    /** Catmull-Rom through the band levels, so neighbouring columns follow one smooth curve. */
+    private fun smooth(values: FloatArray, at: Float): Float {
+        val last = values.size - 1
+        val i = at.toInt().coerceIn(0, last - 1)
+        val f = at - i
+        val p0 = values[max(i - 1, 0)]
+        val p1 = values[i]
+        val p2 = values[i + 1]
+        val p3 = values[min(i + 2, last)]
+        val v = 0.5f * (2f * p1 + (p2 - p0) * f + (2f * p0 - 5f * p1 + 4f * p2 - p3) * f * f +
+            (3f * p1 - p0 - 3f * p2 + p3) * f * f * f)
+        return v.coerceIn(0f, 1f)
+    }
 }

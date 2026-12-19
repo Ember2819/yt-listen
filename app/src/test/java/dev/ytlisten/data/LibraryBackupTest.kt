@@ -1,0 +1,408 @@
+package dev.ytlisten.data
+
+import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.LibraryImportResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
+import java.io.InputStream
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
+
+class LibraryBackupTest {
+    private val yt = "dQw4w9WgXcQ"
+    private val yt2 = "abcdefghijk"
+    private val sc = "sc.artist.some-track"
+    private val nd = "nd.song123"
+    private val channelId = "UC" + "a".repeat(22)
+
+    private fun track(
+        id: String,
+        title: String = "Title $id",
+        addedAt: Long = 1_000,
+        favorite: Boolean = false,
+        playCount: Int = 0,
+        lastPlayedAt: Long? = null,
+        lastPositionMs: Long = 0,
+        thumbnailUrl: String? = null,
+        downloadState: DownloadState = DownloadState.DONE,
+        localPath: String? = "/data/user/0/dev.ytlisten/files/audio/$id.m4a",
+    ) = TrackEntity(
+        id = id, title = title, channelName = "Chan", channelId = channelId, durationSec = 200,
+        thumbnailUrl = thumbnailUrl, localThumbPath = "/data/user/0/dev.ytlisten/files/thumbs/$id.jpg", addedAt = addedAt,
+        downloadState = downloadState.name, progress = 1f, localPath = localPath, fileSizeBytes = 4_000_000,
+        errorMessage = null, lastPlayedAt = lastPlayedAt, playCount = playCount, lastPositionMs = lastPositionMs,
+        favorite = favorite, sourceUsed = "NewPipe", mimeType = "audio/mp4",
+    )
+
+    private fun channel(id: String = channelId, autoDownload: Boolean = true) =
+        ChannelEntity(id, "Chan", "https://yt3.ggpht.com/abc=s176-c-k", 500, autoDownload, lastSeenVideoId = "zzzzzzzzzzz", lastRefreshedAt = 9)
+
+    private val sampleLibrary = LibrarySnapshot(
+        tracks = listOf(
+            track(yt, title = "Renamed by me", addedAt = 3_000, favorite = true, playCount = 7, lastPlayedAt = 50_000, lastPositionMs = 61_000),
+            track(sc, addedAt = 2_000, thumbnailUrl = "https://i1.sndcdn.com/artworks-abc-t500x500.jpg"),
+            track(nd, addedAt = 1_000, thumbnailUrl = "https://music.example.org/rest/getCoverArt?u=me&t=tok&s=salt&id=al-1"),
+        ),
+        playlists = listOf(
+            PlaylistEntity(1, "Mix", 100),
+            PlaylistEntity(2, "Mix", 200), // same name, different playlist
+            PlaylistEntity(3, "Empty", 300),
+        ),
+        refs = listOf(
+            PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(1, yt, 1),
+            PlaylistTrackRef(2, sc, 5),
+        ),
+        channels = listOf(channel()),
+    )
+
+    private fun export(library: LibrarySnapshot = sampleLibrary, limits: LibraryBackupLimits = LibraryBackupLimits()): ByteArray =
+        ByteArrayOutputStream().also { LibraryBackup.write(LibraryBackup.fromLibrary(library, 42), it, limits) }.toByteArray()
+
+    private fun gzip(text: String): ByteArray =
+        ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(text.toByteArray()) } }.toByteArray()
+
+    private fun gunzip(bytes: ByteArray) = GZIPInputStream(ByteArrayInputStream(bytes)).readBytes().decodeToString()
+
+    private fun read(bytes: ByteArray, limits: LibraryBackupLimits = LibraryBackupLimits()) =
+        LibraryBackup.read(ByteArrayInputStream(bytes), limits)
+
+    private fun assertRejected(reason: LibraryBackupException.Reason, block: () -> Unit) {
+        try {
+            block()
+            fail("Expected $reason")
+        } catch (e: LibraryBackupException) {
+            assertEquals(reason, e.reason)
+            assertTrue(e.message!!.isNotBlank())
+        }
+    }
+
+    /** Applies a plan the way RoomLibraryRepository.importLibrary does, to an in-memory library. */
+    private fun LibrarySnapshot.apply(plan: ImportPlan): LibrarySnapshot {
+        val merges = plan.trackMerges.associateBy { it.id }
+        val tracks = tracks.map { t ->
+            merges[t.id]?.let { t.copy(favorite = it.favorite, playCount = it.playCount, lastPlayedAt = it.lastPlayedAt, lastPositionMs = it.lastPositionMs) } ?: t
+        } + plan.newTracks
+        var nextId = (playlists.maxOfOrNull { it.id } ?: 0) + 1
+        val playlists = playlists.toMutableList()
+        val refs = refs.toMutableList()
+        for (p in plan.newPlaylists) {
+            val id = nextId++
+            playlists += PlaylistEntity(id, p.name, p.createdAt)
+            p.trackIds.forEachIndexed { i, t -> refs += PlaylistTrackRef(id, t, i) }
+        }
+        for (a in plan.appends) a.trackIds.forEachIndexed { i, t -> refs += PlaylistTrackRef(a.playlistId, t, a.startPosition + i) }
+        return LibrarySnapshot(tracks, playlists, refs, channels + plan.newChannels)
+    }
+
+    private fun LibrarySnapshot.import(backup: ValidBackup): Pair<LibrarySnapshot, LibraryImportResult> {
+        val (plan, summary) = LibraryImportPlanner.plan(this, backup)
+        return apply(plan) to summary
+    }
+
+    private fun LibrarySnapshot.trackIdsOf(playlistId: Long) = refs.filter { it.playlistId == playlistId }.sortedBy { it.position }.map { it.trackId }
+
+    private val empty = LibrarySnapshot(emptyList(), emptyList(), emptyList(), emptyList())
+
+    // ---- format ----
+
+    @Test fun roundTripKeepsWhatTheListenerMade() {
+        val backup = read(export())
+        assertEquals(0, backup.skippedTracks)
+        assertEquals(listOf(yt, sc, nd), backup.tracks.map { it.id }) // newest first
+        val t = backup.tracks.first()
+        assertEquals("Renamed by me", t.title)
+        assertEquals("Chan", t.channelName)
+        assertEquals(channelId, t.channelId)
+        assertEquals(200, t.durationSec)
+        assertEquals(3_000, t.addedAt)
+        assertTrue(t.favorite)
+        assertEquals(7, t.playCount)
+        assertEquals(50_000L, t.lastPlayedAt)
+        assertEquals(61_000, t.lastPositionMs)
+
+        assertEquals(listOf("Mix" to 100L, "Mix" to 200L, "Empty" to 300L), backup.playlists.map { it.name to it.createdAt })
+        assertEquals(listOf(nd, yt), backup.playlists[0].trackIds)
+        assertEquals(listOf(sc), backup.playlists[1].trackIds)
+        assertEquals(emptyList<String>(), backup.playlists[2].trackIds)
+
+        val c = backup.channels.single()
+        assertEquals(channelId, c.id)
+        assertEquals("Chan", c.name)
+        assertEquals("https://yt3.ggpht.com/abc=s176-c-k", c.avatarUrl)
+        assertEquals(500, c.addedAt)
+        assertTrue(c.autoDownload)
+    }
+
+    @Test fun fileIsGzipJsonWithHeader() {
+        val bytes = export()
+        assertEquals(0x1f, bytes[0].toInt() and 0xff)
+        assertEquals(0x8b, bytes[1].toInt() and 0xff)
+        val text = gunzip(bytes)
+        assertTrue(text.startsWith("{\"format\":\"dev.ytlisten.library\",\"version\":1,"))
+    }
+
+    @Test fun leavesOutDeviceAndServerDetails() {
+        val text = gunzip(export())
+        for (secret in listOf("/data/user", "localPath", "localThumbPath", "downloadState", "fileSize", "sourceUsed", "mimeType",
+            "music.example.org", "getCoverArt", "tok", "salt", "lastSeenVideoId", "zzzzzzzzzzz", "lastRefreshedAt")) {
+            assertFalse("Backup contains $secret", text.contains(secret))
+        }
+        val backup = read(export())
+        assertNull("YouTube thumbnails are rebuilt from the id", backup.tracks.first { it.id == yt }.thumbnailUrl)
+        assertEquals("https://i1.sndcdn.com/artworks-abc-t500x500.jpg", backup.tracks.first { it.id == sc }.thumbnailUrl)
+        assertNull(backup.tracks.first { it.id == nd }.thumbnailUrl)
+    }
+
+    @Test fun onlyPlainPublicImageLinksSurvive() {
+        assertEquals("https://i1.sndcdn.com/a.jpg", LibraryBackup.publicImage("https://i1.sndcdn.com/a.jpg"))
+        assertNull(LibraryBackup.publicImage("http://i1.sndcdn.com/a.jpg"))
+        assertNull(LibraryBackup.publicImage("https://i1.sndcdn.com/a.jpg?sig=1"))
+        assertNull(LibraryBackup.publicImage("https://user:pw@i1.sndcdn.com/a.jpg"))
+        assertNull(LibraryBackup.publicImage("https://i1.sndcdn.com:8443/a.jpg"))
+        assertNull(LibraryBackup.publicImage("https://evilsndcdn.com/a.jpg"))
+        assertNull(LibraryBackup.publicImage("https://my.server/rest/getCoverArt"))
+        assertNull(LibraryBackup.publicImage("not a url"))
+        assertNull(LibraryBackup.exportedThumbnail(nd, "https://i1.sndcdn.com/a.jpg"))
+    }
+
+    @Test fun streamsAreLeftOpen() {
+        var outClosed = false
+        val out = object : FilterOutputStream(ByteArrayOutputStream()) {
+            override fun close() { outClosed = true }
+        }
+        LibraryBackup.write(LibraryBackup.fromLibrary(sampleLibrary, 1), out)
+        assertFalse(outClosed)
+
+        var inClosed = false
+        val input = object : FilterInputStream(ByteArrayInputStream(export())) {
+            override fun close() { inClosed = true }
+        }
+        LibraryBackup.read(input)
+        assertFalse(inClosed)
+    }
+
+    // ---- validation ----
+
+    @Test fun rejectsFilesThatArentBackups() {
+        assertRejected(LibraryBackupException.Reason.NOT_A_BACKUP) { read(ByteArray(0)) }
+        assertRejected(LibraryBackupException.Reason.NOT_A_BACKUP) { read("{\"format\":\"dev.ytlisten.library\"}".toByteArray()) }
+        assertRejected(LibraryBackupException.Reason.NOT_A_BACKUP) { read(gzip("hello")) }
+        assertRejected(LibraryBackupException.Reason.NOT_A_BACKUP) { read(gzip("{\"format\":\"something.else\",\"version\":1}")) }
+        assertRejected(LibraryBackupException.Reason.NOT_A_BACKUP) { read(gzip("[1,2,3]")) }
+    }
+
+    @Test fun reportsNewerVersionsEvenWhenTheirShapeChanged() {
+        assertRejected(LibraryBackupException.Reason.UNSUPPORTED_VERSION) {
+            read(gzip("{\"format\":\"dev.ytlisten.library\",\"version\":2,\"tracks\":{\"new\":\"shape\"}}"))
+        }
+        assertRejected(LibraryBackupException.Reason.INVALID) { read(gzip("{\"format\":\"dev.ytlisten.library\",\"version\":0}")) }
+        assertRejected(LibraryBackupException.Reason.INVALID) { read(gzip("{\"format\":\"dev.ytlisten.library\"}")) }
+    }
+
+    @Test fun rejectsTruncatedAndCorruptFiles() {
+        val bytes = export()
+        assertRejected(LibraryBackupException.Reason.INVALID) { read(bytes.copyOf(bytes.size - 12)) }
+        val corrupt = bytes.copyOf().also { for (i in 20 until it.size - 8) it[i] = (it[i].toInt() xor 0x5a).toByte() }
+        assertRejected(LibraryBackupException.Reason.INVALID) { read(corrupt) }
+        assertRejected(LibraryBackupException.Reason.INVALID) {
+            read(gzip("{\"format\":\"dev.ytlisten.library\",\"version\":1,\"tracks\":[{\"title\":\"no id\"}]}"))
+        }
+        assertRejected(LibraryBackupException.Reason.INVALID) {
+            read(gzip("{\"format\":\"dev.ytlisten.library\",\"version\":1,\"tracks\":[{\"id\":\"$yt\",\"playCount\":\"lots\"}]}"))
+        }
+    }
+
+    @Test fun boundsDecompression() {
+        // A small file that inflates far past the limit (a "zip bomb").
+        val bomb = gzip("{\"format\":\"dev.ytlisten.library\",\"version\":1,\"pad\":\"" + " ".repeat(5_000_000) + "\"}")
+        assertTrue(bomb.size < 50_000)
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { read(bomb, LibraryBackupLimits(maxJsonBytes = 1_000_000)) }
+        // And a compressed file bigger than allowed.
+        val big = export()
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { read(big, LibraryBackupLimits(maxCompressedBytes = big.size - 1L)) }
+        read(big, LibraryBackupLimits(maxCompressedBytes = big.size.toLong())) // exactly at the limit is fine
+    }
+
+    @Test fun boundsCounts() {
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { read(export(), LibraryBackupLimits(maxTracks = 2)) }
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { read(export(), LibraryBackupLimits(maxPlaylists = 2)) }
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { read(export(), LibraryBackupLimits(maxPlaylistEntries = 2)) }
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { read(export(), LibraryBackupLimits(maxChannels = 0)) }
+        // Export refuses to write what import would refuse to read.
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { export(limits = LibraryBackupLimits(maxCompressedBytes = 32)) }
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { export(limits = LibraryBackupLimits(maxTracks = 2)) }
+        assertRejected(LibraryBackupException.Reason.TOO_LARGE) { export(limits = LibraryBackupLimits(maxJsonBytes = 200)) }
+    }
+
+    private fun backupJson(tracks: String, playlists: String = "[]", channels: String = "[]") =
+        gzip("{\"format\":\"dev.ytlisten.library\",\"version\":1,\"tracks\":$tracks,\"playlists\":$playlists,\"channels\":$channels}")
+
+    @Test fun rejectsInconsistentContent() {
+        assertRejected(LibraryBackupException.Reason.INVALID) { read(backupJson("[{\"id\":\"$yt\"},{\"id\":\"$yt\"}]")) }
+        assertRejected(LibraryBackupException.Reason.INVALID) {
+            read(backupJson("[{\"id\":\"$yt\"}]", playlists = "[{\"name\":\"P\",\"trackIds\":[\"$yt2\"]}]"))
+        }
+        assertRejected(LibraryBackupException.Reason.INVALID) { read(backupJson("[]", channels = "[{\"id\":\"../../etc\"}]")) }
+        assertRejected(LibraryBackupException.Reason.INVALID) {
+            read(backupJson("[]", channels = "[{\"id\":\"$channelId\"},{\"id\":\"$channelId\"}]"))
+        }
+        assertRejected(LibraryBackupException.Reason.INVALID) { read(backupJson("[{\"id\":\"\"}]")) }
+    }
+
+    @Test fun skipsTracksOfUnknownSourcesAndTheirPlaylistEntries() {
+        val backup = read(backupJson(
+            "[{\"id\":\"$yt\"},{\"id\":\"xx.future-source\"}]",
+            playlists = "[{\"name\":\"P\",\"trackIds\":[\"xx.future-source\",\"$yt\",\"$yt\"]}]",
+        ))
+        assertEquals(1, backup.skippedTracks)
+        assertEquals(1, empty.import(backup).second.skippedTracks)
+        assertEquals(listOf(yt), backup.tracks.map { it.id })
+        assertEquals(listOf(yt), backup.playlists.single().trackIds) // duplicates dropped too
+    }
+
+    @Test fun normalisesValues() {
+        val longTitle = "t".repeat(5_000)
+        val t = read(backupJson(
+            "[{\"id\":\"$yt\",\"title\":\"$longTitle\",\"durationSec\":-50,\"addedAt\":-1,\"playCount\":-3,\"lastPlayedAt\":0,\"lastPositionMs\":-9,\"unknownField\":true}]",
+            playlists = "[{\"name\":\"   \"}]",
+        ))
+        val track = t.tracks.single()
+        assertEquals(1_000, track.title.length)
+        assertEquals(-1, track.durationSec)
+        assertEquals(0, track.addedAt)
+        assertEquals(0, track.playCount)
+        assertNull(track.lastPlayedAt)
+        assertEquals(0, track.lastPositionMs)
+        assertEquals("Playlist", t.playlists.single().name)
+    }
+
+    // ---- merge ----
+
+    @Test fun importIntoEmptyLibraryAddsEverythingWithoutDownloading() {
+        val (lib, summary) = empty.import(read(export()))
+        assertEquals(LibraryImportResult(tracksAdded = 3, playlistsAdded = 3, channelsAdded = 1, favoritesAdded = 1, serverTracksAdded = 1), summary)
+        for (t in lib.tracks) {
+            assertEquals(DownloadState.STREAMING.name, t.downloadState)
+            assertNull(t.localPath)
+            assertNull(t.localThumbPath)
+            assertEquals(0, t.fileSizeBytes)
+            assertNull(t.sourceUsed)
+        }
+        val y = lib.tracks.first { it.id == yt }
+        assertEquals("Renamed by me", y.title)
+        assertEquals("https://i.ytimg.com/vi/$yt/hqdefault.jpg", y.thumbnailUrl)
+        assertEquals(7, y.playCount)
+        assertEquals(61_000, y.lastPositionMs)
+        assertEquals(3_000, y.addedAt)
+        assertNull(lib.tracks.first { it.id == nd }.thumbnailUrl)
+
+        val mixes = lib.playlists.filter { it.name == "Mix" }.sortedBy { it.createdAt }
+        assertEquals(2, mixes.size)
+        assertEquals(listOf(nd, yt), lib.trackIdsOf(mixes[0].id))
+        assertEquals(listOf(sc), lib.trackIdsOf(mixes[1].id))
+        assertEquals(emptyList<String>(), lib.trackIdsOf(lib.playlists.single { it.name == "Empty" }.id))
+
+        val c = lib.channels.single()
+        assertTrue(c.autoDownload)
+        assertNull("Auto-download starts from the next refresh, never back-fills", c.lastSeenVideoId)
+    }
+
+    @Test fun repeatImportsAddNothing() {
+        val backup = read(export())
+        val (once, _) = empty.import(backup)
+        val (plan, summary) = LibraryImportPlanner.plan(once, backup)
+        assertEquals(LibraryImportResult(0, 0, 0, 0), summary)
+        assertEquals(ImportPlan(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), plan)
+
+        // Importing the library's own backup into itself changes nothing either.
+        val (selfPlan, selfSummary) = LibraryImportPlanner.plan(sampleLibrary, backup)
+        assertEquals(LibraryImportResult(0, 0, 0, 0), selfSummary)
+        assertEquals(ImportPlan(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), selfPlan)
+    }
+
+    @Test fun sameNamedPlaylistsStayDistinctAcrossImports() {
+        val other = LibrarySnapshot(
+            tracks = listOf(track(yt)),
+            playlists = listOf(PlaylistEntity(1, "Mix", 100), PlaylistEntity(2, "Mix", 200), PlaylistEntity(3, "Mix", 300)),
+            refs = listOf(PlaylistTrackRef(1, yt, 0), PlaylistTrackRef(2, yt, 0), PlaylistTrackRef(3, yt, 0)),
+            channels = emptyList(),
+        )
+        val backup = read(export(other))
+        val (lib, summary) = sampleLibrary.import(backup)
+        // "Mix"@100 and "Mix"@200 already exist; only "Mix"@300 is new.
+        assertEquals(1, summary.playlistsAdded)
+        assertEquals(1, summary.playlistsUpdated)
+        assertEquals(3, lib.playlists.count { it.name == "Mix" })
+        assertEquals(listOf(yt), lib.trackIdsOf(lib.playlists.single { it.name == "Mix" && it.createdAt == 300L }.id))
+        // Mix@200 had only sc; yt is appended after it, keeping the old position gap.
+        assertEquals(listOf(PlaylistTrackRef(2, sc, 5), PlaylistTrackRef(2, yt, 6)), lib.refs.filter { it.playlistId == 2L }.sortedBy { it.position })
+        // Mix@100 already had yt: unchanged.
+        assertEquals(listOf(nd, yt), lib.trackIdsOf(1))
+
+        val (_, again) = lib.import(backup)
+        assertEquals(LibraryImportResult(0, 0, 0, 0), again)
+    }
+
+    @Test fun duplicateIdenticalPlaylistsInOneFileAreEachImportedOnce() {
+        val backup = read(backupJson("[]", playlists = "[{\"name\":\"Twin\",\"createdAt\":5},{\"name\":\"Twin\",\"createdAt\":5}]"))
+        val (lib, summary) = empty.import(backup)
+        assertEquals(2, summary.playlistsAdded)
+        val (_, again) = lib.import(backup)
+        assertEquals(0, again.playlistsAdded)
+    }
+
+    @Test fun mergesIntoExistingTracksWithoutLosingAnything() {
+        val existing = LibrarySnapshot(
+            tracks = listOf(
+                // Not a favourite here, favourite in the backup; played less, but more recently.
+                track(yt, title = "My own title", addedAt = 9_999, favorite = false, playCount = 2, lastPlayedAt = 90_000, lastPositionMs = 5_000),
+                // Favourite here but not in the backup: stays a favourite.
+                track(sc, favorite = true, playCount = 0),
+            ),
+            playlists = emptyList(), refs = emptyList(), channels = emptyList(),
+        )
+        val backup = read(backupJson(
+            "[{\"id\":\"$yt\",\"title\":\"Old title\",\"addedAt\":1,\"favorite\":true,\"playCount\":7,\"lastPlayedAt\":50000,\"lastPositionMs\":61000}," +
+                "{\"id\":\"$sc\",\"favorite\":false,\"playCount\":3,\"lastPlayedAt\":10,\"lastPositionMs\":400}]",
+        ))
+        val (lib, summary) = existing.import(backup)
+        assertEquals(LibraryImportResult(tracksAdded = 0, playlistsAdded = 0, channelsAdded = 0, favoritesAdded = 1, tracksUpdated = 2), summary)
+
+        val y = lib.tracks.single { it.id == yt }
+        assertEquals("My own title", y.title)
+        assertEquals(9_999, y.addedAt)
+        assertTrue(y.favorite)
+        assertEquals(7, y.playCount)
+        assertEquals(90_000L, y.lastPlayedAt) // local play is newer: its position stays
+        assertEquals(5_000, y.lastPositionMs)
+        assertEquals(DownloadState.DONE.name, y.downloadState)
+        assertTrue(y.localPath != null)
+
+        val s = lib.tracks.single { it.id == sc }
+        assertTrue(s.favorite)
+        assertEquals(3, s.playCount)
+        assertEquals(10L, s.lastPlayedAt) // only the backup has played it: its position comes along
+        assertEquals(400, s.lastPositionMs)
+    }
+
+    @Test fun existingChannelsAreLeftAlone() {
+        val existing = LibrarySnapshot(emptyList(), emptyList(), emptyList(), listOf(channel(autoDownload = false)))
+        val backup = read(backupJson("[]", channels = "[{\"id\":\"$channelId\",\"name\":\"Other\",\"autoDownload\":true}]"))
+        val (lib, summary) = existing.import(backup)
+        assertEquals(0, summary.channelsAdded)
+        assertEquals(channel(autoDownload = false), lib.channels.single())
+    }
+
+    @Test fun planOnlyTouchesWhatChanges() {
+        val (plan, _) = LibraryImportPlanner.plan(sampleLibrary, read(backupJson("[{\"id\":\"$yt\",\"playCount\":1}]")))
+        assertEquals(emptyList<TrackMerge>(), plan.trackMerges)
+    }
+}

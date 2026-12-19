@@ -9,6 +9,7 @@ import dev.ytlisten.download.DownloadScheduler
 import dev.ytlisten.extract.NewPipeInit
 import dev.ytlisten.update.UpdateCheckWorker
 import dev.ytlisten.update.UpdateNotifications
+import dev.ytlisten.widget.ListenWidgets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -26,6 +27,8 @@ class YtListenApp : Application() {
 
         DownloadScheduler.createNotificationChannels(this)
         UpdateNotifications.createChannel(this)
+        // Redraw home screen widgets from their saved state (restores their buttons after a force stop).
+        ListenWidgets.onProcessStart(this)
 
         engine.scope.launch(Dispatchers.IO) {
             // NewPipe init is cheap but keep it off the main thread.

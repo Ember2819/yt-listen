@@ -1,0 +1,219 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Four or more cells wide, two or more rows: large artwork beside the track and what plays next, the position
+     with its times, then favourite, previous, play/pause, next and shuffle. Fits 170dp of height exactly. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:clipToOutline="true"
+    tools:targetApi="31">
+
+    <ImageView
+        android:id="@+id/widget_halo"
+        android:layout_width="240dp"
+        android:layout_height="180dp"
+        android:layout_gravity="start|top"
+        android:alpha="0.5"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_halo_large"
+        android:importantForAccessibility="no"
+        android:contentDescription="@null" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="14dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_art"
+                style="@style/Widget.Listen.Art"
+                android:layout_width="80dp"
+                android:layout_height="80dp"
+            android:importantForAccessibility="no"
+            android:contentDescription="@null" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="14dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/widget_title"
+                    style="@style/Widget.Listen.Title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textSize="16sp"
+                    android:text="@string/widget_nothing_playing" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_artist"
+                        style="@style/Widget.Listen.Subtitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:textSize="13sp"
+                        android:text="@string/widget_tap_to_open" />
+
+                    <ProgressBar
+                        android:id="@+id/widget_eq"
+                        style="@style/Widget.Listen.Meter"
+                        android:layout_marginStart="8dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/widget_up_next"
+                    style="@style/Widget.Listen.Caption"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Takes whatever height is left over, so the controls sit at the bottom. (Widgets can't use a plain View.) -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            tools:ignore="UselessLeaf" />
+
+        <LinearLayout
+            android:id="@+id/widget_times"
+            android:layout_width="match_parent"
+            android:layout_height="14dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="invisible">
+
+            <!-- Counts by itself while playing at normal speed; the static text stands in otherwise. -->
+            <Chronometer
+                android:id="@+id/widget_clock"
+                style="@style/Widget.Listen.Time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="34dp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/widget_elapsed"
+                style="@style/Widget.Listen.Time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="34dp" />
+
+            <ProgressBar
+                android:id="@+id/widget_progress"
+                style="@style/Widget.Listen.Position"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp" />
+
+            <TextView
+                android:id="@+id/widget_duration"
+                style="@style/Widget.Listen.Time"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="34dp"
+                android:gravity="end" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_favorite"
+                style="@style/Widget.Listen.Button"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:padding="8dp"
+                android:src="@drawable/widget_ic_heart"
+                android:visibility="invisible"
+                android:contentDescription="@string/widget_favourite_add" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                tools:ignore="UselessLeaf" />
+
+            <ImageView
+                android:id="@+id/widget_prev"
+                style="@style/Widget.Listen.Button"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:padding="9dp"
+                android:src="@drawable/widget_ic_previous"
+                android:contentDescription="@string/widget_previous" />
+
+            <FrameLayout
+                android:id="@+id/widget_play"
+                style="@style/Widget.Listen.Play"
+                android:layout_marginStart="14dp"
+                android:layout_marginEnd="14dp">
+
+                <ImageView
+                    android:id="@+id/widget_play_disc"
+                    style="@style/Widget.Listen.PlayDisc"
+                    android:importantForAccessibility="no"
+                    android:contentDescription="@null" />
+
+                <ImageView
+                    android:id="@+id/widget_play_icon"
+                    style="@style/Widget.Listen.PlayIcon"
+                    android:importantForAccessibility="no"
+                    android:contentDescription="@null" />
+            </FrameLayout>
+
+            <ImageView
+                android:id="@+id/widget_next"
+                style="@style/Widget.Listen.Button"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:padding="9dp"
+                android:src="@drawable/widget_ic_next"
+                android:contentDescription="@string/widget_next" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                tools:ignore="UselessLeaf" />
+
+            <ImageView
+                android:id="@+id/widget_shuffle"
+                style="@style/Widget.Listen.Button"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:padding="8dp"
+                android:src="@drawable/widget_ic_shuffle"
+                android:visibility="invisible"
+                android:contentDescription="@string/widget_shuffle_on" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

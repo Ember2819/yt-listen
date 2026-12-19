@@ -44,6 +44,7 @@ import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.AllSourcesFailedException
 import dev.ytlisten.extract.ErrorText
 import dev.ytlisten.extract.Http
+import dev.ytlisten.widget.PlaybackWidgetBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -86,7 +87,10 @@ class PlaybackService : MediaLibraryService() {
     private var consecutiveSkips = 0
     private var restoring: Job? = null
     private var currentFavorite = false
+    private var favoriteJob: Job? = null
     private val spectrum = SpectrumTap()
+    private lateinit var haptics: HapticBass
+    private var widgets: PlaybackWidgetBridge? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -104,13 +108,15 @@ class PlaybackService : MediaLibraryService() {
         val upstream = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(okHttp))
         val dataSourceFactory = ResolvingDataSource.Factory(upstream, trackResolver)
 
-        // Decoded audio passes through the spectrum tap on its way out, for the Now Playing visualizer.
+        // Decoded audio passes through the spectrum tap on its way out, for the Now Playing visualizer, and
+        // through haptic bass.
+        haptics = HapticBass(this)
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessorChain(TappedProcessorChain(TeeAudioProcessor(spectrum)))
+                    .setAudioProcessorChain(TappedProcessorChain(TeeAudioProcessor(AudioSinks(spectrum, haptics))))
                     .build()
         }
         exo = ExoPlayer.Builder(this, renderers)
@@ -137,6 +143,8 @@ class PlaybackService : MediaLibraryService() {
             .setMediaButtonPreferences(buttons())
             .build()
         setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
+        // Home screen widget: follows the player from here, so it updates even with the app closed.
+        widgets = PlaybackWidgetBridge(this, exo)
 
         observeSettings()
         restoreIfEmpty()
@@ -152,6 +160,8 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         saveState()
+        widgets?.release()
+        widgets = null
         sleepJob?.cancel()
         scope.cancel()
         releaseLoudness()
@@ -162,10 +172,11 @@ class PlaybackService : MediaLibraryService() {
         stopListening()
         exo.removeListener(listener)
         exo.release()
+        haptics.release()
         super.onDestroy()
     }
 
-    // ---- settings: skip silence & volume normalisation ----
+    // ---- settings: skip silence, volume normalisation, looping and haptic bass ----
 
     private fun observeSettings() {
         scope.launch {
@@ -177,6 +188,9 @@ class PlaybackService : MediaLibraryService() {
         }
         scope.launch {
             engine.settings.settings.map { it.loopQueue }.distinctUntilChanged().collect { loopQueue = it }
+        }
+        scope.launch {
+            engine.settings.settings.map { it.hapticBass }.distinctUntilChanged().collect { haptics.enabled = it }
         }
     }
 
@@ -263,11 +277,48 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun buildItems(ids: List<String>): List<MediaItem> =
         engine.library.getEntities(ids).map { MediaItems.fromEntity(this, engine.storage, it) }
 
+    /** Media3 turns Android Auto's playFromSearch and prepareFromSearch into an item with a query and no id. */
+    private suspend fun resolveSearch(
+        request: PlaybackSearch,
+        controller: MediaSession.ControllerInfo,
+    ): MediaSession.MediaItemsWithStartPosition {
+        if (request.resume) {
+            restoring?.join()
+            if (exo.mediaItemCount > 0) {
+                val queue = List(exo.mediaItemCount) { exo.getMediaItemAt(it) }
+                val ended = exo.playbackState == Player.STATE_ENDED
+                return MediaSession.MediaItemsWithStartPosition(
+                    queue, if (ended) 0 else exo.currentMediaItemIndex, if (ended) 0L else exo.currentPosition,
+                )
+            }
+        }
+        val tracks = withContext(Dispatchers.IO) {
+            if (request.resume) return@withContext engine.db.tracks().recent(50)
+            val playlists = engine.db.playlists()
+            val playlistId = request.playlistId(playlists.playlists())
+            val ids = when {
+                playlistId != null -> playlists.trackIds(playlistId)
+                request.playlistOnly -> emptyList()
+                else -> request.trackIds(engine.db.tracks().searchable())
+            }
+            engine.library.getEntities(ids)
+        }
+        if (tracks.isEmpty()) {
+            val message = "No matching music in your library."
+            session?.sendError(controller, SessionError(SessionError.ERROR_BAD_VALUE, message))
+            // A failed request leaves the existing queue intact. Returning an empty list would clear it.
+            throw UnsupportedOperationException(message)
+        }
+        val items = withContext(Dispatchers.IO) { tracks.map { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) } }
+        return MediaSession.MediaItemsWithStartPosition(items, 0, resumePositionFor(tracks.first()))
+    }
+
     // ---- player events ----
 
     private val listener = object : Player.Listener {
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             spectrum.speed = playbackParameters.speed
+            haptics.speed = playbackParameters.speed
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -294,6 +345,7 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             spectrum.onPlayingChanged(isPlaying)
+            haptics.onPlayingChanged(isPlaying)
             if (isPlaying) {
                 consecutiveSkips = 0
                 countPlay()
@@ -425,10 +477,18 @@ class PlaybackService : MediaLibraryService() {
         return if (durMs > LONG_TRACK_MS && e.lastPositionMs in 5_000 until (durMs - 15_000)) e.lastPositionMs else 0
     }
 
+    /**
+     * Follows whether the current track is a favourite, so the notification's heart also reflects changes made
+     * elsewhere (the app's own player, the home screen widget).
+     */
     private fun refreshFavorite(id: String) {
-        scope.launch {
-            currentFavorite = engine.library.getEntity(id)?.favorite == true
-            updateButtons()
+        favoriteJob?.cancel()
+        favoriteJob = scope.launch {
+            engine.library.track(id).map { it?.favorite == true }.distinctUntilChanged().collect { favorite ->
+                if (exo.currentMediaItem?.mediaId != id || favorite == currentFavorite) return@collect
+                currentFavorite = favorite
+                updateButtons()
+            }
         }
     }
 
@@ -575,6 +635,8 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
+            val request = mediaItems.singleOrNull()?.requestMetadata
+            request?.searchQuery?.let { return@future resolveSearch(PlaybackSearch.from(it, request.extras), controller) }
             val ids = mediaItems.map { it.mediaId }
             // Expand a browsed folder (e.g. Android Auto tapping a playlist) into its tracks.
             val expanded = if (mediaItems.size == 1 && BrowseTree.isFolder(ids[0])) BrowseTree.tracksIn(engine, ids[0]).map { it.id } else ids

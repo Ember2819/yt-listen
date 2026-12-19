@@ -15,7 +15,7 @@ import kotlinx.serialization.json.contentOrNull
 import java.net.URLEncoder
 
 /** Invidious API (https://docs.invidious.io/api/). Stream URLs are requested with `local=true` so they're proxied by the instance. */
-class InvidiousBackend(context: Context) : SearchBackend, ChannelBackend, StreamBackend {
+class InvidiousBackend(context: Context) : SearchBackend, ChannelBackend, StreamBackend, PlaylistBackend {
     override val name = "Invidious"
 
     private val pool = InstancePool(
@@ -160,6 +160,29 @@ class InvidiousBackend(context: Context) : SearchBackend, ChannelBackend, Stream
             val arr = o?.arrAt("videos") ?: a ?: throw java.io.IOException("Malformed response")
             val videos = arr.mapNotNull { it.obj()?.let { v -> mapVideo(v, name, channelId) } }
             Page(videos, o?.str("continuation")?.let { ChannelCursor(channelId, it, name) })
+        }
+    }
+
+    // ---- playlists ----
+
+    private data class PlaylistCursor(val page: Int)
+
+    override suspend fun playlistPage(id: String, cursor: Any?): PlaylistPage {
+        val p = (cursor as? PlaylistCursor)?.page ?: 1
+        return api("/api/v1/playlists/${enc(id)}?page=$p") { o, _, _ ->
+            o ?: throw java.io.IOException("Malformed playlist response")
+            val raw = o.arrAt("videos") ?: throw java.io.IOException("Malformed playlist response")
+            val items = raw.mapNotNull { it.obj()?.let { v -> mapVideo(v) } }
+            // Pages are numbered and an empty one marks the end; the last entry's index can say so a request sooner.
+            val count = o.long("videoCount")
+            val lastIndex = raw.lastOrNull()?.obj()?.long("index")
+            val done = raw.isEmpty() || (count != null && lastIndex != null && lastIndex + 1 >= count)
+            PlaylistPage(
+                name = if (p == 1) o.str("title") else null,
+                items = items,
+                unavailable = raw.size - items.size,
+                next = if (done) null else PlaylistCursor(p + 1),
+            )
         }
     }
 

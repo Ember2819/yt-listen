@@ -19,6 +19,10 @@ object YouTubeLinks {
 
     private val ID = Regex("^[A-Za-z0-9_-]{11}$")
     private val CHANNEL_ID = Regex("^UC[A-Za-z0-9_-]{22}$")
+    /** Plausible `list` id: the charset YouTube uses, bounded length (special ids like `WL` are short, `PL…` ones 34). */
+    private val LIST_ID = Regex("^[A-Za-z0-9_-]{10,200}$")
+    fun isPersonalPlaylist(id: String) = id == "WL" || id == "LL" || id == "LM"
+    fun isPlaylistId(id: String) = LIST_ID.matches(id) || isPersonalPlaylist(id)
     private val URL_IN_TEXT = Regex("""(?i)\b((?:https?://)?(?:[a-z0-9-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com)/[^\s<>"']*)""")
     private val TRACK_COUNT = Regex("""^\d+ tracks?(?: ·|$)""")
     private val YT_HOSTS = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com", "www.youtube-nocookie.com", "gaming.youtube.com")
@@ -122,6 +126,33 @@ object YouTubeLinks {
             ?.takeUnless { URL_IN_TEXT.containsMatchIn(it) || SoundCloudLinks.find(it) != null }
             ?.take(120)
         return Collection(name, ids.toList())
+    }
+
+    /**
+     * The shared YouTube playlist's id: the `list` argument of a `playlist`, `watch` or short `youtu.be` link, or the
+     * playlist behind a music `browse/VL…` link (with the `VL` wrapper stripped). Argument order and other arguments
+     * don't matter; the first YouTube link that carries a list id wins. Null when [text] holds none, or its id fails
+     * the plausibility check.
+     */
+    fun playlistId(text: String): String? {
+        for (match in URL_IN_TEXT.findAll(text)) {
+            val raw = match.value.trimEnd('.', ',', ')', ']', '!', '?')
+            val url = if (raw.startsWith("http", ignoreCase = true)) raw else "https://$raw"
+            val uri = try { URI(url.replace(" ", "%20")) } catch (_: Exception) { continue }
+            val host = uri.host?.lowercase() ?: continue
+            if (host != "youtu.be" && host != "www.youtu.be" && host !in YT_HOSTS && !host.endsWith(".youtube.com")) continue
+            val segs = (uri.rawPath ?: "").split('/').filter { it.isNotEmpty() }.map { decode(it) }
+            if (segs.size >= 2 && segs[0].equals("browse", ignoreCase = true)) {
+                // music.youtube.com/browse/VL<listId> shares a playlist; other /browse targets are channels or albums.
+                if (segs[1].startsWith("VL")) return segs[1].removePrefix("VL").takeIf(::isPlaylistId)
+                continue
+            }
+            val short = host == "youtu.be" || host == "www.youtu.be"
+            if (short && segs.firstOrNull()?.let(::isVideoId) != true) continue
+            if (!short && segs.firstOrNull()?.lowercase() !in setOf("playlist", "watch", "shorts", "live", "embed")) continue
+            parseQuery(uri.rawQuery)["list"]?.let { return it.takeIf(::isPlaylistId) }
+        }
+        return null
     }
 
     private fun watchVideosIds(url: String): List<String>? {

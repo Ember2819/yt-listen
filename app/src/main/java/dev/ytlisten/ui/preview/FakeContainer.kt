@@ -7,7 +7,11 @@ import android.graphics.Paint
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.LyricLine
+import dev.ytlisten.core.Lyrics
+import dev.ytlisten.core.LyricsRepository
 import dev.ytlisten.core.ListenRecord
 import dev.ytlisten.core.ListeningStats
 import dev.ytlisten.core.Page
@@ -26,6 +30,7 @@ import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.YouTubePlaylist
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.asStreamTrack
@@ -64,7 +69,17 @@ object FakeContainer {
             simulate,
         )
         val player = FakePlayerController(if (empty || !playing) emptyList() else library.snapshot.take(5), simulate)
-        return UiDeps(FakeSettingsRepository(settings), FakeSearchRepository(art, avatars, if (simulate) 650L else 0L), library, player)
+        return UiDeps(
+            FakeSettingsRepository(settings), FakeSearchRepository(art, avatars, if (simulate) 650L else 0L), library, player,
+            lyrics = LyricsRepository {
+                val words = listOf(
+                    "There’s a light on the water", "Where the ferry used to turn", "Every window on the harbour",
+                    "Holds a little of the sun", "Can we stay for another hour?", "Can we leave the engine off?",
+                    "There’s a light on the water", "And it’s almost gone",
+                )
+                Lyrics(synced = words.mapIndexed { i, line -> LyricLine(1_610_000L + i * 5_000L, line) }, source = "Sample")
+            },
+        )
     }
 }
 
@@ -125,6 +140,11 @@ class FakeSearchRepository(
     override suspend fun resolveVideos(ids: List<String>): List<VideoItem> {
         delay(latency)
         return ids.mapIndexed { i, id -> videos[i % videos.size].copy(id = id) }
+    }
+
+    override suspend fun youtubePlaylist(id: String, onProgress: (Int) -> Unit): YouTubePlaylist {
+        delay(latency)
+        return YouTubePlaylist("Night drive", videos)
     }
 
     override suspend fun resolveMusicLink(text: String, onProgress: (done: Int, total: Int) -> Unit): MusicLinkMatches? {
@@ -231,6 +251,19 @@ class FakeLibraryRepository(
         playlistState.update { it + Playlist(id, name, emptyList(), System.currentTimeMillis()) }
         return id
     }
+    override suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long {
+        val ids = videos.map { it.id }.distinct()
+        if (download) addVideos(videos) else trackState.update { existing ->
+            (existing + videos.map { it.asStreamTrack().copy(downloadState = DownloadState.STREAMING) }).distinctBy { it.id }
+        }
+        playlistState.value.firstOrNull { it.name == name && it.trackIds == ids }?.let { return it.id }
+        val id = createPlaylist(name)
+        editPlaylist(id) { it.copy(trackIds = ids) }
+        return id
+    }
+
+    override suspend fun exportLibrary(output: java.io.OutputStream): Unit = error("Preview library")
+    override suspend fun importLibrary(input: java.io.InputStream): LibraryImportResult = error("Preview library")
     override suspend fun deletePlaylist(id: Long) = playlistState.update { list -> list.filterNot { it.id == id } }
     private fun editPlaylist(id: Long, change: (Playlist) -> Playlist) =
         playlistState.update { list -> list.map { if (it.id == id) change(it) else it } }

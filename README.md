@@ -19,6 +19,11 @@
 ## Features
 
 - Search YouTube videos and channels, and follow channels in your library
+- Import public or unlisted YouTube and YouTube Music playlists from **Library → Playlists → Import link** or share a link to Listen. Preview the track count and choose whether to download the audio. New tracks stream by default
+- Open **Now playing → Lyrics** for free synced or plain lyrics. Tap a timed line to seek. Listen looks up the song on LRCLIB when you open the view. Songs on your Navidrome server use only that server
+- Add the resizable **Listen** player widget from your Android launcher for artwork and playback controls
+- Ask Android Auto to play a saved song, artist or playlist by name. A general play request resumes your queue
+- Use **Settings → Library backup** to export a compressed `.listen` file or merge one into your library. It includes tracks, favourites, ordered playlists, saved channels and per-track play history. Audio and sign-in details stay on the device. Server songs require the original Navidrome server
 - Play and download music straight from SoundCloud: share, paste or copy a link to a track, set or artist. Tracks SoundCloud doesn't stream freely (Go+, DRM-protected or blocked in your region) are found on YouTube instead
 - Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
 - Search itself only searches YouTube
@@ -27,7 +32,8 @@
 - Open **Navidrome → Mixes** for a random selection, favourites, most-played albums or recent additions. Refresh for a new mix, play it immediately or save it as a playlist on your server. Mixes use only your server’s songs
 - Home shortcuts for recent listening and playlists, with filters for favourites, playlists and offline tracks
 - A live frequency spectrum in Now playing, drawn from playback audio without microphone access
-- Turn on **Settings → Appearance → Dither accents** for a pixel halo around the cover, shading under the spectrum and textured fades on Home and above the bottom bar. Adjust the strength with **Dither intensity**
+- Turn on **Settings → Playback → Haptic bass** to feel kick drums and bass lines as vibrations, at your media vibration strength
+- Turn on **Settings → Appearance → Dither accents** for spectrum bars that dissolve into pixels, textured playback bars and dithered fades on Home and above the bottom bar. Adjust the strength with **Dither intensity**
 - Nine colour palettes in System, Light, Dark or Black mode. In **Settings → Appearance**, choose your own photo or a built-in wallpaper and adjust blur from 0 to 100%
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer

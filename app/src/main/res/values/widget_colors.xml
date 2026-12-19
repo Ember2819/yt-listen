@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widget colours: the app's slate palette (light here, dark in values-night). -->
+<resources>
+    <color name="widget_bg">#F9FAFB</color>
+    <color name="widget_stroke">#DAE0E7</color>
+    <color name="widget_art_bg">#E6EAEF</color>
+    <color name="widget_text">#12171E</color>
+    <color name="widget_text_secondary">#495466</color>
+    <color name="widget_text_tertiary">#6F7A8A</color>
+    <color name="widget_accent">#39546E</color>
+    <color name="widget_on_accent">#F6F8FA</color>
+    <color name="widget_ripple">#1F12171E</color>
+    <color name="widget_ripple_on_accent">#33F6F8FA</color>
+    <!-- The unplayed part of the position line, and the disc behind the poster's favourite button. -->
+    <color name="widget_track">#DAE0E7</color>
+    <color name="widget_chip">#E6F9FAFB</color>
+</resources>

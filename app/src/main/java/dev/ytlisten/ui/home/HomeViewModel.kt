@@ -90,7 +90,7 @@ internal fun homeState(
         shortcuts = shortcuts,
         playlistShortcuts = playlistShortcuts,
         continueListening = resume,
-        downloads = tracks.filter { it.downloadState != DownloadState.DONE && it.downloadState != DownloadState.PAUSED },
+        downloads = tracks.filter { it.downloadState.showInDownloadStatus },
         offline = offline,
         recent = tracks.take(12),
         favourites = tracks.filter { it.favorite },

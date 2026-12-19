@@ -4,6 +4,7 @@ import android.content.Context
 import dev.ytlisten.core.PlayerController
 import dev.ytlisten.download.DownloadScheduler
 import dev.ytlisten.extract.ChainSearchRepository
+import dev.ytlisten.extract.FreeLyricsRepository
 import dev.ytlisten.extract.InvidiousBackend
 import dev.ytlisten.extract.NavidromeBackend
 import dev.ytlisten.extract.NavidromeStore
@@ -39,6 +40,7 @@ class Engine private constructor(context: Context) {
     val navidromeStore: NavidromeStore by lazy { NavidromeStore(app) }
     val navidromeBackend: NavidromeBackend by lazy { NavidromeBackend(navidromeStore) }
     val navidrome: SubsonicNavidromeRepository by lazy { SubsonicNavidromeRepository(navidromeStore) }
+    val lyrics by lazy { FreeLyricsRepository(navidromeStore) }
     val resolver: StreamResolver by lazy { StreamResolver(settings, newPipe, piped, invidious, ytDlp, navidrome = navidromeBackend) }
     val search: ChainSearchRepository by lazy { ChainSearchRepository(newPipe, piped, invidious, resolver) }
 
