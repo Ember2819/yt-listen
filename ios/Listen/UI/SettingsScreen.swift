@@ -498,6 +498,7 @@ private struct DitherSetting: View {
 }
 
 private struct UpdateStatusCard: View {
+    @EnvironmentObject var app: AppModel
     @EnvironmentObject var updates: UpdateManager
     @EnvironmentObject var theme: Theme
     @State var expanded = false
@@ -527,11 +528,18 @@ private struct UpdateStatusCard: View {
                         Button { expanded = true } label: { Text("Show all notes").style(.small).foregroundColor(c.accent) }.buttonStyle(PressStyle())
                     }
                 }
-                Text("Installs through TrollStore, which downloads the new .ipa and keeps your library.").style(.small).foregroundColor(c.textTertiary)
+                Text("Download the IPA, then choose TrollStore in the share sheet. If it’s missing, save to Files and open the IPA from TrollStore.").style(.small).foregroundColor(c.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    PillButton("Install with TrollStore", compact: true) { updates.install(u) }
-                    PillButton("Later", style: .ghost, compact: true) { updates.dismiss() }
+                    PillButton("Download IPA", compact: true, loading: updates.downloading, enabled: !updates.downloading) {
+                        Task {
+                            if let file = await updates.download(u) { app.share([file]) }
+                        }
+                    }
+                    PillButton("Later", style: .ghost, compact: true, enabled: !updates.downloading) { updates.dismiss() }
+                }
+                if let error = updates.downloadError {
+                    Text(error).style(.small).foregroundColor(c.danger)
                 }
                 Button {
                     if let url = URL(string: u.htmlUrl) { UIApplication.shared.open(url) }

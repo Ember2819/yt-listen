@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.8.0"
-    CURRENT_PROJECT_VERSION: "10800"
+    MARKETING_VERSION: "1.8.1"
+    CURRENT_PROJECT_VERSION: "1.8.1"
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     ENABLE_BITCODE: NO
@@ -71,7 +71,6 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dev.ytlisten
             CFBundleURLSchemes: [listen, ytlisten]
-        LSApplicationQueriesSchemes: [apple-magnifier]
   ListenShare:
     type: app-extension
     platform: iOS

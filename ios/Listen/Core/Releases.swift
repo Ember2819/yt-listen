@@ -1,7 +1,7 @@
 import Foundation
 
 /// GitHub Releases of a public repo (unauthenticated API). On iOS an update is an `.ipa` asset, installed through
-/// TrollStore's URL scheme.
+/// the iOS share sheet.
 enum Releases {
     /// "owner/repo" or a github.com URL → normalised "owner/repo"; nil when it isn't one.
     static func parseRepo(_ input: String) -> String? {

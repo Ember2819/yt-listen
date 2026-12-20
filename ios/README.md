@@ -4,11 +4,11 @@ Listen 1.8 runs on arm64 iPhones and iPads. The app, widget and share extension 
 
 ## Install or update
 
-1. Open a successful [iOS build on ios-port](https://github.com/Ember2819/yt-listen/actions/workflows/ios.yml?query=branch%3Aios-port) and download the **ipa** artifact. Extract the ZIP to get `Listen-1.8.0.ipa`.
+1. Open a successful [iOS build on ios-port](https://github.com/Ember2819/yt-listen/actions/workflows/ios.yml?query=branch%3Aios-port) and download the **ipa** artifact. Extract the ZIP to get `Listen-1.8.1.ipa`.
 2. On a device with [TrollStore](https://github.com/opa334/TrollStore), open the IPA in TrollStore and choose **Install**. Install over the existing app to keep your library.
 3. For songs that failed on an older build, open **Library → Downloads → Failed → Retry all**. You can also retry an individual song in Search or from a shared link.
 
-**Settings → Updates** checks GitHub releases for an IPA. A workflow artifact alone does not appear as an in-app update.
+**Settings → Updates** checks GitHub releases for an IPA. Tap **Download IPA** and choose TrollStore in the share sheet, or save to Files and select the IPA in TrollStore.
 
 ## Listen and save
 
@@ -59,7 +59,7 @@ ldid -SListenWidget/ListenWidget.entitlements "$APP/PlugIns/ListenWidget.appex/L
 ldid -SListen/Listen.entitlements "$APP/Listen"
 mkdir -p dist/Payload
 cp -R "$APP" dist/Payload/
-(cd dist && zip -qry Listen-1.8.0.ipa Payload)
+(cd dist && zip -qry Listen-1.8.1.ipa Payload)
 ```
 
 The [macOS workflow](../.github/workflows/ios.yml) also verifies the deployment target and architecture of both binaries. It installs the app on an iPhone simulator, serves a generated recording over loopback, rejects a later range with HTTP 403, checks that the next source finishes the transfer, compares the saved file byte for byte, reloads the library and decodes the final audio frames offline. It also saves a short, segmented AAC tone and decodes the resulting M4A file. The verification hook is compiled only for the simulator. Demo screenshots use a separate clean installation. To explore the sample library, launch with `-demo -demoTheme dark` and optionally `-demoScreen nowplaying`, `-demoLightEffects`, or `-demoWallpaper tide -demoAccents`.

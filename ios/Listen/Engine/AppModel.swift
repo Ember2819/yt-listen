@@ -523,7 +523,7 @@ enum ClipboardMemory {
 
 func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
 
-/// GitHub Releases updater. Installs go through TrollStore's URL scheme, which downloads and installs the .ipa.
+/// GitHub Releases updater. Share the downloaded file with the user's installer.
 @MainActor
 final class UpdateManager: ObservableObject {
     @Published private(set) var state: UpdateState = .idle
@@ -543,6 +543,8 @@ final class UpdateManager: ObservableObject {
     }
 
     func check(userInitiated: Bool = true) async {
+        guard !downloading else { return }
+        downloadError = nil
         state = .checking
         do {
             let u = try await Releases.latest(repo: repo, current: currentVersion, includePrereleases: settings.value.includePrereleases)
@@ -553,13 +555,35 @@ final class UpdateManager: ObservableObject {
         }
     }
 
-    /// Opens TrollStore's installer for the update; falls back to the release page.
-    func install(_ u: AppUpdate) {
-        let enc = u.ipaUrl.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? u.ipaUrl
-        if let t = URL(string: "apple-magnifier://install?url=\(enc)"), UIApplication.shared.canOpenURL(t) {
-            UIApplication.shared.open(t)
-        } else if let page = URL(string: u.htmlUrl) {
-            UIApplication.shared.open(page)
+    @Published private(set) var downloading = false
+    @Published private(set) var downloadError: String?
+
+    // The apple-magnifier scheme also resolves on phones where only Magnifier handles it.
+    func download(_ update: AppUpdate) async -> URL? {
+        guard !downloading else { return nil }
+        downloading = true
+        downloadError = nil
+        defer { downloading = false }
+        do {
+            guard let url = URL(string: update.ipaUrl), url.scheme == "https" else { throw URLError(.badURL) }
+            let (file, response) = try await URLSession.shared.download(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  response.url?.scheme == "https" else { throw URLError(.badServerResponse) }
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let size = try handle.seekToEnd()
+            try handle.seek(toOffset: 0)
+            guard (update.ipaSizeBytes == 0 || size == update.ipaSizeBytes),
+                  try handle.read(upToCount: 4) == Data([80, 75, 3, 4]) else { throw URLError(.cannotDecodeContentData) }
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ListenUpdate", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let ipa = folder.appendingPathComponent("Listen.ipa")
+            if FileManager.default.fileExists(atPath: ipa.path) { try FileManager.default.removeItem(at: ipa) }
+            try FileManager.default.moveItem(at: file, to: ipa)
+            return ipa
+        } catch {
+            downloadError = "Couldn’t download the IPA. Try again or open the GitHub release."
+            return nil
         }
     }
 
