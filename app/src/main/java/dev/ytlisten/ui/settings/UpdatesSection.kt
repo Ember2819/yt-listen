@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.Settings as AndroidSettings
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,12 +35,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.AppUpdate
 import dev.ytlisten.core.UpdateState
 import dev.ytlisten.ui.common.formatBytes
-import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.tappable
@@ -64,14 +61,14 @@ internal fun UpdateStatusCard(
 ) {
     val colors = Slate.colors
     val context = LocalContext.current
-    val shape = RoundedCornerShape(Radius.l)
+    val shape = RoundedCornerShape(Radius.m)
+    // A well set into the settings card (the page colour showing through), not a card on a card.
     Column(
         Modifier
-            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.surface)
-            .border(Dp.Hairline, colors.hairline, shape)
+            .background(colors.bg)
             .animateContentSize()
             .padding(16.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
@@ -218,7 +215,7 @@ private fun ReleaseHeader(update: AppUpdate) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).background(colors.accent, CircleShape))
         Spacer(Modifier.width(10.dp))
-        Overline("Update available", color = colors.accent)
+        Text("Update available", style = Slate.type.overline, color = colors.accent)
     }
     Spacer(Modifier.height(6.dp))
     Text(update.title.ifBlank { "Listen ${update.versionName}" }, style = Slate.type.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -226,7 +223,7 @@ private fun ReleaseHeader(update: AppUpdate) {
         update.publishedAt.takeIf { it > 0 }?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) }
     }
     Text(
-        listOfNotNull("v${update.versionName}", published, update.apkSizeBytes.takeIf { it > 0 }?.let(::formatBytes)).joinToString("  ·  "),
+        listOfNotNull("v${update.versionName}", published, update.apkSizeBytes.takeIf { it > 0 }?.let(::formatBytes)).joinToString(" · "),
         Modifier.padding(top = 2.dp),
         style = Slate.type.mono,
         color = colors.textSecondary,

@@ -88,7 +88,7 @@ fun Modifier.ditherEdge(
 /** Dithered scroll-edge fades that only appear when there is content beyond that edge. */
 fun Modifier.ditherScrollEdges(
     state: ScrollableState,
-    top: Dp = 22.dp,
+    top: Dp = 36.dp,
     bottom: Dp = 0.dp,
     color: Color = Color.Unspecified,
 ): Modifier = composed {
@@ -101,7 +101,7 @@ fun Modifier.ditherScrollEdges(
 }
 
 /** Horizontal variant for shelves. */
-fun Modifier.ditherShelfEdges(state: ScrollableState, width: Dp = 24.dp): Modifier = composed {
+fun Modifier.ditherShelfEdges(state: ScrollableState, width: Dp = 44.dp): Modifier = composed {
     val intensity = LocalDitherAccents.current
     val fill = Slate.colors.bg
     Modifier

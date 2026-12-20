@@ -283,6 +283,83 @@ val LightCitrus = LightMoss.copy(
     accent = Color(0xFF46670B), onAccent = Color.White, accentWash = Color(0xFFE1F4B9),
 )
 
+// Pastel and neon accents that stay light on deep, hue-tinted darks.
+val DarkBlossom = DarkRose.copy(
+    bg = Color(0xFF141013), surface = Color(0xFF1D171B), raised = Color(0xFF272025), high = Color(0xFF342A31),
+    hairline = Color(0xFF382D35), hairlineStrong = Color(0xFF54434F), text = Color(0xFFFBF1F5),
+    textSecondary = Color(0xFFD2BFC8), textTertiary = Color(0xFFA8939E), accent = Color(0xFFF6C2D7),
+    onAccent = Color(0xFF3A1828), accentWash = Color(0xFF3A2632),
+    danger = Color(0xFFFFA894),
+)
+val LightBlossom = LightRose.copy(
+    bg = Color(0xFFFFF7FA), surface = Color(0xFFFFFBFD), raised = Color.White, high = Color(0xFFF6E6ED),
+    hairline = Color(0xFFEEDCE4), hairlineStrong = Color(0xFFDDBFCC), text = Color(0xFF2A1820),
+    textSecondary = Color(0xFF6B4D5A), textTertiary = Color(0xFF7D5F6C), accent = Color(0xFFA33A68),
+    onAccent = Color.White, accentWash = Color(0xFFFBE1EC),
+)
+val DarkBubblegum = DarkRose.copy(
+    bg = Color(0xFF140C14), surface = Color(0xFF1F1220), raised = Color(0xFF2B192C), high = Color(0xFF3B213D),
+    hairline = Color(0xFF3F2541), hairlineStrong = Color(0xFF623A65), text = Color(0xFFFFF0FC),
+    textSecondary = Color(0xFFDDB5D8), textTertiary = Color(0xFFB78FB2), accent = Color(0xFFFF8AD8),
+    onAccent = Color(0xFF3D0832), accentWash = Color(0xFF4D1C45),
+    danger = Color(0xFFFFA894),
+)
+val LightBubblegum = LightRose.copy(
+    bg = Color(0xFFFFF5FC), surface = Color(0xFFFFFAFE), raised = Color.White, high = Color(0xFFF7E0F2),
+    hairline = Color(0xFFEFD5EA), hairlineStrong = Color(0xFFDDB0D4), text = Color(0xFF2A0F25),
+    textSecondary = Color(0xFF6E3F64), textTertiary = Color(0xFF7F5576), accent = Color(0xFFB0167F),
+    onAccent = Color.White, accentWash = Color(0xFFFFDDF4),
+)
+val DarkPeach = DarkDune.copy(
+    bg = Color(0xFF150F0D), surface = Color(0xFF201714), raised = Color(0xFF2C201C), high = Color(0xFF3C2B25),
+    hairline = Color(0xFF402E28), hairlineStrong = Color(0xFF62463C), text = Color(0xFFFFF3EE),
+    textSecondary = Color(0xFFDDBCB0), textTertiary = Color(0xFFB4968A), accent = Color(0xFFFFB59A),
+    onAccent = Color(0xFF3D1505), accentWash = Color(0xFF4A2619),
+    danger = Color(0xFFFF8E9E),
+)
+val LightPeach = LightDune.copy(
+    bg = Color(0xFFFFF7F3), surface = Color(0xFFFFFBF9), raised = Color.White, high = Color(0xFFF8E6DE),
+    hairline = Color(0xFFF0D9CF), hairlineStrong = Color(0xFFE0BBAB), text = Color(0xFF2A1710),
+    textSecondary = Color(0xFF6E4A3C), textTertiary = Color(0xFF7F5D50), accent = Color(0xFFA8401A),
+    onAccent = Color.White, accentWash = Color(0xFFFFE2D6),
+)
+val DarkLilac = DarkPlum.copy(
+    bg = Color(0xFF100D17), surface = Color(0xFF1A1524), raised = Color(0xFF241D32), high = Color(0xFF312744),
+    hairline = Color(0xFF342A47), hairlineStrong = Color(0xFF51436D), text = Color(0xFFF6F1FF),
+    textSecondary = Color(0xFFC9BDE3), textTertiary = Color(0xFFA396BF), accent = Color(0xFFCDB6FF),
+    onAccent = Color(0xFF240D4D), accentWash = Color(0xFF372A5C),
+)
+val LightLilac = LightPlum.copy(
+    bg = Color(0xFFF8F5FF), surface = Color(0xFFFCFAFF), raised = Color.White, high = Color(0xFFECE5FB),
+    hairline = Color(0xFFE1D8F4), hairlineStrong = Color(0xFFC8B8E8), text = Color(0xFF1C1230),
+    textSecondary = Color(0xFF54467A), textTertiary = Color(0xFF68598C), accent = Color(0xFF6A3FD0),
+    onAccent = Color.White, accentWash = Color(0xFFEAE0FF),
+)
+val DarkMint = DarkMoss.copy(
+    bg = Color(0xFF0B1310), surface = Color(0xFF111D19), raised = Color(0xFF182822), high = Color(0xFF21362E),
+    hairline = Color(0xFF243A31), hairlineStrong = Color(0xFF38594B), text = Color(0xFFEEFFF7),
+    textSecondary = Color(0xFFB3D6C7), textTertiary = Color(0xFF8CB1A1), accent = Color(0xFF8EF0C4),
+    onAccent = Color(0xFF00321F), accentWash = Color(0xFF1A4334),
+)
+val LightMint = LightMoss.copy(
+    bg = Color(0xFFF2FBF7), surface = Color(0xFFF8FDFB), raised = Color.White, high = Color(0xFFE0F2EA),
+    hairline = Color(0xFFD2E9DF), hairlineStrong = Color(0xFFA9D1BF), text = Color(0xFF0D221A),
+    textSecondary = Color(0xFF3B5C4F), textTertiary = Color(0xFF517366), accent = Color(0xFF0F7350),
+    onAccent = Color.White, accentWash = Color(0xFFD3F5E6),
+)
+val DarkButter = DarkDune.copy(
+    bg = Color(0xFF13110A), surface = Color(0xFF1D1A10), raised = Color(0xFF282418), high = Color(0xFF363022),
+    hairline = Color(0xFF3A3425), hairlineStrong = Color(0xFF5A5038), text = Color(0xFFFFFBEB),
+    textSecondary = Color(0xFFDCD2AE), textTertiary = Color(0xFFB4AA88), accent = Color(0xFFFFE08A),
+    onAccent = Color(0xFF332600), accentWash = Color(0xFF463B16),
+)
+val LightButter = LightDune.copy(
+    bg = Color(0xFFFFFBEF), surface = Color(0xFFFFFDF7), raised = Color.White, high = Color(0xFFF5EDD3),
+    hairline = Color(0xFFEDE3C4), hairlineStrong = Color(0xFFD9CA9A), text = Color(0xFF231D08),
+    textSecondary = Color(0xFF5E5232), textTertiary = Color(0xFF716546), accent = Color(0xFF7A5F00),
+    onAccent = Color.White, accentWash = Color(0xFFFFF0BF),
+)
+
 /** Dark with true black underneath, for OLED screens: every surface steps down one level. */
 fun SlateColors.blackened(): SlateColors = copy(
     bg = Color.Black,
@@ -306,7 +383,17 @@ fun ColorPalette.variant(dark: Boolean): SlateColors = when (this) {
     ColorPalette.ROSE -> if (dark) DarkRose else LightRose
     ColorPalette.COBALT -> if (dark) DarkCobalt else LightCobalt
     ColorPalette.CITRUS -> if (dark) DarkCitrus else LightCitrus
+    ColorPalette.BLOSSOM -> if (dark) DarkBlossom else LightBlossom
+    ColorPalette.BUBBLEGUM -> if (dark) DarkBubblegum else LightBubblegum
+    ColorPalette.PEACH -> if (dark) DarkPeach else LightPeach
+    ColorPalette.LILAC -> if (dark) DarkLilac else LightLilac
+    ColorPalette.MINT -> if (dark) DarkMint else LightMint
+    ColorPalette.BUTTER -> if (dark) DarkButter else LightButter
 }
+
+/** Palettes whose accent is a bright pastel or neon rather than a quiet tint; the picker groups them. */
+val ColorPalette.isBright: Boolean
+    get() = ordinal >= ColorPalette.ROSE.ordinal
 
 /** The colors for a palette in a theme mode, given whether the system is currently dark. */
 fun slateColors(palette: ColorPalette, mode: ThemeMode, systemDark: Boolean): SlateColors = when (mode) {

@@ -166,7 +166,8 @@ enum class AudioQuality { BEST, BALANCED, DATA_SAVER }
 enum class ThemeMode { SYSTEM, LIGHT, DARK, BLACK }
 
 /** The app's color palette; each has a light and a dark variant. Names are persisted. */
-enum class ColorPalette { SLATE, GRAPHITE, MOSS, DUNE, PLUM, HARBOR, ROSE, COBALT, CITRUS }
+/** Saved by name: only ever append, never rename. */
+enum class ColorPalette { SLATE, GRAPHITE, MOSS, DUNE, PLUM, HARBOR, ROSE, COBALT, CITRUS, BLOSSOM, BUBBLEGUM, PEACH, LILAC, MINT, BUTTER }
 
 interface SettingsRepository {
     val settings: Flow<Settings>

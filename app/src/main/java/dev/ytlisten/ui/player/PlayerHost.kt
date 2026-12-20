@@ -243,7 +243,7 @@ fun PlayerHost(
                         alpha = 1f - (abs(swipe.offset) / width).coerceIn(0f, 1f) * p
                         rotationZ = swipe.offset / width * 4f * p
                         // Interpolate the visible radius, compensating for this layer's scale.
-                        shape = RoundedCornerShape(lerp(7.dp.toPx(), 16.dp.toPx(), p) / scale)
+                        shape = RoundedCornerShape(lerp(7.dp.toPx(), ArtRadius.toPx(), p) / scale)
                         clip = true
                     },
             ) {

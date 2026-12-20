@@ -3,6 +3,8 @@ package dev.ytlisten.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
@@ -47,7 +50,6 @@ import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.formatCount
 import dev.ytlisten.ui.common.formatDuration
 import dev.ytlisten.ui.dither.DitherProgressBar
-import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 
 /** Live "is this saved?" state for a video, taking pending removals into account. */
@@ -184,27 +186,31 @@ fun TrackRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SelectionSlot(selectionMode, selected)
-            Box(
-                Modifier.size(52.dp).clip(RoundedCornerShape(Radius.xs)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
-                if (isCurrent) {
-                    Box(
-                        Modifier.fillMaxSize().background(colors.bg.copy(alpha = 0.66f)),
-                        contentAlignment = Alignment.Center,
-                    ) { Equalizer(isPlaying, Modifier.semantics { contentDescription = "Now playing" }) }
-                }
-            }
+            Artwork(track.thumbnailUrl, Modifier.size(52.dp))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    track.title,
-                    style = Slate.type.bodyStrong,
-                    color = if (isCurrent) colors.accent else colors.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // The row that is playing says so with a small live equalizer ahead of its title, and leaves the
+                    // artwork and the title's colour alone.
+                    AnimatedVisibility(isCurrent, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Equalizer(
+                                isPlaying,
+                                Modifier.semantics { contentDescription = if (isPlaying) "Now playing" else "Paused" },
+                                size = 13.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                    }
+                    Text(
+                        track.title,
+                        Modifier.weight(1f, fill = false),
+                        style = Slate.type.bodyStrong,
+                        color = colors.text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (track.favorite) {
                         Icon(Icons.Rounded.Favorite, "Favourite", Modifier.size(11.dp), tint = colors.accent)
@@ -220,6 +226,11 @@ fun TrackRow(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(formatDuration(track.durationSec), style = Slate.type.monoSmall, color = colors.textTertiary)
+                    if (done && !selectionMode && trailing == null) {
+                        // Downloaded is the usual state, so it is a quiet mark in the metadata, not a control.
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Rounded.DownloadDone, "Downloaded", Modifier.size(13.dp), tint = colors.textTertiary)
+                    }
                 }
                 if (track.downloadState == DownloadState.DOWNLOADING || track.downloadState == DownloadState.RESOLVING) {
                     DitherProgressBar(
@@ -234,13 +245,15 @@ fun TrackRow(
             if (trailing != null) {
                 trailing()
             } else if (!selectionMode) {
-                DownloadIndicator(
-                    track,
-                    onRetry = { app.download(track) },
-                    onCancel = { app.perform { library.cancelDownload(track.id) } },
-                )
+                if (!done) {
+                    DownloadIndicator(
+                        track,
+                        onRetry = { app.download(track) },
+                        onCancel = { app.perform { library.cancelDownload(track.id) } },
+                    )
+                }
                 if (onMore != null) {
-                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${track.title}", onMore, tint = colors.textTertiary, size = CircleSize.S, iconSize = 20.dp)
+                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${track.title}", onMore, tint = colors.textTertiary, size = CircleSize.S, iconSize = 18.dp)
                 }
             } else {
                 Spacer(Modifier.width(12.dp))
@@ -270,17 +283,9 @@ fun ChannelRow(
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, style = Slate.type.monoSmall, color = Slate.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
         trailing()
-    }
-}
-
-/** Progress for long, partially heard tracks. */
-@Composable
-fun ResumeBar(fraction: Float, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(3.dp).background(Slate.colors.bg.copy(alpha = 0.75f))) {
-        DitherProgressBar({ fraction }, height = 3.dp, trackColor = Slate.colors.hairlineStrong)
     }
 }

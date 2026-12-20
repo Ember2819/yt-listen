@@ -20,7 +20,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,7 +42,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -63,7 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -86,14 +87,12 @@ import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.common.shareLink
 import dev.ytlisten.ui.components.Artwork
-import dev.ytlisten.ui.components.Avatar
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.ErrorState
 import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.InlineError
-import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SkeletonBlock
 import dev.ytlisten.ui.components.SkeletonKind
@@ -106,8 +105,7 @@ import dev.ytlisten.ui.components.VideoRow
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.DitherEdge
 import dev.ytlisten.ui.dither.Illustration
-import dev.ytlisten.ui.dither.ditherEdge
-import dev.ytlisten.ui.dither.ditherTexture
+import dev.ytlisten.ui.dither.ditherRamp
 import dev.ytlisten.ui.dither.rememberShimmerPhase
 import dev.ytlisten.ui.theme.LocalDither
 import dev.ytlisten.ui.theme.Motion
@@ -171,7 +169,7 @@ fun ChannelScreen(channelId: String) {
                     )
                 }
                 item(key = "videosHeader") {
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                         SectionHeader(
                             "Videos",
                             Modifier.weight(1f),
@@ -284,6 +282,13 @@ private fun ChannelTopBar(name: String, solid: Boolean, status: Dp, onBack: () -
     }
 }
 
+/** Lays the node out [by] higher than it would sit and gives the space back, so what follows moves up with it. */
+private fun Modifier.pullUp(by: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val shift = by.roundToPx()
+    layout(placeable.width, (placeable.height - shift).coerceAtLeast(0)) { placeable.place(0, -shift) }
+}
+
 @Composable
 private fun ChannelHeader(
     details: ChannelDetails,
@@ -298,88 +303,100 @@ private fun ChannelHeader(
     val intensity = LocalDither.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(status + BannerHeight)
-                .ditherEdge(DitherEdge.Bottom, colors.bg, 56.dp, intensity),
-        ) {
+        Box(Modifier.fillMaxWidth().height(status + BannerHeight)) {
             if (details.bannerUrl != null) {
                 Artwork(details.bannerUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp), trimLetterbox = false)
             } else {
-                Box(Modifier.fillMaxSize().background(colors.surface).ditherTexture(colors.hairline, 0.3f))
+                Box(Modifier.fillMaxSize().background(colors.surface))
             }
+            // The lower part of the banner dissolves into the page: nothing at its top, solid at the bottom,
+            // so the art has no bottom edge at all. Underneath, the art also fades toward the page over the last
+            // stretch, so the ramp's final sparse cells land on near-page colour instead of reading as a dotted rule.
+            // The fade alone stands in when dithering is off.
+            val fade = Modifier.fillMaxWidth().fillMaxHeight(0.62f).align(Alignment.BottomCenter)
+            val settle = Brush.verticalGradient(
+                if (intensity > 0f) 0.45f to colors.bg.copy(alpha = 0f) else 0f to colors.bg.copy(alpha = 0f),
+                1f to colors.bg,
+            )
+            Box(if (intensity > 0f) fade.background(settle).ditherRamp(DitherEdge.Bottom, colors.bg) else fade.background(settle))
         }
         Column(Modifier.padding(horizontal = 20.dp)) {
-            // The avatar is cut as a scalloped disc, with an outline of the same shape turning round it.
-            Box(Modifier.offset(x = (-6).dp, y = (-34).dp).size(96.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(88.dp).background(colors.bg, PolygonShape(Shapes.Cookie12)))
-                SpinningOutline(Shapes.Cookie12, Modifier.fillMaxSize(), color = colors.accent.copy(alpha = 0.55f), periodMs = 36_000)
-                Artwork(
-                    channel.avatarUrl,
-                    Modifier.size(80.dp),
-                    PolygonShape(Shapes.Cookie12),
-                    contentDescription = "${channel.name} avatar",
-                    fallback = Icons.Rounded.Person,
-                    trimLetterbox = false,
-                )
-            }
-            Column(Modifier.offset(y = (-24).dp)) {
-                Text(channel.name, Modifier.semantics { heading() }, style = Slate.type.display, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val stats = buildList {
-                    if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")
-                    if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
-                }.joinToString("  ·  ")
-                if (stats.isNotEmpty()) Overline(stats, Modifier.padding(top = 6.dp))
-                val description = channel.description?.trim()
-                if (!description.isNullOrEmpty()) {
-                    Text(
-                        description,
-                        Modifier
-                            .padding(top = 12.dp)
-                            .animateContentSize(Motion.gentle())
-                            .tappable({ expanded = !expanded }, scale = 1f, onClickLabel = if (expanded) "Show less" else "Show more"),
-                        style = Slate.type.small,
-                        color = colors.textSecondary,
-                        maxLines = if (expanded) 40 else 2,
-                        overflow = TextOverflow.Ellipsis,
+            // The avatar overlaps the banner's dissolve; the actions sit on its baseline to the right.
+            Row(Modifier.fillMaxWidth().pullUp(44.dp), verticalAlignment = Alignment.Bottom) {
+                Box(Modifier.offset(x = (-6).dp).size(96.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(88.dp).background(colors.bg, PolygonShape(Shapes.Cookie12)))
+                    SpinningOutline(Shapes.Cookie12, Modifier.fillMaxSize(), color = colors.accent.copy(alpha = 0.55f), periodMs = 36_000)
+                    Artwork(
+                        channel.avatarUrl,
+                        Modifier.size(80.dp),
+                        PolygonShape(Shapes.Cookie12),
+                        contentDescription = "${channel.name} avatar",
+                        fallback = Icons.Rounded.Person,
+                        trimLetterbox = false,
                     )
                 }
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.weight(1f))
+                Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     PillButton(
                         if (saved == null) "Save channel" else "Saved",
                         onToggleSave,
-                        Modifier.weight(1f),
-                        if (saved == null) PillStyle.Primary else PillStyle.Secondary,
-                        if (saved == null) Icons.Rounded.Add else Icons.Rounded.Check,
+                        style = if (saved == null) PillStyle.Primary else PillStyle.Secondary,
+                        icon = if (saved == null) Icons.Rounded.Add else Icons.Rounded.Check,
                         haptic = false,
                     )
-                    CircleIconButton(Icons.Rounded.Share, "Share channel", onShare, style = CircleStyle.Outline)
+                    Spacer(Modifier.width(4.dp))
+                    CircleIconButton(Icons.Rounded.Share, "Share channel", onShare, style = CircleStyle.Tonal)
                 }
-                AnimatedVisibility(saved != null, enter = expandVertically(Motion.gentle()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    val enabled = saved?.autoDownload == true
-                    val shape = RoundedCornerShape(Dock.CardRadius)
-                    Row(
-                        Modifier
-                            .padding(top = 10.dp)
-                            .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                            .clip(shape)
-                            .background(colors.surface)
-                            .border(Dp.Hairline, colors.hairline, shape)
-                            .tappable({ onAutoAdd(!enabled) }, scale = 0.99f, role = Role.Switch)
-                            .semantics { toggleableState = ToggleableState(enabled) }
-                            .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Auto-add new uploads", style = Slate.type.bodyStrong)
-                            Text("New videos are downloaded when you refresh.", style = Slate.type.small, color = colors.textTertiary)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        SlateToggle(enabled, null)
+            }
+            Text(
+                channel.name,
+                Modifier.padding(top = 14.dp).semantics { heading() },
+                style = Slate.type.display,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val stats = buildList {
+                if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")
+                if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
+            }.joinToString(" · ")
+            if (stats.isNotEmpty()) {
+                Text(stats, Modifier.padding(top = 4.dp), style = Slate.type.small, color = colors.textSecondary, maxLines = 1)
+            }
+            val description = channel.description?.trim()
+            if (!description.isNullOrEmpty()) {
+                Text(
+                    description,
+                    Modifier
+                        .padding(top = 12.dp)
+                        .animateContentSize(Motion.gentle())
+                        .tappable({ expanded = !expanded }, scale = 1f, onClickLabel = if (expanded) "Show less" else "Show more"),
+                    style = Slate.type.body,
+                    color = colors.textSecondary,
+                    maxLines = if (expanded) 40 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            AnimatedVisibility(saved != null, enter = expandVertically(Motion.gentle()) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                val enabled = saved?.autoDownload == true
+                val shape = RoundedCornerShape(Dock.CardRadius)
+                Row(
+                    Modifier
+                        .padding(top = 16.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .clip(shape)
+                        .background(colors.surface)
+                        .tappable({ onAutoAdd(!enabled) }, scale = 0.99f, role = Role.Switch)
+                        .semantics { toggleableState = ToggleableState(enabled) }
+                        .padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Auto-add new uploads", style = Slate.type.bodyStrong)
+                        Text("New videos are downloaded when you refresh.", Modifier.padding(top = 2.dp), style = Slate.type.small, color = colors.textSecondary)
                     }
+                    Spacer(Modifier.width(12.dp))
+                    SlateToggle(enabled, null)
                 }
             }
         }

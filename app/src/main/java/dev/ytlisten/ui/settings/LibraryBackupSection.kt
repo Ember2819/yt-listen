@@ -194,7 +194,7 @@ internal fun LibraryBackupContent(
         Modifier
             .fillMaxWidth()
             .animateContentSize()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         when (state) {

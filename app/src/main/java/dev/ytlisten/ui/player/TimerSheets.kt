@@ -40,8 +40,6 @@ import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.Chip
 import dev.ytlisten.ui.components.Hairline
-import dev.ytlisten.ui.components.Overline
-import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SeekBar
 import dev.ytlisten.ui.components.SheetAction
 import dev.ytlisten.ui.components.PillButton
@@ -68,12 +66,16 @@ internal fun SleepTimerSheet(state: PlayerState, onDismiss: () -> Unit) {
 
     SlateSheet(onDismiss) { close ->
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
-            SectionHeader("Sleep timer", count = if (active) "On" else null)
+            PlayerSheetHeader("Sleep timer", null)
             if (active) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(remaining ?: "End of track", style = if (remaining != null) Slate.type.monoLarge else Slate.type.headline, color = Slate.colors.accent)
-                        Overline(if (remaining != null) "until playback pauses" else "playback pauses when this finishes")
+                        Text(
+                            if (remaining != null) "Until playback pauses" else "Playback pauses when this finishes",
+                            style = Slate.type.small,
+                            color = Slate.colors.textSecondary,
+                        )
                     }
                     PillButton("Turn off", {
                         player.setSleepTimer(0)
@@ -126,7 +128,7 @@ internal fun SpeedSheet(state: PlayerState, onDismiss: () -> Unit) {
 
     SlateSheet(onDismiss) { _ ->
         Column(Modifier.navigationBarsPadding().padding(bottom = 18.dp)) {
-            SectionHeader("Playback speed")
+            PlayerSheetHeader("Playback speed", null)
             Text(
                 formatSpeed(shown),
                 Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -144,9 +146,9 @@ internal fun SpeedSheet(state: PlayerState, onDismiss: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 14.dp),
             )
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-                Overline(formatSpeed(MIN_SPEED))
+                Text(formatSpeed(MIN_SPEED), style = Slate.type.mono, color = Slate.colors.textTertiary)
                 Spacer(Modifier.weight(1f))
-                Overline(formatSpeed(MAX_SPEED))
+                Text(formatSpeed(MAX_SPEED), style = Slate.type.mono, color = Slate.colors.textTertiary)
             }
             Spacer(Modifier.height(14.dp))
             Row(

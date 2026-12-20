@@ -2,6 +2,18 @@ package dev.ytlisten.ui.search
 
 import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.appear
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import dev.ytlisten.ui.components.MinTouch
+import dev.ytlisten.ui.components.tappable
+import dev.ytlisten.ui.theme.Motion
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -12,7 +24,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +33,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -89,7 +99,6 @@ import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.ErrorState
 import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.InlineError
-import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SkeletonKind
 import dev.ytlisten.ui.components.SkeletonRows
@@ -98,10 +107,8 @@ import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.SlateTextField
 import dev.ytlisten.ui.components.VideoActionsSheet
 import dev.ytlisten.ui.components.VideoRow
-import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
-import dev.ytlisten.ui.dither.ditherTexture
 import dev.ytlisten.ui.theme.Slate
 
 private enum class SearchMode { Idle, Suggesting, Results }
@@ -215,16 +222,20 @@ private fun ClipboardBanner(onOpen: (String) -> Unit) {
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
                 .clip(shape)
-                .background(colors.surface)
-                .border(Dp.Hairline, colors.hairlineStrong, shape),
+                .background(colors.surface),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.width(6.dp).fillMaxHeight().ditherTexture(colors.accent, 0.5f))
-            Column(Modifier.weight(1f).padding(start = 14.dp, top = 12.dp, bottom = 12.dp)) {
+            Box(
+                Modifier.padding(start = 14.dp).size(36.dp).clip(CircleShape).background(colors.accentWash),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Link, null, Modifier.size(18.dp), tint = colors.accent)
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp, top = 12.dp, bottom = 12.dp)) {
                 Text("Link on your clipboard", style = Slate.type.bodyStrong)
                 Text(
                     shown.substringAfter("://").removePrefix("www."),
-                    style = Slate.type.monoSmall,
+                    style = Slate.type.small,
                     color = colors.textTertiary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -377,7 +388,13 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
                 }
                 if (results.nextPage == null) {
                     item(key = "end") {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Overline("End of results") }
+                        Text(
+                            "End of results",
+                            Modifier.fillMaxWidth().padding(24.dp),
+                            style = Slate.type.small,
+                            color = Slate.colors.textTertiary,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }
@@ -392,10 +409,43 @@ private fun ChannelResult(channel: ChannelItem, saved: Boolean, modifier: Modifi
     val subtitle = buildList {
         if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")
         if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
-    }.joinToString(" · ").ifEmpty { "Channel" }.uppercase()
+    }.joinToString(" · ").ifEmpty { "Channel" }
     ChannelRow(channel.name, channel.avatarUrl, subtitle, { nav.openChannel(channel.id) }, modifier) {
-        Chip(if (saved) "Saved" else "Save", saved, {
-            if (saved) nav.openChannel(channel.id) else app.saveChannel(channel)
-        }, Modifier.padding(end = 10.dp))
+        SaveChannelPill(saved, { if (saved) nav.openChannel(channel.id) else app.saveChannel(channel) }, Modifier.padding(end = 6.dp))
+    }
+}
+
+/**
+ * Save sits as a quiet tonal pill; once saved it drops back to a check and a word in the accent, with no fill,
+ * so a row of results never shouts.
+ */
+@Composable
+private fun SaveChannelPill(saved: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = Slate.colors
+    val haptics = rememberHaptics()
+    val fill by animateColorAsState(if (saved) Color.Transparent else colors.raised, label = "saveFill")
+    val content by animateColorAsState(if (saved) colors.accent else colors.text, label = "saveText")
+    Box(
+        modifier
+            .heightIn(min = MinTouch)
+            .tappable({
+                haptics.tick()
+                onClick()
+            }, scale = 0.94f, role = Role.Button, onClickLabel = if (saved) "Open channel" else "Save channel"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .height(34.dp)
+                .clip(CircleShape)
+                .background(fill)
+                .animateContentSize(Motion.springy())
+                .padding(start = 12.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(if (saved) Icons.Rounded.Check else Icons.Rounded.Add, null, Modifier.size(16.dp), tint = content)
+            Spacer(Modifier.width(6.dp))
+            Text(if (saved) "Saved" else "Save", style = Slate.type.button, color = content, maxLines = 1)
+        }
     }
 }

@@ -5,6 +5,28 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import dev.ytlisten.ui.components.MinTouch
+import dev.ytlisten.ui.components.tonal
+import dev.ytlisten.ui.theme.Motion
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +52,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -52,6 +75,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -79,12 +103,10 @@ import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.NameDialog
-import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ScreenHeader
 import dev.ytlisten.ui.components.SectionHeader
-import dev.ytlisten.ui.components.SeekBar
 import dev.ytlisten.ui.components.SegmentedTabs
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SlateToggle
@@ -98,6 +120,7 @@ import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.blackened
 import dev.ytlisten.ui.theme.label
+import dev.ytlisten.ui.theme.isBright
 import dev.ytlisten.ui.theme.variant
 import kotlin.math.roundToInt
 
@@ -144,9 +167,10 @@ fun SettingsScreen() {
         val scroll = rememberLazyListState()
         OnReselect(3) { scroll.animateScrollToItem(0) }
         LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(scroll), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
-            group("Appearance") {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            group("Appearance", first = true) {
+                Column(Modifier.padding(horizontal = Inset).padding(top = 8.dp, bottom = 6.dp)) {
                     Text("Theme", style = Slate.type.bodyStrong)
+                    Spacer(Modifier.height(4.dp))
                     Segments(listOf("System", "Light", "Dark", "Black"), current.themeMode.ordinal) { index ->
                         set { it.copy(themeMode = ThemeMode.entries[index]) }
                     }
@@ -185,7 +209,7 @@ fun SettingsScreen() {
                 ToggleRow("Download on Wi-Fi only", "Waits for an unmetered network.", current.downloadOnWifiOnly) { on ->
                     set { it.copy(downloadOnWifiOnly = on) }
                 }
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Column(Modifier.padding(horizontal = Inset, vertical = 10.dp)) {
                     Text("Audio quality", style = Slate.type.bodyStrong)
                     Text(
                         when (current.audioQuality) {
@@ -193,10 +217,11 @@ fun SettingsScreen() {
                             AudioQuality.BALANCED -> "Good sound at a moderate size."
                             AudioQuality.DATA_SAVER -> "Smallest files, for tight storage or data."
                         },
+                        Modifier.padding(top = 2.dp),
                         style = Slate.type.small,
                         color = Slate.colors.textSecondary,
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(6.dp))
                     Segments(
                         listOf("Best", "Balanced", "Data saver"),
                         current.audioQuality.ordinal,
@@ -207,7 +232,7 @@ fun SettingsScreen() {
                 }
             }
             group("Listening") {
-                ValueRow("Listening stats", "Minutes listened, streaks and your top tracks.", nav::openStats, trailing = "›")
+                ValueRow("Listening stats", "Minutes listened, streaks and your top tracks.", nav::openStats, chevron = true)
             }
             group("Playback") {
                 ToggleRow("Skip silence", "Jumps over quiet gaps.", current.skipSilence) { on -> set { it.copy(skipSilence = on) } }
@@ -238,22 +263,38 @@ fun SettingsScreen() {
             group("Navidrome") {
                 when (val s = server) {
                     is ServerStatus.Connected -> {
-                        ValueRow("Browse ${s.server.name}", "Signed in as ${s.server.user}. Songs stream from the server.", nav::openServer, trailing = "›")
+                        ValueRow("Browse ${s.server.name}", "Signed in as ${s.server.user}. Songs stream from the server.", nav::openServer, chevron = true)
                         ValueRow("Disconnect", "Signs out of the server. Songs you added to your library stay.", { confirmDisconnect = true })
                     }
                     else -> ValueRow(
                         "Connect a server",
                         "Stream your own music from Navidrome or any Subsonic server, with nothing stored on this phone.",
                         nav::openServer,
-                        trailing = "›",
+                        chevron = true,
                     )
                 }
             }
             group("Storage") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = Inset, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(formatBytes(storage.bytes), style = Slate.type.monoLarge.copy(fontSize = Slate.type.display.fontSize))
-                        Overline(plural(storage.downloaded.size, "downloaded track"))
+                        // The figure in mono, its unit set smaller in sans on the same baseline.
+                        val size = formatBytes(storage.bytes)
+                        Row {
+                            Text(
+                                size.substringBeforeLast(' '),
+                                Modifier.alignByBaseline(),
+                                style = Slate.type.monoLarge.copy(fontSize = Slate.type.display.fontSize),
+                            )
+                            if (' ' in size) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(size.substringAfterLast(' '), Modifier.alignByBaseline(), style = Slate.type.title, color = Slate.colors.textSecondary)
+                            }
+                        }
+                        Text(
+                            plural(storage.downloaded.size, "downloaded track"),
+                            style = Slate.type.small,
+                            color = Slate.colors.textSecondary,
+                        )
                     }
                     PillButton("Clear downloads", { confirmClear = true }, style = PillStyle.Danger, enabled = storage.downloaded.isNotEmpty())
                 }
@@ -370,24 +411,45 @@ fun SettingsScreen() {
     }
 }
 
-private fun LazyListScope.group(title: String, content: @Composable () -> Unit) = item(title) {
-    Column { SettingsGroup(title, content) }
+private fun LazyListScope.group(title: String, first: Boolean = false, content: @Composable () -> Unit) = item(title) {
+    Column { SettingsGroup(title, first, content) }
 }
 
+/** Where text and controls start inside a settings card. */
+private val Inset = 16.dp
+
+/**
+ * A titled card of settings. The title sits on the screen's left rail with the page title; the card is a
+ * plain tinted surface, with no outline, so the rows inside carry the detail.
+ */
 @Composable
-private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+private fun SettingsGroup(title: String, first: Boolean, content: @Composable () -> Unit) {
     val colors = Slate.colors
-    val shape = RoundedCornerShape(Radius.m)
-    SectionHeader(title, Modifier.padding(top = 4.dp))
+    val shape = RoundedCornerShape(Radius.l)
+    Text(
+        title,
+        Modifier
+            .padding(start = 20.dp, end = 20.dp, top = if (first) 4.dp else 28.dp, bottom = 10.dp)
+            .semantics { heading() },
+        style = Slate.type.title,
+        color = colors.text,
+    )
     Column(
         Modifier
             .padding(horizontal = 16.dp)
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.surface)
-            .border(Dp.Hairline, colors.hairline, shape)
+            .background(if (colors.isDark) colors.surface else colors.raised)
             .padding(vertical = 6.dp),
     ) { content() }
+}
+
+@Composable
+private fun RowText(title: String, detail: String, modifier: Modifier = Modifier, detailLines: Int = Int.MAX_VALUE) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = Slate.type.bodyStrong, color = Slate.colors.text)
+        Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = detailLines, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable
@@ -403,35 +465,34 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
             .heightIn(min = 64.dp)
             .tappable({ toggle(!checked) }, scale = 0.99f, role = Role.Switch)
             .semantics { toggleableState = ToggleableState(checked) }
-            .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = Inset, end = 8.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = Slate.type.bodyStrong)
-            Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary)
-        }
-        Spacer(Modifier.width(16.dp))
+        RowText(title, detail, Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
         SlateToggle(checked, null)
     }
 }
 
+/** A setting that shows a value or opens something. [chevron] marks one that leads to another screen. */
 @Composable
-private fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trailing: String? = null) {
+private fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trailing: String? = null, chevron: Boolean = false) {
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .then(if (onClick != null) Modifier.tappable(onClick, scale = 0.99f, role = Role.Button) else Modifier)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(start = Inset, end = if (chevron) 10.dp else Inset, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = Slate.type.bodyStrong)
-            Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
+        RowText(title, detail, Modifier.weight(1f), detailLines = 2)
         if (trailing != null) {
             Spacer(Modifier.width(16.dp))
             Text(trailing, style = Slate.type.mono, color = Slate.colors.textSecondary)
+        }
+        if (chevron) {
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(22.dp), tint = Slate.colors.textTertiary)
         }
     }
 }
@@ -446,14 +507,16 @@ private fun PalettePicker(selected: ColorPalette, mode: ThemeMode, onSelect: (Co
     val colors = Slate.colors
     Column(Modifier.padding(horizontal = 16.dp)) {
         Text("Palette", style = Slate.type.bodyStrong)
-        Spacer(Modifier.height(10.dp))
-        ColorPalette.entries.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { palette ->
-                    val swatch = palette.variant(colors.isDark).let { if (mode == ThemeMode.BLACK) it.blackened() else it }
-                    PaletteTile(palette.label, swatch, palette == selected, Modifier.weight(1f)) { onSelect(palette) }
+        ColorPalette.entries.partition { !it.isBright }.toList().zip(listOf("Muted", "Bright")).forEach { (group, title) ->
+            Text(title, Modifier.padding(top = 10.dp, bottom = 8.dp), style = Slate.type.small, color = colors.textSecondary)
+            group.chunked(3).forEach { row ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { palette ->
+                        val swatch = palette.variant(colors.isDark).let { if (mode == ThemeMode.BLACK) it.blackened() else it }
+                        PaletteTile(palette.label, swatch, palette == selected, Modifier.weight(1f)) { onSelect(palette) }
+                    }
+                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -504,7 +567,7 @@ private fun WallpaperSetting(
     val preview = LocalWallpaper.current
     val colors = Slate.colors
     val shape = RoundedCornerShape(Radius.s)
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Column(Modifier.padding(horizontal = Inset, vertical = 10.dp)) {
         Text("Wallpaper", style = Slate.type.bodyStrong)
         Spacer(Modifier.height(10.dp))
         WallpaperStyle.entries.chunked(3).forEach { row ->
@@ -517,16 +580,16 @@ private fun WallpaperSetting(
                         else -> rememberPreset(option, 160)?.asImageBitmap()
                     }
                     val image = if (selectedOption && option != WallpaperStyle.NONE) preview ?: thumbnail else thumbnail
-                    Column(Modifier.weight(1f).clip(shape).background(colors.raised)
-                        .border(if (selectedOption) 1.5.dp else Dp.Hairline,
-                            if (selectedOption) colors.accent else colors.hairline, shape)
+                    val ring by animateColorAsState(if (selectedOption) colors.accent else Color.Transparent, label = "wallpaperRing")
+                    Column(Modifier.weight(1f).clip(shape).background(colors.tonal)
+                        .border(2.dp, ring, shape)
                         .tappable({
                             if (option == WallpaperStyle.PHOTO && photo == null) choose() else select(option)
                         }, enabled = !wallpaper.busy, role = Role.RadioButton)
                         .semantics { selected = selectedOption },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Box(Modifier.fillMaxWidth().height(62.dp).background(colors.high), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxWidth().height(62.dp).background(colors.high.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
                             if (image != null) {
                                 Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             } else if (option == WallpaperStyle.NONE || option == WallpaperStyle.PHOTO) {
@@ -539,7 +602,8 @@ private fun WallpaperSetting(
                             }
                         }
                         Text(if (option == WallpaperStyle.PHOTO && photo == null) "Add photo" else option.label,
-                            Modifier.padding(vertical = 5.dp), style = Slate.type.small, maxLines = 1)
+                            Modifier.padding(vertical = 6.dp), style = Slate.type.small,
+                            color = if (selectedOption) colors.text else colors.textSecondary, maxLines = 1)
                     }
                 }
             }
@@ -553,12 +617,15 @@ private fun WallpaperSetting(
         if (active != WallpaperStyle.NONE) {
             DisposableEffect(wallpaper) { onDispose { wallpaper.previewBlur = null } }
             val amount = wallpaper.previewBlur ?: blur
+            val percent = "${(amount * 100).roundToInt()}%"
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Wallpaper blur", Modifier.weight(1f), style = Slate.type.bodyStrong)
-                Text("${(amount * 100).roundToInt()}%", style = Slate.type.mono, color = colors.textSecondary)
+                Text(percent, style = Slate.type.mono, color = colors.textSecondary)
             }
-            SeekBar(
-                fraction = { amount }, description = "Wallpaper blur",
+            SettingSlider(
+                value = amount,
+                description = "Wallpaper blur",
+                valueText = percent,
                 onScrub = { wallpaper.previewBlur = it },
                 onSeek = onBlur,
             )
@@ -574,17 +641,16 @@ private fun DitherSetting(saved: Float, onSave: (Float) -> Unit) {
     val colors = Slate.colors
     fun snap(value: Float) = if (value < 0.04f) 0f else value
 
-    Column(Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
+    val shown = if (snap(local) == 0f) "Off" else "${(local * 100).roundToInt()}%"
+    Column(Modifier.padding(horizontal = Inset).padding(top = 6.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Dither intensity", Modifier.weight(1f), style = Slate.type.bodyStrong)
-            Text(
-                if (snap(local) == 0f) "Off" else "${(local * 100).roundToInt()}%",
-                style = Slate.type.mono,
-                color = colors.textSecondary,
-            )
+            Text(shown, style = Slate.type.mono, color = colors.textSecondary)
         }
-        SeekBar(
-            fraction = { local },
+        SettingSlider(
+            value = local,
+            description = "Dither intensity",
+            valueText = shown,
             onSeek = {
                 local = snap(it)
                 onSave(snap(it))
@@ -593,8 +659,122 @@ private fun DitherSetting(saved: Float, onSave: (Float) -> Unit) {
                 scrubbing = it != null
                 if (it != null) local = it
             },
-            description = "Dither intensity",
-            modifier = Modifier.padding(horizontal = 0.dp),
+        )
+    }
+}
+
+/**
+ * The settings slider: a thick rounded track split by a slim upright handle, the part before it in the
+ * accent and the part after it tonal, ending in a small stop dot. The handle thins while it is held.
+ * Tap anywhere to jump there, or drag. [onScrub] reports the live value while dragging, then null.
+ */
+@Composable
+private fun SettingSlider(
+    value: Float,
+    description: String,
+    valueText: String,
+    onSeek: (Float) -> Unit,
+    onScrub: (Float?) -> Unit = {},
+) {
+    val colors = Slate.colors
+    val haptics = rememberHaptics()
+    val still = LocalReduceMotion.current
+    var dragging by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf(false) }
+    var scrub by remember { mutableFloatStateOf(0f) }
+    var span by remember { mutableFloatStateOf(1f) }
+    var start by remember { mutableFloatStateOf(0f) }
+    val seek by rememberUpdatedState(onSeek)
+    val scrubbed by rememberUpdatedState(onScrub)
+    val current by rememberUpdatedState(value)
+    val squeeze by animateFloatAsState(if ((held || dragging) && !still) 1f else 0f, Motion.press(), label = "handle")
+    fun toFraction(x: Float) = ((x - start) / span).coerceIn(0f, 1f)
+    val drag = rememberDraggableState { delta ->
+        scrub = (scrub + delta / span).coerceIn(0f, 1f)
+        scrubbed(scrub)
+    }
+    val active = colors.accent
+    val rest = colors.tonal
+    val path = remember { Path() }
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            .height(MinTouch)
+            .semantics {
+                contentDescription = description
+                stateDescription = valueText
+                progressBarRangeInfo = ProgressBarRangeInfo(current.coerceIn(0f, 1f), 0f..1f)
+                setProgress {
+                    seek(it.coerceIn(0f, 1f))
+                    true
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        held = true
+                        tryAwaitRelease()
+                        held = false
+                    },
+                    onTap = {
+                        haptics.tick()
+                        seek(toFraction(it.x))
+                    },
+                )
+            }
+            .draggable(
+                drag,
+                Orientation.Horizontal,
+                onDragStarted = {
+                    dragging = true
+                    scrub = toFraction(it.x)
+                    scrubbed(scrub)
+                    haptics.tick()
+                },
+                onDragStopped = {
+                    seek(scrub)
+                    scrubbed(null)
+                    dragging = false
+                    haptics.tick()
+                },
+            ),
+    ) {
+        val track = 16.dp.toPx()
+        val handleW = (4.dp - 1.5.dp * squeeze).toPx()
+        val handleH = 34.dp.toPx()
+        val gap = 5.dp.toPx()
+        val outer = track / 2f
+        val inner = 3.dp.toPx()
+        start = 2.dp.toPx()
+        span = (size.width - start * 2).coerceAtLeast(1f)
+        val f = (if (dragging) scrub else current).coerceIn(0f, 1f)
+        val x = start + span * f
+        val top = (size.height - track) / 2f
+        fun piece(left: Float, right: Float, leftRadius: Float, rightRadius: Float, color: androidx.compose.ui.graphics.Color) {
+            val w = right - left
+            if (w <= 0.5f) return
+            val l = leftRadius.coerceAtMost(w / 2f)
+            val r = rightRadius.coerceAtMost(w / 2f)
+            path.reset()
+            path.addRoundRect(
+                RoundRect(
+                    left, top, right, top + track,
+                    topLeftCornerRadius = CornerRadius(l), bottomLeftCornerRadius = CornerRadius(l),
+                    topRightCornerRadius = CornerRadius(r), bottomRightCornerRadius = CornerRadius(r),
+                ),
+            )
+            drawPath(path, color)
+        }
+        piece(0f, x - gap, outer, inner, active)
+        piece(x + gap, size.width, inner, outer, rest)
+        // The stop dot marks where the track ends, until the handle reaches it.
+        val dot = size.width - outer
+        if (dot - x > gap + 4.dp.toPx()) drawCircle(active, 2.dp.toPx(), Offset(dot, size.height / 2f))
+        drawRoundRect(
+            active,
+            Offset(x - handleW / 2f, (size.height - handleH) / 2f),
+            Size(handleW, handleH),
+            CornerRadius(handleW / 2f),
         )
     }
 }

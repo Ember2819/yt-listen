@@ -69,9 +69,10 @@ fun Hairline(modifier: Modifier = Modifier, color: Color = Slate.colors.hairline
     Box(modifier.fillMaxWidth().height(px).background(color))
 }
 
+/** A small sentence-case label for metadata and captions. Shown as written: no capitals added. */
 @Composable
 fun Overline(text: String, modifier: Modifier = Modifier, color: Color = Slate.colors.textTertiary) {
-    Text(text.uppercase(), modifier, color = color, style = Slate.type.overline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(text, modifier, color = color, style = Slate.type.overline, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -87,17 +88,30 @@ fun SectionHeader(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.semantics { heading() }, style = Slate.type.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (count != null) {
-            Spacer(Modifier.width(8.dp))
+        // The title and count share a baseline inside their own row, which is centred against the action.
+        Row(Modifier.weight(1f)) {
             Text(
-                count,
-                Modifier.clip(CircleShape).background(colors.accentWash).padding(horizontal = 8.dp, vertical = 2.dp),
-                style = Slate.type.monoSmall,
-                color = colors.accent,
+                label,
+                Modifier.alignByBaseline().semantics { heading() },
+                style = Slate.type.title,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (count != null) {
+                // A quiet figure beside the title rather than a badge: the title leads, the count follows.
+                Spacer(Modifier.width(10.dp))
+                val numeric = count.none { it.isLetter() }
+                Text(
+                    count,
+                    Modifier.weight(1f, fill = false).alignByBaseline(),
+                    style = if (numeric) Slate.type.mono else Slate.type.small,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        Spacer(Modifier.weight(1f))
         if (actionLabel != null) {
             PillButton(actionLabel, onAction, style = PillStyle.Ghost, compact = true)
         }
@@ -146,8 +160,7 @@ fun Chip(
     val colors = Slate.colors
     val haptics = rememberHaptics()
     val source = remember { MutableInteractionSource() }
-    val background by animateColorAsState(if (selected) colors.accent else Color.Transparent, label = "chipBg")
-    val border by animateColorAsState(if (selected) colors.accent else colors.hairlineStrong, label = "chipBorder")
+    val background by animateColorAsState(if (selected) colors.accent else colors.tonal, label = "chipBg")
     val content by animateColorAsState(if (selected) colors.onAccent else colors.textSecondary, label = "chipText")
     Box(
         modifier
@@ -165,7 +178,6 @@ fun Chip(
                 .height(38.dp)
                 .clip(shape)
                 .background(background)
-                .border(Dp.Hairline, border, shape)
                 .indication(source, LocalIndication.current)
                 .animateContentSize(Motion.springy())
                 .padding(horizontal = 16.dp),

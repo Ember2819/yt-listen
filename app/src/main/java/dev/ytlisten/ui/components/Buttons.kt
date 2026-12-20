@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,9 +38,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.ui.theme.SlateColors
 
 /** The smallest area anything tappable occupies, whatever it looks like. */
 val MinTouch = 48.dp
+
+/**
+ * The fill of tonal controls (secondary buttons, unselected segments, tonal circles): one step up from the
+ * surface, leaning a little toward the accent so it carries the palette. No outline needed.
+ */
+val SlateColors.tonal: Color
+    get() = lerp(high, accent, if (isDark) 0.07f else 0.05f)
 
 enum class CircleSize(val diameter: Dp, val icon: Dp) {
     S(36.dp, 18.dp),
@@ -51,10 +60,10 @@ enum class CircleStyle {
     /** Accent disc, dark glyph. One per view. */
     Filled,
 
-    /** Raised disc with a hairline: legible over artwork and texture. */
+    /** A tonal disc, no outline: legible over artwork and texture. */
     Tonal,
 
-    /** A hairline ring only. */
+    /** A thin ring only. */
     Outline,
 
     /** Just the glyph. */
@@ -71,7 +80,7 @@ private fun circleColors(style: CircleStyle, active: Boolean, enabled: Boolean):
         style == CircleStyle.Filled ->
             if (enabled) CircleColors(colors.accent, colors.accent, colors.onAccent)
             else CircleColors(colors.high, colors.high, colors.textTertiary)
-        style == CircleStyle.Tonal -> CircleColors(colors.raised, colors.hairlineStrong, colors.text)
+        style == CircleStyle.Tonal -> CircleColors(colors.tonal, Color.Transparent, colors.text)
         style == CircleStyle.Outline -> CircleColors(Color.Transparent, colors.hairlineStrong, colors.text)
         else -> CircleColors(Color.Transparent, Color.Transparent, colors.text)
     }
@@ -123,7 +132,7 @@ fun CircleButtonFrame(
                 .pressScale(source, 0.9f)
                 .clip(shape)
                 .background(fill)
-                .border(if (style == CircleStyle.Outline) 1.5.dp else Dp.Hairline, line, shape)
+                .border(if (style == CircleStyle.Outline && !active) 1.dp else Dp.Hairline, line, shape)
                 .indication(source, LocalIndication.current),
             contentAlignment = Alignment.Center,
         ) { content(tint) }
@@ -178,9 +187,16 @@ fun CircleToggle(
     )
 }
 
+/**
+ * One set of labelled buttons. [Primary] is filled with the accent (one per view), [Secondary] is tonal,
+ * [Ghost] is the accent label alone and [Danger] is a tonal button tinted with the danger colour.
+ */
 enum class PillStyle { Primary, Secondary, Ghost, Danger }
 
-/** The labelled button: a capsule, optionally led by an icon. [loading] swaps the icon for activity. */
+/**
+ * The labelled button: a capsule, optionally led by an icon, that squares off a little under the finger.
+ * 48 dp tall, or 36 dp when [compact] (still answering to 48). [loading] swaps the icon for activity.
+ */
 @Composable
 fun PillButton(
     text: String,
@@ -201,15 +217,12 @@ fun PillButton(
     val background by animateColorAsState(
         when (style) {
             PillStyle.Primary -> if (dim) colors.high else colors.accent
-            PillStyle.Secondary, PillStyle.Danger -> colors.raised
+            PillStyle.Secondary -> colors.tonal
+            PillStyle.Danger -> lerp(colors.tonal, colors.danger, if (colors.isDark) 0.16f else 0.09f)
             PillStyle.Ghost -> Color.Transparent
         },
         label = "pillFill",
     )
-    val line = when (style) {
-        PillStyle.Secondary, PillStyle.Danger -> colors.hairlineStrong
-        else -> Color.Transparent
-    }
     val content = when (style) {
         PillStyle.Primary -> if (dim) colors.textTertiary else colors.onAccent
         PillStyle.Secondary -> colors.text
@@ -238,7 +251,6 @@ fun PillButton(
                 .heightIn(min = if (compact) 36.dp else 48.dp)
                 .clip(shape)
                 .background(background)
-                .border(Dp.Hairline, line, shape)
                 .indication(source, LocalIndication.current)
                 .padding(horizontal = if (compact) 16.dp else 22.dp),
             horizontalArrangement = Arrangement.Center,

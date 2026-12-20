@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.components.Artwork
-import dev.ytlisten.ui.dither.ditherTexture
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 
@@ -31,7 +30,7 @@ fun PlaylistArt(tracks: List<Track>, modifier: Modifier = Modifier, radius: Dp =
     val colors = Slate.colors
     Box(modifier.clip(shape).background(colors.raised).border(Dp.Hairline, colors.hairline, shape)) {
         when {
-            tracks.isEmpty() -> Box(Modifier.fillMaxSize().ditherTexture(colors.hairlineStrong, 0.2f), contentAlignment = Alignment.Center) {
+            tracks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.fillMaxSize(0.4f), tint = colors.textTertiary)
             }
             tracks.size < 4 -> Artwork(tracks.first().thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))

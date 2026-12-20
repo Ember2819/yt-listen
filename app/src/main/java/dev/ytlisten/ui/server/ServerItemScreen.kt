@@ -51,7 +51,9 @@ import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.ErrorState
 import dev.ytlisten.ui.components.NameDialog
-import dev.ytlisten.ui.components.Overline
+import dev.ytlisten.ui.theme.Radius
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ScreenHeader
@@ -99,32 +101,34 @@ fun ServerItemScreen(item: ServerItem) {
                     val collection = state.value
                     val songs = collection.songs
                     item(key = "header") {
-                        Column(Modifier.padding(horizontal = 20.dp)) {
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                val shape = if (item.kind == ServerItemKind.ARTIST) CircleShape else RoundedCornerShape(12.dp)
-                                if (mix != null) MixArt(mix, Modifier.size(112.dp))
-                                else Artwork(collection.coverUrl, Modifier.size(112.dp), shape)
-                                Spacer(Modifier.width(18.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(collection.name, style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                    if (collection.subtitle.isNotBlank()) {
-                                        Text(
-                                            collection.subtitle,
-                                            Modifier.padding(top = 4.dp),
-                                            style = Slate.type.small,
-                                            color = Slate.colors.textSecondary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    val length = songs.sumOf { it.durationSec.coerceAtLeast(0) }
-                                    Overline(
-                                        plural(songs.size, "song") + if (length > 0) "  ·  ${formatTotal(length)}" else "",
-                                        Modifier.padding(top = 8.dp),
-                                    )
-                                }
+                        Column(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp)) {
+                            val shape = if (item.kind == ServerItemKind.ARTIST) CircleShape else RoundedCornerShape(Radius.l)
+                            if (mix != null) MixArt(mix, Modifier.size(184.dp))
+                            else Artwork(collection.coverUrl, Modifier.size(184.dp), shape)
+                            Spacer(Modifier.height(20.dp))
+                            Text(
+                                collection.name,
+                                Modifier.semantics { heading() },
+                                style = Slate.type.display,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val length = songs.sumOf { it.durationSec.coerceAtLeast(0) }
+                            val meta = buildList {
+                                if (collection.subtitle.isNotBlank()) add(collection.subtitle)
+                                add(plural(songs.size, "song") + if (length > 0) " · ${formatTotal(length)}" else "")
                             }
-                            Spacer(Modifier.height(18.dp))
+                            meta.forEachIndexed { i, line ->
+                                Text(
+                                    line,
+                                    Modifier.padding(top = if (i == 0) 4.dp else 0.dp),
+                                    style = Slate.type.small,
+                                    color = Slate.colors.textSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.height(20.dp))
                             if (tracks.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 PillButton("Play", { app.play(tracks) }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow)
                                 if (mix != null) {

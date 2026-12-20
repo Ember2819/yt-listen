@@ -1,6 +1,9 @@
 package dev.ytlisten.ui.player
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +35,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -48,24 +53,22 @@ import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.common.attempt
+import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.Artwork
-import dev.ytlisten.ui.components.CircleButtonFrame
-import dev.ytlisten.ui.components.CircleStyle
-import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
-import dev.ytlisten.ui.components.PlayPauseIcon
-import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.theme.LocalReduceMotion
+import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 
 /** Keep playback controls and the sheet open across track changes, but reset the lookup and scroll position. */
 @Composable
 internal fun LyricsSheet(track: Track, clock: PlaybackClock, playing: Boolean, onDismiss: () -> Unit) {
     val deps = LocalDeps.current
+    val haptics = rememberHaptics()
     SlateSheet(onDismiss) { close ->
         key(track.id, track.title, track.channelName, track.durationSec) {
             var result by remember { mutableStateOf<Result<Lyrics?>?>(null) }
@@ -77,9 +80,11 @@ internal fun LyricsSheet(track: Track, clock: PlaybackClock, playing: Boolean, o
             val lyrics = result?.getOrNull()
             val source = lyrics?.source ?: if (NavidromeId.isSong(track.id)) "Navidrome" else "LRCLIB"
             Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f)) {
-                SectionHeader("Lyrics", count = source, actionLabel = "Done", onAction = { close {} })
+                PlayerSheetHeader("Lyrics", "From $source") {
+                    PillButton("Done", { close {} }, style = PillStyle.Ghost, compact = true)
+                }
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Artwork(track.thumbnailUrl, Modifier.size(44.dp))
@@ -87,11 +92,11 @@ internal fun LyricsSheet(track: Track, clock: PlaybackClock, playing: Boolean, o
                         Text(track.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(track.channelName, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    CircleButtonFrame(if (playing) "Pause" else "Play", deps.player::playPause, 42.dp, style = CircleStyle.Filled) { tint ->
-                        PlayPauseIcon(playing, tint, size = 22.dp)
+                    PlayButton(playing, buffering = false, size = 44.dp) {
+                        haptics.tick()
+                        deps.player.playPause()
                     }
                 }
-                Hairline()
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     when {
                         result == null -> CircularProgressIndicator(Modifier.size(32.dp), color = Slate.colors.accent)
@@ -117,7 +122,12 @@ internal fun LyricsSheet(track: Track, clock: PlaybackClock, playing: Boolean, o
                         lyrics.synced.isNotEmpty() -> TimedLyrics(lyrics.synced, clock)
                         else -> {
                             val lines = remember(lyrics) { lyrics.plain.orEmpty().lines() }
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp)) {
+                            val plain = rememberLazyListState()
+                            LazyColumn(
+                                Modifier.fillMaxSize().ditherScrollEdges(plain, top = 28.dp, bottom = 28.dp, color = Slate.colors.surface),
+                                plain,
+                                contentPadding = PaddingValues(20.dp),
+                            ) {
                                 items(lines) { line -> Text(line, Modifier.padding(vertical = 3.dp), style = Slate.type.title) }
                             }
                         }
@@ -151,25 +161,45 @@ private fun TimedLyrics(lines: List<LyricLine>, clock: PlaybackClock) {
             }
         }
         LazyColumn(
-            Modifier.fillMaxSize().ditherScrollEdges(list, bottom = 22.dp, color = Slate.colors.surface),
+            Modifier.fillMaxSize().ditherScrollEdges(list, top = 28.dp, bottom = 28.dp, color = Slate.colors.surface),
             state = list,
             contentPadding = PaddingValues(top = 12.dp, bottom = maxHeight * 0.6f),
         ) {
             itemsIndexed(lines) { index, line ->
                 val current = index == active
+                // The sung line is full size in accent; the rest step back, lines already sung a little further.
+                val colors = Slate.colors
+                val tint by animateColorAsState(
+                    when {
+                        current -> colors.accent
+                        index < active -> colors.textTertiary.copy(alpha = 0.7f)
+                        else -> colors.textTertiary
+                    },
+                    if (reduceMotion) snap() else tween(240),
+                    label = "lyricTint",
+                )
+                val scale by animateFloatAsState(
+                    if (current || reduceMotion) 1f else 0.93f,
+                    if (reduceMotion) snap() else Motion.gentle(),
+                    label = "lyricScale",
+                )
                 Text(
                     line.text.ifBlank { "♪" },
                     Modifier.fillMaxWidth().semantics { selected = current }
-                        .then(if (current) Modifier.background(Slate.colors.accent.copy(alpha = 0.10f)) else Modifier)
                         .tappable({
                             val position = if (clock.durationMs > 0) line.timeMs.coerceAtMost(clock.durationMs) else line.timeMs
                             player.seekTo(position)
                             clock.positionMs = position
                             follow = true
                         }, onClickLabel = "Seek to this line")
-                        .heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 10.dp),
+                        .heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 8.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        },
                     style = Slate.type.headline,
-                    color = if (current) Slate.colors.accent else Slate.colors.textSecondary,
+                    color = tint,
                 )
             }
         }

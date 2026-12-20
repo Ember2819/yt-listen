@@ -47,7 +47,7 @@ fun SlateToggle(
     val pressed by source.collectIsPressedAsState()
     val travel = animateFloatAsState(if (checked) 1f else 0f, if (still) snap() else Motion.springy(), label = "toggle")
     val held = animateFloatAsState(if (pressed && !still) 1f else 0f, Motion.press(), label = "held")
-    val track by animateColorAsState(if (checked) colors.accent else colors.high, label = "track")
+    val track by animateColorAsState(if (checked) colors.accent else colors.tonal, label = "track")
     val line by animateColorAsState(if (checked) colors.accent else colors.hairlineStrong, label = "trackLine")
     val thumb by animateColorAsState(if (checked) colors.onAccent else colors.textTertiary, label = "thumb")
     val mark = colors.accent
@@ -68,7 +68,8 @@ fun SlateToggle(
             val alpha = if (enabled) 1f else 0.4f
             val round = CornerRadius(size.height / 2)
             drawRoundRect(track, cornerRadius = round, alpha = alpha)
-            drawRoundRect(line, Offset(1f, 1f), Size(size.width - 2f, size.height - 2f), round, Stroke(2.dp.toPx()), alpha = alpha)
+            val edge = 1.5.dp.toPx()
+            drawRoundRect(line, Offset(edge / 2f, edge / 2f), Size(size.width - edge, size.height - edge), CornerRadius(size.height / 2 - edge / 2f), Stroke(edge), alpha = alpha)
             val t = travel.value
             val diameter = (16.dp.toPx() + 8.dp.toPx() * t.coerceIn(0f, 1.1f) + 4.dp.toPx() * held.value)
             val pad = (size.height - 24.dp.toPx()) / 2f

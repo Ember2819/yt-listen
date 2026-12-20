@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -78,7 +78,6 @@ import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.Equalizer
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
-import dev.ytlisten.ui.components.ResumeBar
 import dev.ytlisten.ui.components.SkeletonKind
 import dev.ytlisten.ui.components.SkeletonRows
 import dev.ytlisten.ui.components.TrackActionsSheet
@@ -91,6 +90,29 @@ import dev.ytlisten.ui.library.PlaylistArt
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 import java.util.Calendar
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import dev.ytlisten.ui.components.CircleSize
+import dev.ytlisten.ui.components.CircleStyle
+import dev.ytlisten.ui.dither.DitherEdge
+import dev.ytlisten.ui.dither.DitherTiles
+import dev.ytlisten.ui.dither.tileBrush
+import dev.ytlisten.ui.theme.LocalDitherAccents
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 private enum class Filter(val label: String) {
     All("All"), Favourites("Favourites"), Playlists("Playlists"), Offline("Offline")
@@ -134,7 +156,8 @@ fun HomeScreen() {
                                 "Search YouTube or share a link to Listen. Your music and playlists will appear here.",
                                 actionLabel = "Search YouTube", onAction = nav::openSearch,
                             )
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            // Sits right under the primary action as its quieter alternative, not a separate block.
+                            Box(Modifier.fillMaxWidth().offset(y = (-28).dp), contentAlignment = Alignment.Center) {
                                 PillButton("Browse Navidrome", nav::openServer, style = PillStyle.Ghost)
                             }
                         }
@@ -231,15 +254,32 @@ fun HomeScreen() {
 @Composable
 private fun HomeHeader() {
     val nav = LocalNav.current
-    val greeting = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-        in 5..11 -> "Good morning"
-        in 12..17 -> "Good afternoon"
-        else -> "Good evening"
+    val colors = Slate.colors
+    val (lead, time) = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Good" to "morning"
+        in 12..17 -> "Good" to "afternoon"
+        else -> "Good" to "evening"
     }
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(greeting, Modifier.weight(1f).semantics { heading() },
-            style = Slate.type.display.copy(fontSize = 29.sp, lineHeight = 35.sp))
-        CircleIconButton(Icons.Rounded.Insights, "Listening stats", nav::openStats, iconSize = 25.dp)
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Two weights, one line: the quiet "Good" lets the time of day carry the header.
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = colors.textSecondary, fontWeight = FontWeight.Medium)) { append(lead) }
+                append(' ')
+                append(time)
+            },
+            Modifier.weight(1f).semantics { heading() },
+            style = Slate.type.display.copy(fontSize = 27.sp, lineHeight = 34.sp, letterSpacing = (-0.6).sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        CircleIconButton(
+            Icons.Rounded.BarChart, "Listening stats", nav::openStats,
+            size = CircleSize.S, style = CircleStyle.Tonal, iconSize = 19.dp,
+        )
     }
 }
 
@@ -258,16 +298,22 @@ private fun FilterRow(filter: Filter, select: (Filter) -> Unit, narrow: Boolean)
         horizontalArrangement = Arrangement.spacedBy(if (narrow) 5.dp else 8.dp)) {
         Filter.entries.forEach { item ->
             val active = item == filter
-            val fill by animateColorAsState(if (active) colors.accent else colors.high, tween(160), label = "filter")
-            val tint by animateColorAsState(if (active) colors.onAccent else colors.text, tween(160), label = "filterText")
+            val fill by animateColorAsState(if (active) colors.accent else colors.accent.copy(alpha = 0f), tween(180), label = "filter")
+            val line by animateColorAsState(if (active) colors.accent.copy(alpha = 0f) else colors.hairlineStrong, tween(180), label = "filterLine")
+            val tint by animateColorAsState(if (active) colors.onAccent else colors.textSecondary, tween(180), label = "filterText")
             Box(
-                Modifier.heightIn(min = 48.dp).clip(CircleShape)
-                    .tappable({ haptics.tick(); select(item) }, role = Role.Tab)
+                Modifier.heightIn(min = 48.dp)
+                    .tappable({ haptics.tick(); select(item) }, role = Role.Tab, scale = 0.94f)
                     .semantics { selected = active },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(item.label, Modifier.background(fill, CircleShape).padding(horizontal = if (narrow) 9.dp else 15.dp, vertical = 8.dp),
-                    style = Slate.type.small.copy(fontWeight = FontWeight.SemiBold), color = tint)
+                Text(
+                    item.label,
+                    Modifier.clip(CircleShape).background(fill).border(1.dp, line, CircleShape)
+                        .padding(horizontal = if (narrow) 11.dp else 15.dp, vertical = 7.dp),
+                    style = Slate.type.small.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
+                    color = tint,
+                )
             }
         }
     }
@@ -285,7 +331,11 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
             maxWidth < 270.dp -> 1
             else -> 2
         }
-        val artSize = if (maxWidth < 320.dp) 48.dp else 58.dp
+        val artSize = if (maxWidth < 320.dp) 42.dp else 48.dp
+        val inset = 5.dp
+        val tile = RoundedCornerShape(Radius.s)
+        // Concentric corners: the sleeve's radius is the tile's less the inset.
+        val sleeve = RoundedCornerShape(Radius.s - inset)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (start in 0 until total step columns) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -299,7 +349,7 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
                         }
                         val current = track != null && playing.id == track.id
                         Row(
-                            Modifier.weight(1f).clip(RoundedCornerShape(Radius.xs))
+                            Modifier.weight(1f).clip(tile)
                                 .background(if (current) colors.accentWash else colors.raised.copy(alpha = 0.92f))
                                 .tappable(
                                     onClick = {
@@ -311,27 +361,24 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
                                     },
                                     onLongClick = track?.let { { onMenu(it) } },
                                     onLongClickLabel = "Track options",
-                                ),
+                                )
+                                .padding(inset),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(artSize)) {
-                                if (entry != null) PlaylistArt(entry.covers, Modifier.fillMaxSize(), 0.dp)
-                                else Artwork(track?.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(0.dp))
-                                if (current) {
-                                    Box(Modifier.fillMaxSize().background(colors.bg.copy(alpha = 0.54f)), contentAlignment = Alignment.Center) {
-                                        Equalizer(playing.playing)
-                                    }
-                                }
-                            }
-                            Column(Modifier.padding(horizontal = 9.dp, vertical = 4.dp)) {
+                            if (entry != null) PlaylistArt(entry.covers, Modifier.size(artSize), Radius.s - inset)
+                            else Artwork(track?.thumbnailUrl, Modifier.size(artSize), sleeve)
+                            Column(Modifier.weight(1f).padding(start = 11.dp, end = if (current) 4.dp else 6.dp)) {
                                 Text(track?.title ?: entry?.playlist?.name.orEmpty(),
-                                    style = Slate.type.button.copy(fontSize = 13.sp, lineHeight = 16.sp),
+                                    style = Slate.type.button.copy(fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = (-0.05).sp),
                                     color = if (current) colors.accent else colors.text,
                                     maxLines = if (entry != null) 1 else 2, overflow = TextOverflow.Ellipsis)
                                 if (entry != null) {
-                                    Text("Playlist", style = Slate.type.small, color = colors.textSecondary, maxLines = 1)
+                                    Text("Playlist", Modifier.padding(top = 1.dp),
+                                        style = Slate.type.small.copy(fontSize = 12.sp, lineHeight = 15.sp),
+                                        color = colors.textSecondary, maxLines = 1)
                                 }
                             }
+                            if (current) Equalizer(playing.playing, Modifier.padding(end = 7.dp), size = 14.dp)
                         }
                     }
                 }
@@ -340,18 +387,27 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
     }
 }
 
+/** One rhythm for every section: 16dp of air above, the title, then 4dp to what it heads. */
 @Composable
 private fun ShelfTitle(title: String, action: String? = null, onAction: () -> Unit = {}) {
+    val colors = Slate.colors
     Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp).heightIn(min = 50.dp),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 16.dp, bottom = 4.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = Slate.type.headline.copy(fontWeight = FontWeight.Bold))
+        Text(
+            title, Modifier.weight(1f).semantics { heading() },
+            style = Slate.type.headline.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
         if (action != null) {
-            Row(Modifier.heightIn(min = 48.dp).tappable(onAction, role = Role.Button).padding(start = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(action, style = Slate.type.small, color = Slate.colors.textSecondary)
-                Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = Slate.colors.textSecondary)
+            Row(
+                Modifier.heightIn(min = 48.dp).clip(CircleShape).tappable(onAction, role = Role.Button)
+                    .padding(start = 10.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(action, style = Slate.type.small.copy(fontWeight = FontWeight.Medium), color = colors.textSecondary)
+                Icon(Icons.Rounded.ChevronRight, null, Modifier.padding(start = 1.dp).size(18.dp), tint = colors.textTertiary)
             }
         }
     }
@@ -361,7 +417,7 @@ private fun ShelfTitle(title: String, action: String? = null, onAction: () -> Un
 private fun HomeShelf(content: LazyListScope.() -> Unit) {
     val state = rememberLazyListState()
     LazyRow(
-        modifier = Modifier.ditherShelfEdges(state, width = 18.dp),
+        modifier = Modifier.ditherShelfEdges(state),
         state = state,
         contentPadding = PaddingValues(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -373,10 +429,11 @@ private fun HomeShelf(content: LazyListScope.() -> Unit) {
 private fun TrackShelf(tracks: List<Track>, playing: PlaybackMarker, onMenu: (Track) -> Unit, resume: Boolean = false) {
     val app = LocalApp.current
     val colors = Slate.colors
-    val shape = RoundedCornerShape(Radius.xs)
+    val shape = RoundedCornerShape(Radius.s)
     HomeShelf {
         itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
             val width = if (resume) 212.dp else 148.dp
+            val current = track.id == playing.id
             Column(
                 Modifier.width(width).tappable(
                     onClick = { if (resume) app.resume(track) else app.play(tracks, index) },
@@ -384,25 +441,79 @@ private fun TrackShelf(tracks: List<Track>, playing: PlaybackMarker, onMenu: (Tr
                     onLongClickLabel = "Track options",
                 ),
             ) {
-                Box(Modifier.fillMaxWidth().height(if (resume) 122.dp else width).clip(shape)) {
+                Box(Modifier.fillMaxWidth().height(if (resume) 120.dp else width)) {
                     Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), shape, trimLetterbox = !resume)
                     if (resume) {
-                        Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(32.dp)
-                            .background(colors.raised, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(22.dp), tint = colors.text)
+                        Box(
+                            Modifier.align(Alignment.BottomEnd).padding(8.dp).size(32.dp).background(colors.bg, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (current) Equalizer(playing.playing, size = 13.dp)
+                            else Icon(Icons.Rounded.PlayArrow, null, Modifier.size(20.dp), tint = colors.accent)
                         }
-                        if (track.durationSec > 0) ResumeBar(track.lastPositionMs / (track.durationSec * 1000f), Modifier.align(Alignment.BottomCenter))
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(track.title, style = Slate.type.button, color = if (track.id == playing.id) colors.accent else colors.text,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val subtitle = if (resume && track.durationSec > 0) {
-                    formatTotal(track.durationSec - track.lastPositionMs / 1000) + " left · " + track.channelName
-                } else track.channelName
-                Text(subtitle, Modifier.padding(top = 2.dp), style = Slate.type.small, color = colors.textSecondary,
+                if (resume && track.durationSec > 0) {
+                    // Played so far, then what's left in figures: the line and the number read as one.
+                    Row(Modifier.fillMaxWidth().padding(top = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ResumeLine(track.lastPositionMs / (track.durationSec * 1000f), Modifier.weight(1f))
+                        Text(
+                            formatTotal(track.durationSec - track.lastPositionMs / 1000) + " left",
+                            Modifier.padding(start = 10.dp),
+                            style = Slate.type.mono.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                            color = colors.textSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Text(
+                    track.title, Modifier.padding(top = if (resume) 7.dp else 9.dp),
+                    style = Slate.type.button, color = if (current) colors.accent else colors.text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(track.channelName, Modifier.padding(top = 2.dp), style = Slate.type.small, color = colors.textSecondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
+}
+
+/**
+ * How far into a track: a rounded line whose played part, with dither accents on, dissolves into the
+ * rest at its head rather than stopping square.
+ */
+@Composable
+private fun ResumeLine(fraction: Float, modifier: Modifier = Modifier) {
+    val colors = Slate.colors
+    val dither = LocalDitherAccents.current
+    Spacer(
+        modifier.fillMaxWidth().height(3.dp).drawWithCache {
+            val r = CornerRadius(size.height / 2f)
+            val track = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, r)) }
+            val end = size.width * fraction.coerceIn(0f, 1f)
+            val cell = max(1, 1.dp.toPx().roundToInt())
+            val cells = max(2, (18.dp.toPx() / cell).roundToInt())
+            val length = (cells * cell).toFloat()
+            val head = if (dither > 0f) {
+                tileBrush(DitherTiles.ramp(colors.accent.toArgb(), cell, cells, DitherEdge.Left), x = TileMode.Clamp)
+            } else null
+            onDrawBehind {
+                drawPath(track, colors.hairlineStrong)
+                if (end <= 0f) return@onDrawBehind
+                if (head == null) {
+                    drawRoundRect(colors.accent, size = Size(end.coerceAtLeast(size.height), size.height), cornerRadius = r)
+                    return@onDrawBehind
+                }
+                // Whole pixels, so the solid part and the dissolve meet without a seam.
+                val start = (end - minOf(length, end)).roundToInt().toFloat()
+                val tail = end - start
+                clipPath(track) {
+                    drawRect(colors.accent, size = Size(start, size.height))
+                    translate(left = start) {
+                        clipRect(right = tail) { drawRect(head, size = Size(length, size.height)) }
+                    }
+                }
+            }
+        },
+    )
 }
