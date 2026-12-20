@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
@@ -90,6 +92,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
@@ -132,6 +135,7 @@ import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -139,6 +143,9 @@ private const val SEEK_STEP_MS = 10_000L
 
 /** The large artwork's corners, shared with the host that draws it. */
 internal val ArtRadius = Radius.l
+
+/** The narrowest margin beside the artwork, which the double-tap hints sit in. */
+private val HintGutter = 24.dp
 
 internal fun spectrumSpace(landscape: Boolean, compact: Boolean): Dp = when {
     landscape -> 44.dp
@@ -353,6 +360,55 @@ private fun ArtSlot(
                 }
             }
         }
+        // The artwork sits on the slot's floor, so centre the hints on it rather than on the slot.
+        Box(Modifier.fillMaxWidth().height(side), contentAlignment = Alignment.Center) {
+            SeekHint(-1, side, swipe) { jump(-1) }
+            SeekHint(1, side, swipe) { jump(1) }
+        }
+    }
+}
+
+/**
+ * Small words running up (back) or down (forward) the margin beside artwork [artSide] wide and centred in the parent.
+ * Double tapping the words seeks too. They clear out of the way while the artwork is swiped.
+ */
+@Composable
+private fun SeekHint(direction: Int, artSide: Dp, swipe: ArtSwipe, onDoubleTap: () -> Unit) {
+    val jump by rememberUpdatedState(onDoubleTap)
+    // The full sentence doesn't fit beside the small artwork of a short landscape window.
+    val roomy = artSide >= 240.dp * LocalDensity.current.fontScale
+    val words = when {
+        roomy && direction < 0 -> "Double tap to go back 10 seconds"
+        roomy -> "Double tap to go forward 10 seconds"
+        direction < 0 -> "Double tap −10s"
+        else -> "Double tap +10s"
+    }
+    Text(
+        words,
+        Modifier
+            .absoluteOffset(x = (artSide + HintGutter) / 2 * direction)
+            .graphicsLayer { alpha = 1f - (abs(swipe.offset) / HintGutter.toPx()).coerceIn(0f, 1f) }
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { jump() }) }
+            // The artwork already describes the gesture and offers it as an accessibility action.
+            .clearAndSetSemantics {}
+            .heightIn(max = artSide)
+            .sideways(if (direction < 0) -90f else 90f)
+            .padding(vertical = 4.dp),
+        style = Slate.type.monoSmall,
+        color = Slate.colors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Turns the content a quarter turn by [degrees] (90 or -90), taking up the space it covers once turned. */
+private fun Modifier.sideways(degrees: Float): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(Constraints(maxWidth = constraints.maxHeight))
+    layout(placeable.height, placeable.width) {
+        placeable.placeWithLayer(
+            x = (placeable.height - placeable.width) / 2,
+            y = (placeable.width - placeable.height) / 2,
+        ) { rotationZ = degrees }
     }
 }
 
