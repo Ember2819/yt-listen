@@ -40,6 +40,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -61,7 +63,7 @@ import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.NameDialog
-import dev.ytlisten.ui.components.Overline
+import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.components.ScreenHeader
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SelectionBox
@@ -117,28 +119,33 @@ fun PlaylistScreen(playlistId: Long) {
             }
             val tracks = current.tracks
             item(key = "header") {
-                Column(Modifier.padding(horizontal = 20.dp)) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        PlaylistArt(tracks, Modifier.size(112.dp), radius = 12.dp)
-                        Spacer(Modifier.width(18.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(playlist.name, style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            val length = tracks.sumOf { it.durationSec.coerceAtLeast(0) }
-                            Overline(
-                                plural(tracks.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "",
-                                Modifier.padding(top = 8.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(18.dp))
+                Column(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp)) {
+                    PlaylistArt(tracks, Modifier.size(184.dp), radius = Radius.l)
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        playlist.name,
+                        Modifier.semantics { heading() },
+                        style = Slate.type.display,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val length = tracks.sumOf { it.durationSec.coerceAtLeast(0) }
+                    Text(
+                        plural(tracks.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
+                        Modifier.padding(top = 4.dp),
+                        style = Slate.type.small,
+                        color = Slate.colors.textSecondary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(20.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         PillButton("Play", { app.playAll(tracks) }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, enabled = tracks.isNotEmpty())
                         PillButton("Shuffle", { app.playAll(tracks, shuffle = true) }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Shuffle, enabled = tracks.isNotEmpty())
-                        CircleIconButton(Icons.Rounded.Add, "Add tracks", { adding = true }, style = CircleStyle.Outline)
+                        CircleIconButton(Icons.Rounded.Add, "Add tracks", { adding = true }, style = CircleStyle.Tonal)
                     }
                 }
             }
-            item(key = "section") { SectionHeader("Tracks", Modifier.padding(top = 10.dp)) }
+            item(key = "section") { SectionHeader("Tracks", Modifier.padding(top = 14.dp)) }
             if (tracks.isEmpty()) {
                 item(key = "empty") {
                     EmptyState(
@@ -201,7 +208,7 @@ private fun AddTracksSheet(state: PlaylistState, model: PlaylistViewModel, onDis
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 240.dp, max = 460.dp)
-                    .ditherScrollEdges(list, top = 18.dp, bottom = 18.dp, color = Slate.colors.surface),
+                    .ditherScrollEdges(list, top = 28.dp, bottom = 28.dp, color = Slate.colors.surface),
                 list,
             ) {
                 if (visible.isEmpty()) {

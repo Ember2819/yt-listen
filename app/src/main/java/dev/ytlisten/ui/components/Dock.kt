@@ -25,7 +25,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
@@ -58,7 +61,8 @@ object Dock {
     /** Space between the mini player and the nav. */
     val Gap = 6.dp
     val MaxWidth = 520.dp
-    val CardRadius = 14.dp
+    // Concentric with the mini player's sleeve: its 10dp inset plus its 7dp corner.
+    val CardRadius = 17.dp
 
     /** How far the solid backdrop rises above the topmost floating element. */
     val Lip = 8.dp
@@ -149,12 +153,21 @@ private fun Modifier.dockBackdrop(
     } else null
     val left = -size.width
     val width = size.width * 3
+    val dotsHeight = (cells * cell).toFloat()
+    val dotsIn = Brush.verticalGradient(0f to Color.Transparent, 0.6f to Color.Black, startY = 0f, endY = dotsHeight)
     onDrawBehind {
         drawRect(color, Offset(left, top), Size(width, size.height - top + below.toPx()))
         if (ramp > 0.dp) drawRect(fade, Offset(left, top - ramp.toPx()), Size(width, ramp.toPx()))
         if (dots != null) {
-            val height = (cells * cell).toFloat()
-            translate(left, top - height) { drawRect(dots, size = Size(width, height), alpha = 0.78f * dither) }
+            translate(left, top - dotsHeight) {
+                // The sparsest rows sit over the brightest content, where a lone row of dots reads as a dotted
+                // rule; they fade in instead, so the dissolve starts from nothing.
+                val area = Rect(0f, 0f, width, dotsHeight)
+                drawContext.canvas.saveLayer(area, Paint())
+                drawRect(dots, size = area.size, alpha = 0.78f * dither)
+                drawRect(dotsIn, size = area.size, blendMode = BlendMode.DstIn)
+                drawContext.canvas.restore()
+            }
         }
     }
 }

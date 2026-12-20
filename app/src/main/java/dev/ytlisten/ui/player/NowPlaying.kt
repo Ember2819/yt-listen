@@ -1,19 +1,26 @@
 package dev.ytlisten.ui.player
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -41,7 +49,7 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,26 +66,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
+import androidx.graphics.shapes.Morph
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.PlayerState
@@ -96,14 +114,18 @@ import dev.ytlisten.ui.components.CircleButtonFrame
 import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.CircleSize
 import dev.ytlisten.ui.components.CircleStyle
-import dev.ytlisten.ui.components.CircleToggle
-import dev.ytlisten.ui.components.Overline
+import dev.ytlisten.ui.components.LoadingIndicator
+import dev.ytlisten.ui.components.MinTouch
 import dev.ytlisten.ui.components.PlayPauseIcon
 import dev.ytlisten.ui.components.SeekBar
 import dev.ytlisten.ui.components.downloadStatusText
+import dev.ytlisten.ui.components.pressScale
+import dev.ytlisten.ui.components.rememberMorphShape
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.DitherEdge
 import dev.ytlisten.ui.dither.ditherRamp
+import dev.ytlisten.ui.shapes.Shapes
+import dev.ytlisten.ui.shapes.morphPath
 import dev.ytlisten.ui.theme.LocalDither
 import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.LocalReduceMotion
@@ -114,6 +136,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val SEEK_STEP_MS = 10_000L
+
+/** The large artwork's corners, shared with the host that draws it. */
+internal val ArtRadius = Radius.l
 
 internal fun spectrumSpace(landscape: Boolean, compact: Boolean): Dp = when {
     landscape -> 44.dp
@@ -150,12 +175,12 @@ internal fun NowPlaying(
             val space = spectrumSpace(landscape, compact)
             val controls: @Composable ColumnScope.() -> Unit = {
                 TitleBlock(track, compact, onCollapse)
-                Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
+                Spacer(Modifier.height(if (compact) 2.dp else 12.dp))
                 SeekSection(clock)
-                Spacer(Modifier.height(if (compact) 2.dp else 10.dp))
+                Spacer(Modifier.height(if (compact) 0.dp else 6.dp))
                 Transport(state, compact)
                 if (!actionsInHeader) {
-                    Spacer(Modifier.height(if (compact) 4.dp else 16.dp))
+                    Spacer(Modifier.height(if (compact) 2.dp else 14.dp))
                     PlayerActions(state, overlay, compact, onOverlay)
                 }
             }
@@ -167,7 +192,7 @@ internal fun NowPlaying(
                     )
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         if (actionsInHeader) {
-                            TopBar(state, onCollapse, onOverlay) { PlayerActions(state, overlay, true, onOverlay) }
+                            TopBar(state, onCollapse, onOverlay) { PlayerActions(state, overlay, true, onOverlay, inHeader = true) }
                         } else {
                             TopBar(state, onCollapse, onOverlay)
                         }
@@ -182,12 +207,12 @@ internal fun NowPlaying(
                     ArtSlot(
                         state, track, clock, swipe, report,
                         Modifier.weight(1f).fillMaxWidth().padding(
-                            start = 32.dp, end = 32.dp, top = if (compact) 6.dp else 16.dp,
+                            start = 24.dp, end = 24.dp, top = if (compact) 6.dp else 12.dp,
                             bottom = space,
                         ),
                     )
                     controls()
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
                 }
             }
         }
@@ -209,7 +234,12 @@ private fun TopBar(
         } else Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Now playing", style = Slate.type.button, color = Slate.colors.text)
             if (state.queue.size > 1 && state.currentIndex >= 0) {
-                Text("${state.currentIndex + 1} / ${state.queue.size}", style = Slate.type.mono, color = Slate.colors.textSecondary)
+                Text(
+                    "${state.currentIndex + 1} / ${state.queue.size}",
+                    Modifier.padding(top = 1.dp),
+                    style = Slate.type.monoSmall,
+                    color = Slate.colors.textTertiary,
+                )
             }
         }
         CircleIconButton(Icons.Rounded.MoreVert, "Track options", { onOverlay(PlayerOverlay.Menu) }, style = CircleStyle.Ghost)
@@ -253,9 +283,10 @@ private fun ArtSlot(
         flashCount++
     }
 
-    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+    // Sits on the slot's floor, so the spectrum and the title keep the same distance from it whatever its size.
+    BoxWithConstraints(modifier, contentAlignment = Alignment.BottomCenter) {
         val side = min(maxWidth, maxHeight)
-        val shape = RoundedCornerShape(Radius.m)
+        val shape = RoundedCornerShape(ArtRadius)
         Box(
             Modifier
                 .size(side)
@@ -325,6 +356,13 @@ private fun ArtSlot(
     }
 }
 
+/** Centres a control on the first line of the text beside it, without making the row any taller. */
+private fun Modifier.centredOnLine(line: Dp) = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minHeight = 0))
+    val height = line.roundToPx().coerceIn(constraints.minHeight, constraints.maxHeight)
+    layout(placeable.width, height) { placeable.place(0, (height - placeable.height) / 2) }
+}
+
 @Composable
 private fun TitleBlock(track: Track, compact: Boolean, onCollapse: () -> Unit) {
     val library = LocalDeps.current.library
@@ -336,73 +374,118 @@ private fun TitleBlock(track: Track, compact: Boolean, onCollapse: () -> Unit) {
     val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(null)
     val saved = live?.id == track.id && track.id !in hidden
     val shown = live?.takeIf { it.id == track.id } ?: track
-    val still = LocalReduceMotion.current
+    val titleStyle = Slate.type.headline
+    val line = with(LocalDensity.current) { titleStyle.lineHeight.toDp() }
 
-    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            if (shown.localPath == null) {
-                Overline(if (saved && shown.downloadState != DownloadState.STREAMING) "Streaming · ${downloadStatusText(shown)}" else "Streaming", color = colors.accent)
-                Spacer(Modifier.height(4.dp))
-            }
+    Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp)) {
+        if (shown.localPath == null) {
             Text(
-                shown.title,
-                style = Slate.type.headline,
-                maxLines = if (compact) 1 else 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val channelId = shown.channelId
-            Text(
-                shown.channelName,
-                Modifier
-                    .clip(RoundedCornerShape(Radius.xs))
-                    .tappable(
-                        {
-                            if (channelId != null) {
-                                onCollapse()
-                                nav.openChannel(channelId)
-                            }
-                        },
-                        enabled = channelId != null,
-                        onClickLabel = "Open channel",
-                    )
-                    .padding(vertical = 4.dp),
-                style = Slate.type.body,
-                color = colors.textSecondary,
+                if (saved && shown.downloadState != DownloadState.STREAMING) "Streaming · ${downloadStatusText(shown)}" else "Streaming",
+                Modifier.padding(bottom = 2.dp),
+                style = Slate.type.small,
+                color = colors.accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(Modifier.width(10.dp))
-        if (saved) {
-            val pop = remember { Animatable(1f) }
-            val scope = rememberCoroutineScope()
-            CircleToggle(
-                shown.favorite,
-                if (shown.favorite) "Remove from favourites" else "Add to favourites",
-                {
-                    haptics.toggle(!shown.favorite)
-                    app.perform { library.setFavorite(shown.id, !shown.favorite) }
-                    if (!still) scope.launch {
-                        pop.snapTo(0.7f)
-                        pop.animateTo(1f, Motion.bouncy())
+        Row(verticalAlignment = Alignment.Top) {
+            Text(
+                shown.title,
+                Modifier.weight(1f),
+                style = titleStyle,
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.centredOnLine(line), contentAlignment = Alignment.Center) {
+                if (saved) {
+                    FavouriteToggle(shown.favorite) {
+                        haptics.toggle(!shown.favorite)
+                        app.perform { library.setFavorite(shown.id, !shown.favorite) }
                     }
-                },
-                Modifier.graphicsLayer {
-                    scaleX = pop.value
-                    scaleY = pop.value
-                },
-                diameter = 48.dp,
-                haptic = false,
-            ) { tint ->
-                Icon(
-                    if (shown.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    null,
-                    Modifier.size(23.dp),
-                    tint = tint,
-                )
+                } else {
+                    AddButton(false, { app.add(shown.asVideo()) }, Modifier.padding(2.dp))
+                }
             }
-        } else {
-            AddButton(false, { app.add(shown.asVideo()) })
+        }
+        val channelId = shown.channelId
+        Text(
+            shown.channelName,
+            Modifier
+                .padding(end = 48.dp)
+                .clip(RoundedCornerShape(Radius.xs))
+                .tappable(
+                    {
+                        if (channelId != null) {
+                            onCollapse()
+                            nav.openChannel(channelId)
+                        }
+                    },
+                    enabled = channelId != null,
+                    onClickLabel = "Open channel",
+                )
+                .padding(vertical = 3.dp),
+            style = Slate.type.body,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * The favourite heart. Off, it is just the outline glyph; on, a soft cookie blooms out of a circle behind it and
+ * turns a little as it settles, so the state reads from across the room without a box around it.
+ */
+@Composable
+private fun FavouriteToggle(favourite: Boolean, onToggle: () -> Unit) {
+    val colors = Slate.colors
+    val still = LocalReduceMotion.current
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val bloom = animateFloatAsState(if (favourite) 1f else 0f, if (still) snap() else Motion.springy(), label = "favBloom")
+    val press = animateFloatAsState(if (pressed && !still) 0.86f else 1f, if (pressed) Motion.press() else Motion.bouncy(), label = "favPress")
+    val pop = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    val tint by animateColorAsState(if (favourite) colors.accent else colors.textSecondary, label = "favTint")
+    val morph = remember { Morph(Shapes.Circle, Shapes.Cookie9) }
+    val path = remember { Path() }
+    Box(
+        Modifier
+            .size(MinTouch)
+            .clickable(source, indication = null, role = Role.Button) {
+                onToggle()
+                if (!still && !favourite) scope.launch {
+                    pop.snapTo(0.72f)
+                    pop.animateTo(1f, Motion.bouncy())
+                }
+            }
+            .semantics {
+                contentDescription = if (favourite) "Remove from favourites" else "Add to favourites"
+                stateDescription = if (favourite) "On" else "Off"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(44.dp)
+                .graphicsLayer {
+                    val s = press.value * pop.value
+                    scaleX = s
+                    scaleY = s
+                }
+                .drawBehind {
+                    val t = bloom.value.coerceIn(0f, 1f)
+                    if (t > 0.01f) {
+                        morphPath(morph, t, size, degrees = bloom.value * 36f, into = path)
+                        drawPath(path, colors.accent, alpha = t * 0.2f)
+                    }
+                }
+                .clip(CircleShape)
+                .indication(source, LocalIndication.current),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (favourite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, Modifier.size(24.dp), tint = tint)
         }
     }
 }
@@ -412,7 +495,8 @@ private fun SeekSection(clock: PlaybackClock) {
     val player = LocalDeps.current.player
     var scrub by remember { mutableStateOf<Float?>(null) }
     val duration by remember(clock) { derivedStateOf { clock.durationMs } }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+    // The times tuck up under the track rather than sitting a full touch target below it.
+    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
         SeekBar(
             fraction = { clock.fraction },
             buffered = { clock.bufferedFraction },
@@ -435,10 +519,32 @@ private fun SeekSection(clock: PlaybackClock) {
                 else "−" + formatMs(clock.durationMs - (scrub?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 32.dp)) {
             Text(elapsed, style = Slate.type.mono, color = if (scrub != null) Slate.colors.accent else Slate.colors.textSecondary)
             Spacer(Modifier.weight(1f))
-            Text(remaining, style = Slate.type.mono, color = Slate.colors.textSecondary)
+            Text(remaining, style = Slate.type.mono, color = Slate.colors.textTertiary)
+        }
+    }
+}
+
+private val ModeSlot = MinTouch
+private fun playSize(compact: Boolean) = if (compact) 64.dp else 80.dp
+
+/**
+ * The transport's five columns. The actions row beneath uses the same columns, so its outer pair sits under
+ * shuffle and repeat, the inner pair under the skips, and the play button has the space below it to itself.
+ */
+@Composable
+private fun TransportGrid(compact: Boolean, slot: @Composable (Int) -> Unit) {
+    val skip = CircleSize.L.diameter
+    val widths = listOf(ModeSlot, skip, playSize(compact), skip, ModeSlot)
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        widths.forEachIndexed { index, width ->
+            Box(Modifier.width(width), contentAlignment = Alignment.Center) { slot(index) }
         }
     }
 }
@@ -447,33 +553,31 @@ private fun SeekSection(clock: PlaybackClock) {
 private fun Transport(state: PlayerState, compact: Boolean) {
     val player = LocalDeps.current.player
     val haptics = rememberHaptics()
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ModeToggle(Icons.Rounded.Shuffle, "Shuffle", if (state.shuffle) "On" else "Off", state.shuffle) {
-            haptics.toggle(!state.shuffle)
-            player.setShuffle(!state.shuffle)
-        }
-        SkipButton(Icons.Rounded.SkipPrevious, "Previous", -1, player::previous)
-        PlayButton(state, if (compact) 64.dp else 78.dp) {
-            haptics.confirm()
-            player.playPause()
-        }
-        SkipButton(Icons.Rounded.SkipNext, "Next", 1, player::next)
-        ModeToggle(
-            if (state.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-            "Repeat",
-            when (state.repeat) {
-                RepeatMode.OFF -> "Off"
-                RepeatMode.ALL -> "All"
-                RepeatMode.ONE -> "One"
-            },
-            state.repeat != RepeatMode.OFF,
-        ) {
-            haptics.tick()
-            player.setRepeat(RepeatMode.entries[(state.repeat.ordinal + 1) % RepeatMode.entries.size])
+    TransportGrid(compact) { slot ->
+        when (slot) {
+            0 -> ModeToggle(Icons.Rounded.Shuffle, "Shuffle", if (state.shuffle) "On" else "Off", state.shuffle) {
+                haptics.toggle(!state.shuffle)
+                player.setShuffle(!state.shuffle)
+            }
+            1 -> SkipButton(Icons.Rounded.SkipPrevious, "Previous", -1, player::previous)
+            2 -> PlayButton(state.isPlaying || state.isBuffering, state.isBuffering, playSize(compact)) {
+                haptics.confirm()
+                player.playPause()
+            }
+            3 -> SkipButton(Icons.Rounded.SkipNext, "Next", 1, player::next)
+            else -> ModeToggle(
+                if (state.repeat == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                "Repeat",
+                when (state.repeat) {
+                    RepeatMode.OFF -> "Off"
+                    RepeatMode.ALL -> "All"
+                    RepeatMode.ONE -> "One"
+                },
+                state.repeat != RepeatMode.OFF,
+            ) {
+                haptics.tick()
+                player.setRepeat(RepeatMode.entries[(state.repeat.ordinal + 1) % RepeatMode.entries.size])
+            }
         }
     }
 }
@@ -506,24 +610,106 @@ private fun SkipButton(icon: ImageVector, description: String, direction: Int, o
     }
 }
 
+/**
+ * The squircle every secondary player control shares: just a glyph at rest, an accent glyph on an accent-wash
+ * squircle while switched on, and squeezed under the finger.
+ */
 @Composable
-private fun ModeToggle(icon: ImageVector, label: String, value: String, active: Boolean, onClick: () -> Unit) {
-    CircleButtonFrame(label, onClick, 44.dp, stateText = value, haptic = false) {
-        Icon(icon, null, Modifier.size(23.dp), tint = if (active) Slate.colors.accent else Slate.colors.textSecondary)
-        if (active) Box(Modifier.padding(top = 34.dp).size(4.dp).background(Slate.colors.accent, CircleShape))
+private fun WashedGlyph(
+    icon: ImageVector,
+    active: Boolean,
+    source: MutableInteractionSource,
+    size: Dp = 44.dp,
+    glyph: Dp = 22.dp,
+) {
+    val colors = Slate.colors
+    val fill by animateColorAsState(if (active) colors.accentWash else colors.accentWash.copy(alpha = 0f), label = "washFill")
+    val tint by animateColorAsState(if (active) colors.accent else colors.textSecondary, label = "washTint")
+    val shape = rememberMorphShape(source, pressedPercent = 26f, selected = active, selectedPercent = 34f)
+    Box(
+        Modifier
+            .size(size)
+            .pressScale(source, 0.9f)
+            .clip(shape)
+            .background(fill)
+            .indication(source, LocalIndication.current),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, Modifier.size(glyph), tint = tint)
     }
 }
 
 @Composable
-private fun PlayButton(state: PlayerState, size: Dp, onClick: () -> Unit) {
+private fun ModeToggle(icon: ImageVector, label: String, value: String, active: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(ModeSlot)
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                stateDescription = value
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        WashedGlyph(icon, active, source)
+    }
+}
+
+/**
+ * The one filled control. Round while paused and a soft square while playing, so the shape itself says which
+ * state it's in; pressing squeezes it tighter and it springs back. While audio loads, the glyph gives way to the
+ * shape-shifting loader.
+ */
+@Composable
+internal fun PlayButton(going: Boolean, buffering: Boolean, size: Dp, onClick: () -> Unit) {
     val colors = Slate.colors
-    val going = state.isPlaying || state.isBuffering
-    Box(Modifier.size(size + 12.dp), contentAlignment = Alignment.Center) {
-        if (state.isBuffering && !LocalReduceMotion.current) {
-            CircularProgressIndicator(Modifier.fillMaxSize(), color = colors.accent, strokeWidth = 2.dp)
-        }
-        CircleButtonFrame(if (going) "Pause" else "Play", onClick, size, style = CircleStyle.Filled, haptic = false) { tint ->
-            PlayPauseIcon(going, tint, size = 38.dp)
+    val still = LocalReduceMotion.current
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val target = when {
+        pressed && !still -> 22f
+        going -> 30f
+        else -> 50f
+    }
+    val corner = animateFloatAsState(
+        target,
+        when {
+            still -> snap()
+            pressed -> Motion.press()
+            else -> Motion.springy()
+        },
+        label = "playShape",
+    )
+    val squeeze = animateFloatAsState(if (pressed && !still) 0.92f else 1f, if (pressed) Motion.press() else Motion.bouncy(), label = "playPress")
+    val shape = RoundedCornerShape(size * (corner.value.coerceIn(0f, 50f) / 100f))
+    Box(
+        Modifier
+            .size(max(size, MinTouch))
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = if (going) "Pause" else "Play"
+                if (buffering) stateDescription = "Loading"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(size)
+                .graphicsLayer {
+                    scaleX = squeeze.value
+                    scaleY = squeeze.value
+                }
+                .clip(shape)
+                .background(colors.accent)
+                .indication(source, LocalIndication.current),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (buffering && !still) {
+                LoadingIndicator(size = size * 0.42f, color = colors.onAccent, description = null)
+            } else {
+                PlayPauseIcon(going, colors.onAccent, size = size * 0.47f)
+            }
         }
     }
 }
@@ -546,74 +732,104 @@ internal fun rememberRemaining(endsAt: Long?): String? {
 }
 
 @Composable
-private fun PlayerActions(state: PlayerState, overlay: PlayerOverlay, compact: Boolean, onOverlay: (PlayerOverlay) -> Unit) {
+private fun PlayerActions(
+    state: PlayerState,
+    overlay: PlayerOverlay,
+    compact: Boolean,
+    onOverlay: (PlayerOverlay) -> Unit,
+    inHeader: Boolean = false,
+) {
     val remaining = rememberRemaining(state.sleepTimerEndsAt)
     val sleep = when {
         remaining != null -> remaining
         state.sleepAtEndOfTrack -> "End of track"
         else -> null
     }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = if (compact) 0.dp else 24.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.Top,
-    ) {
-        val speed = formatSpeed(state.speed)
-        Action(
-            "Playback speed",
-            "Speed",
-            active = state.speed != 1f || overlay == PlayerOverlay.Speed,
-            stateText = speed,
-            compact = compact,
-            onClick = { onOverlay(PlayerOverlay.Speed) },
-        ) { tint -> Text(speed, style = Slate.type.mono, color = tint, maxLines = 1) }
-        Action(
-            "Sleep timer",
-            sleep ?: "Sleep",
-            active = sleep != null || overlay == PlayerOverlay.Sleep,
-            stateText = sleep ?: "Off",
-            compact = compact,
-            onClick = { onOverlay(PlayerOverlay.Sleep) },
-        ) { tint -> Icon(Icons.Rounded.Bedtime, null, Modifier.size(20.dp), tint = tint) }
-        Action(
-            "Lyrics",
-            "Lyrics",
-            active = overlay == PlayerOverlay.Lyrics,
-            stateText = null,
-            compact = compact,
-            onClick = { onOverlay(PlayerOverlay.Lyrics) },
-        ) { tint -> Icon(Icons.Rounded.Lyrics, null, Modifier.size(22.dp), tint = tint) }
-        Action(
-            "Queue",
-            "Queue",
-            active = overlay == PlayerOverlay.Queue,
-            stateText = plural(state.queue.size, "track"),
-            compact = compact,
-            onClick = { onOverlay(PlayerOverlay.Queue) },
-        ) { tint -> Icon(Icons.AutoMirrored.Rounded.QueueMusic, null, Modifier.size(22.dp), tint = tint) }
+    val speed = formatSpeed(state.speed)
+    val fast = state.speed != 1f
+    val labels = !compact && !inHeader
+    val actions: List<@Composable () -> Unit> = listOf(
+        {
+            Action(
+                Icons.Rounded.Speed, "Playback speed", if (fast) speed else "Speed",
+                active = fast || overlay == PlayerOverlay.Speed, stateText = speed, mono = fast, labelled = labels,
+            ) { onOverlay(PlayerOverlay.Speed) }
+        },
+        {
+            Action(
+                Icons.Rounded.Bedtime, "Sleep timer", sleep ?: "Sleep",
+                active = sleep != null || overlay == PlayerOverlay.Sleep, stateText = sleep ?: "Off",
+                mono = remaining != null, labelled = labels,
+            ) { onOverlay(PlayerOverlay.Sleep) }
+        },
+        {
+            Action(
+                Icons.Rounded.Lyrics, "Lyrics", "Lyrics",
+                active = overlay == PlayerOverlay.Lyrics, stateText = null, labelled = labels,
+            ) { onOverlay(PlayerOverlay.Lyrics) }
+        },
+        {
+            Action(
+                Icons.AutoMirrored.Rounded.QueueMusic, "Queue", "Queue",
+                active = overlay == PlayerOverlay.Queue, stateText = plural(state.queue.size, "track"), labelled = labels,
+            ) { onOverlay(PlayerOverlay.Queue) }
+        },
+    )
+    if (inHeader) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            actions.forEach { it() }
+        }
+    } else {
+        TransportGrid(compact) { slot ->
+            when (slot) {
+                0 -> actions[0]()
+                1 -> actions[1]()
+                3 -> actions[2]()
+                4 -> actions[3]()
+            }
+        }
     }
 }
 
-/** A round control with its name, or its current value, set small beneath. */
+private val ActionLabel = TextStyle(fontSize = 12.sp, lineHeight = 16.sp)
+
+/** A secondary control: its glyph, with its name or current value set small beneath. */
 @Composable
-private fun RowScope.Action(
+private fun Action(
+    icon: ImageVector,
     description: String,
     caption: String,
     active: Boolean,
     stateText: String?,
-    compact: Boolean,
+    labelled: Boolean,
+    mono: Boolean = false,
     onClick: () -> Unit,
-    content: @Composable (Color) -> Unit,
 ) {
     val colors = Slate.colors
-    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-        CircleButtonFrame(description, onClick, 44.dp, active = active, stateText = stateText, content = content)
-        if (!compact) {
+    val haptics = rememberHaptics()
+    val source = remember { MutableInteractionSource() }
+    val captionColor by animateColorAsState(if (active) colors.accent else colors.textTertiary, label = "actionCaption")
+    Column(
+        Modifier
+            .then(if (labelled) Modifier.requiredWidth(72.dp) else Modifier.size(MinTouch))
+            .clickable(source, indication = null, role = Role.Button) {
+                haptics.tick()
+                onClick()
+            }
+            .semantics {
+                contentDescription = description
+                if (stateText != null) stateDescription = stateText
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        WashedGlyph(icon, active, source, size = 40.dp, glyph = 21.dp)
+        if (labelled) {
             Text(
                 caption,
-                Modifier.clearAndSetSemantics { },
-                style = Slate.type.small,
-                color = if (active) colors.accent else colors.textSecondary,
+                Modifier.padding(top = 2.dp).clearAndSetSemantics { },
+                style = (if (mono) Slate.type.mono else Slate.type.small).merge(ActionLabel),
+                color = captionColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -31,7 +31,7 @@ val Geist = FontFamily(
     variable(R.font.geist, 800),
 )
 
-/** Geist Mono for durations, counters and small caps labels. */
+/** Geist Mono for durations, counters and other figures. */
 val GeistMono = FontFamily(
     variable(R.font.geist_mono, 400),
     variable(R.font.geist_mono, 500),
@@ -67,8 +67,11 @@ data class SlateType(
     val bodyStrong: TextStyle = sans(15, 20, 550, -0.01f),
     val small: TextStyle = sans(13, 18, 400),
     val button: TextStyle = sans(14, 18, 600, 0.005f),
-    /** Section labels. Always rendered upper-case. */
-    val overline: TextStyle = mono(11, 14, 500, 0.12f),
+    /**
+     * Small sentence-case labels: a line of metadata under a title, a caption beside a value. Sans, a touch
+     * heavier than [small] so it holds at a smaller size. Numbers that stand alone belong in [mono] instead.
+     */
+    val overline: TextStyle = sans(12, 16, 500, 0.005f),
     val mono: TextStyle = mono(12, 16, 400),
     val monoSmall: TextStyle = mono(10, 13, 500, 0.04f),
     val monoLarge: TextStyle = mono(44, 52, 400, -0.04f),

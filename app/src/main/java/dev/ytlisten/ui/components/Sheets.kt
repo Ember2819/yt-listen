@@ -337,7 +337,7 @@ fun PlaylistPickerSheet(tracks: List<Track>, onDismiss: () -> Unit, onDone: () -
             Hairline()
             val list = rememberLazyListState()
             LazyColumn(
-                Modifier.heightIn(max = 360.dp).ditherScrollEdges(list, top = 18.dp, bottom = 18.dp, color = Slate.colors.surface),
+                Modifier.heightIn(max = 360.dp).ditherScrollEdges(list, top = 28.dp, bottom = 28.dp, color = Slate.colors.surface),
                 list,
             ) {
                 items(playlists, key = { it.id }) { playlist ->
@@ -445,15 +445,16 @@ fun NameDialog(
 
 @Composable
 fun TrackDetailsDialog(track: Track, onDismiss: () -> Unit) {
+    // Figures and ids in mono; names and words in the text face.
     val rows = buildList {
-        add("Channel" to track.channelName)
-        add("Length" to formatDuration(track.durationSec))
-        add("Status" to downloadStatusText(track))
-        if (track.fileSizeBytes > 0) add("Size" to formatBytes(track.fileSizeBytes))
-        track.sourceUsed?.let { add("Source" to it) }
-        if (track.addedAt > 0) add("Added" to DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(track.addedAt)))
-        add("Plays" to track.playCount.toString())
-        add("Video id" to track.id)
+        add(Triple("Channel", track.channelName, false))
+        add(Triple("Length", formatDuration(track.durationSec), true))
+        add(Triple("Status", downloadStatusText(track), false))
+        if (track.fileSizeBytes > 0) add(Triple("Size", formatBytes(track.fileSizeBytes), true))
+        track.sourceUsed?.let { add(Triple("Source", it, false)) }
+        if (track.addedAt > 0) add(Triple("Added", DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(track.addedAt)), false))
+        add(Triple("Plays", track.playCount.toString(), true))
+        add(Triple("Video id", track.id, true))
     }
     SlateModal(
         onDismiss,
@@ -463,11 +464,16 @@ fun TrackDetailsDialog(track: Track, onDismiss: () -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(track.title, style = Slate.type.bodyStrong, color = Slate.colors.text)
             Spacer(Modifier.height(12.dp))
-            rows.forEach { (label, value) ->
+            rows.forEach { (label, value, figure) ->
                 Hairline()
-                Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Overline(label, Modifier.width(88.dp))
-                    Text(value, Modifier.weight(1f), style = Slate.type.mono, color = Slate.colors.text)
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                    Text(label, Modifier.width(88.dp).alignByBaseline(), style = Slate.type.small, color = Slate.colors.textTertiary)
+                    Text(
+                        value,
+                        Modifier.weight(1f).alignByBaseline(),
+                        style = if (figure) Slate.type.mono else Slate.type.small,
+                        color = Slate.colors.text,
+                    )
                 }
             }
         }

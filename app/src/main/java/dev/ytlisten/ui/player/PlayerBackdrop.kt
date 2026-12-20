@@ -1,15 +1,20 @@
 package dev.ytlisten.ui.player
 
+import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Shader
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -32,7 +37,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** A static, pre-blurred base and a separate spectrum layer. Neither needs a platform shader. */
+/**
+ * A static, pre-blurred base and a separate spectrum layer. Neither needs a platform shader. Over the blurred
+ * artwork, a scrim keeps the top bar and the controls legible, and one even wash of the artwork's tone ties the
+ * two together, so the controls sit in the same colour as the art rather than on a plain band of background.
+ */
 @Composable
 internal fun PlayerBackdrop(
     sample: ArtSample?,
@@ -43,6 +52,7 @@ internal fun PlayerBackdrop(
     val colors = Slate.colors
     val wallpaper = LocalWallpaper.current
     val tint = remember(sample, colors) { sample?.tone(colors) ?: colors.accent }
+    val wash by animateColorAsState(tint, tween(380), label = "albumTone")
     Box(modifier.fillMaxSize().background(colors.bg)) {
         if (wallpaper != null) {
             WallpaperBackground(wallpaper)
@@ -51,17 +61,20 @@ internal fun PlayerBackdrop(
                 if (art != null) {
                     Image(
                         remember(art) { art.bitmap.asImageBitmap() }, null, Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop, alpha = if (colors.isDark) 0.58f else 0.36f,
+                        contentScale = ContentScale.Crop, alpha = if (colors.isDark) 0.46f else 0.3f,
                     )
                 }
             }
         }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to colors.bg.copy(alpha = 0.46f),
-            0.35f to Color.Transparent,
-            0.70f to colors.bg.copy(alpha = 0.78f),
-            1f to colors.bg.copy(alpha = 0.96f),
+            0f to colors.bg.copy(alpha = 0.42f),
+            0.32f to Color.Transparent,
+            0.66f to colors.bg.copy(alpha = 0.6f),
+            1f to colors.bg.copy(alpha = 0.84f),
         )))
+        if (wallpaper == null) {
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(wash, alpha = if (colors.isDark) 0.075f else 0.06f) })
+        }
         Spectrum(levels, slot, tint)
     }
 }
@@ -69,8 +82,8 @@ internal fun PlayerBackdrop(
 /**
  * The live spectrum: a grid of pixel cells under the artwork, bass on the left, running the full width of the
  * artwork's side of the screen. Each column is a dim bar under a bright top cell, so the spectrum's outline reads
- * first; with dither accents on, bar tops dissolve into Bayer-scattered cells. A cap above each bar marks its recent
- * high and drops back under gravity.
+ * first, and its foot fades into the backdrop. With dither accents on, bar tops dissolve into Bayer-scattered cells.
+ * A cap above each bar marks its recent high and drops back under gravity.
  */
 @Composable
 private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
@@ -88,21 +101,24 @@ private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
         val gap = 1.5.dp.roundToPx().coerceAtLeast(1)
         // An end that stops short of the screen's edge (beside the controls, in landscape) tapers off.
         val taper = (SpectrumTaper.toPx() / (cell + gap)).roundToInt()
+        val baseline = slot.bottom + room * 0.88f
+        val height = room * 0.7f
         val grid = SpectrumGrid(
             left = left,
             width = right - left,
-            baseline = slot.bottom + room * 0.82f,
-            height = room * 0.64f,
+            baseline = baseline,
+            height = height,
             cell = cell,
             gap = gap,
             dissolve = if (dither > 0f) 1.5f + 1.5f * dither else 0f,
             taperStart = if (left > cell + gap) taper else 0,
             taperEnd = if (right < size.width - cell - gap) taper else 0,
         )
-        val bars = grid.paint(tint)
-        val heads = grid.paint(tint)
-        val caps = grid.paint(colors.text)
-        val floor = grid.paint(tint)
+        // Bars rise out of nothing: each column's foot fades into the backdrop, so the spectrum has no hard floor
+        // line above the title.
+        val bars = grid.paint(tint).footFade(tint, baseline, height)
+        val heads = grid.paint(tint).footFade(tint, baseline, height)
+        val caps = grid.paint(colors.text).footFade(colors.text, baseline, height)
         onDrawBehind {
             levels.frame // Invalidate only the drawing, never the player layout.
             val presence = (maxOf(levels.bands.max(), levels.peaks.max()) * 4f).coerceAtMost(1f)
@@ -111,16 +127,25 @@ private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
             bars.alpha = (0.5f * presence * 255).roundToInt()
             heads.alpha = (0.95f * presence * 255).roundToInt()
             caps.alpha = (0.62f * presence * 255).roundToInt()
-            floor.alpha = (0.2f * presence * 255).roundToInt()
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
-                native.drawPoints(grid.floor, 0, grid.floorCount, floor)
                 native.drawPoints(grid.bars, 0, grid.barCount, bars)
                 native.drawPoints(grid.heads, 0, grid.headCount, heads)
                 native.drawPoints(grid.caps, 0, grid.capCount, caps)
             }
         }
     })
+}
+
+/** Fades a paint out towards [baseline] over the lower part of the spectrum's [height]. */
+private fun Paint.footFade(color: Color, baseline: Float, height: Float): Paint = apply {
+    val solid = color.copy(alpha = 1f).toArgb()
+    val clear = color.copy(alpha = 0f).toArgb()
+    val half = color.copy(alpha = 0.3f).toArgb()
+    shader = LinearGradient(
+        0f, baseline, 0f, baseline - height * 0.66f,
+        intArrayOf(clear, half, solid), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
+    )
 }
 
 /** How far an end of the spectrum that stops short of the screen's edge takes to taper off. */
@@ -164,14 +189,11 @@ private class SpectrumGrid(
     /** Each column's highest lit cell. */
     val heads = FloatArray(columns * 2)
     val caps = FloatArray(columns * 2)
-    val floor = FloatArray(columns * 2)
     var barCount = 0
         private set
     var headCount = 0
         private set
     var capCount = 0
-        private set
-    var floorCount = 0
         private set
 
     fun paint(color: Color) = Paint().apply {
@@ -189,7 +211,6 @@ private class SpectrumGrid(
         barCount = 0
         headCount = 0
         capCount = 0
-        floorCount = 0
         for (c in 0 until columns) {
             val height = smooth(levels.bands, along[c]) * rows * reach[c]
             val peak = smooth(levels.peaks, along[c]) * rows * reach[c]
@@ -208,13 +229,7 @@ private class SpectrumGrid(
                     top = r
                 } else if (height - r < 0f) break
             }
-            if (top < 0) {
-                // The floor thins out through a taper too, rather than running on past the bars.
-                if (Bayer.threshold(c, 0) < reach[c]) {
-                    floor[floorCount++] = x(c)
-                    floor[floorCount++] = y(0)
-                }
-            } else {
+            if (top >= 0) {
                 // The column's last cell is its top: draw it bright instead.
                 barCount -= 2
                 heads[headCount++] = bars[barCount]

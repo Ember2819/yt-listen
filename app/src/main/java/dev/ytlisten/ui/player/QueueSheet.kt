@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,8 +50,6 @@ import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.Equalizer
-import dev.ytlisten.ui.components.Hairline
-import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SwipeToRemove
 import dev.ytlisten.ui.components.tappable
@@ -90,16 +91,17 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     SlateSheet(onDismiss) { _ ->
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f)) {
             val ahead = state.queue.drop(state.currentIndex.coerceAtLeast(0)).sumOf { it.durationSec.coerceAtLeast(0) }
-            SectionHeader("Queue", count = plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} ahead" else "")
-            Hairline()
+            PlayerSheetHeader("Queue", plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} ahead" else "")
             LazyColumn(
-                Modifier.weight(1f).fillMaxWidth().ditherScrollEdges(listState, top = 18.dp, bottom = 18.dp, color = colors.surface),
+                Modifier.weight(1f).fillMaxWidth().ditherScrollEdges(listState, top = 28.dp, bottom = 28.dp, color = colors.surface),
                 listState,
-                PaddingValues(vertical = 6.dp),
+                PaddingValues(top = 2.dp, bottom = 8.dp),
             ) {
                 itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
                     ReorderableItem(reorder, key = entry.key) { isDragging ->
                         val isCurrent = entry.key == currentKey
+                        // Tracks already played step back, so the eye lands on what's playing and what's next.
+                        val played = !isCurrent && state.currentIndex >= 0 && index < state.currentIndex
                         val lift by animateFloatAsState(if (isDragging) 1f else 0f, Motion.snappy(), label = "lift")
                         SwipeToRemove(
                             onRemove = { player.removeFromQueue(index) },
@@ -112,6 +114,9 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
+                                    .background(colors.surface)
+                                    .padding(horizontal = 8.dp)
+                                    .clip(RoundedCornerShape(Radius.m))
                                     .background(
                                         when {
                                             isDragging -> colors.high
@@ -121,38 +126,51 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                     )
                                     .tappable({ player.skipToQueueIndex(index) }, scale = 0.99f, onClickLabel = "Play")
                                     .semantics {
+                                        if (isCurrent) selected = true
                                         customActions = buildList {
                                             if (index > 0) add(CustomAccessibilityAction("Move up") { player.moveInQueue(index, index - 1); true })
                                             if (index < entries.lastIndex) add(CustomAccessibilityAction("Move down") { player.moveInQueue(index, index + 1); true })
                                         }
                                     }
-                                    .padding(start = 20.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                                    Artwork(entry.track.thumbnailUrl, Modifier.fillMaxSize())
-                                    if (isCurrent) {
-                                        Box(
-                                            Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.s)).background(colors.bg.copy(alpha = 0.72f)),
-                                            contentAlignment = Alignment.Center,
-                                        ) { Equalizer(state.isPlaying) }
+                                Row(
+                                    Modifier.weight(1f).graphicsLayer { alpha = if (played && !isDragging) 0.5f else 1f },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                                        Artwork(entry.track.thumbnailUrl, Modifier.fillMaxSize())
+                                        if (isCurrent) {
+                                            Box(
+                                                Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.s)).background(colors.bg.copy(alpha = 0.72f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) { Equalizer(state.isPlaying) }
+                                        }
                                     }
-                                }
-                                Spacer(Modifier.width(14.dp))
-                                Column(Modifier.weight(1f)) {
+                                    Spacer(Modifier.width(14.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            entry.track.title,
+                                            style = Slate.type.bodyStrong,
+                                            color = if (isCurrent) colors.accent else colors.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            entry.track.channelName,
+                                            style = Slate.type.small,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
                                     Text(
-                                        entry.track.title,
-                                        style = Slate.type.bodyStrong,
-                                        color = if (isCurrent) colors.accent else colors.text,
+                                        formatDuration(entry.track.durationSec),
+                                        style = Slate.type.mono,
+                                        color = if (isCurrent) colors.accent else colors.textTertiary,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        "${entry.track.channelName}  ·  ${formatDuration(entry.track.durationSec)}",
-                                        style = Slate.type.small,
-                                        color = colors.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                                 Box(
@@ -182,5 +200,25 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
             }
             Box(Modifier.navigationBarsPadding())
         }
+    }
+}
+
+/**
+ * The player sheets' header: a title with a quiet line of detail beneath it, and an optional action on the right.
+ * Sentence case and plain text, so the sheet's content leads rather than a badge.
+ */
+@Composable
+internal fun PlayerSheetHeader(title: String, detail: String?, action: (@Composable () -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 20.dp, end = 8.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, Modifier.semantics { heading() }, style = Slate.type.title, color = Slate.colors.text, maxLines = 1)
+            if (!detail.isNullOrEmpty()) {
+                Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        action?.invoke()
     }
 }

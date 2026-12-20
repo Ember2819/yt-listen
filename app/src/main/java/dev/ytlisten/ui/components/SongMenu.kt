@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -62,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.ui.dither.DitherEdge
 import dev.ytlisten.ui.dither.DitherTiles
@@ -299,7 +297,10 @@ private fun QuickAction(item: SongAction, modifier: Modifier = Modifier) {
     }
 }
 
-/** A rounded card of rows, divided by hairlines that start where the labels do. */
+/**
+ * A rounded group of rows, divided by hairlines that start where the labels do. Set off from the sheet by its
+ * fill alone: a raised step in the dark, a recessed one in the light, where white on near-white would vanish.
+ */
 @Composable
 private fun MenuGroup(items: List<SongAction>) {
     val colors = Slate.colors
@@ -309,8 +310,7 @@ private fun MenuGroup(items: List<SongAction>) {
             .padding(horizontal = 12.dp, vertical = 5.dp)
             .fillMaxWidth()
             .clip(shape)
-            .background(colors.raised)
-            .border(Dp.Hairline, colors.hairline, shape),
+            .background(if (colors.isDark) colors.raised else colors.bg),
     ) {
         items.forEachIndexed { index, item ->
             MenuRow(item)

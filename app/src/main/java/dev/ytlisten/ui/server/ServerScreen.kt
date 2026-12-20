@@ -253,8 +253,8 @@ private fun PlaylistsSection(model: ServerViewModel) {
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val length = if (playlist.durationSec > 0) "  ·  ${formatTotal(playlist.durationSec)}" else ""
-                        Text(plural(playlist.songCount, "song") + length, style = Slate.type.monoSmall, color = Slate.colors.textTertiary, maxLines = 1)
+                        val length = if (playlist.durationSec > 0) " · ${formatTotal(playlist.durationSec)}" else ""
+                        Text(plural(playlist.songCount, "song") + length, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1)
                     }
                 }
             }

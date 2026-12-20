@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -37,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -145,7 +145,7 @@ private fun FoundVideo(video: VideoItem, note: String?, close: (() -> Unit) -> U
         Text(video.title, style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
         Text(video.channelName, style = Slate.type.body, color = Slate.colors.textSecondary)
-        val meta = listOfNotNull(videoMeta(video).takeIf { it.isNotEmpty() }, note).joinToString("  \u00b7  ")
+        val meta = listOfNotNull(videoMeta(video).takeIf { it.isNotEmpty() }, note).joinToString(" \u00b7 ")
         if (meta.isNotEmpty()) Overline(meta, Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(18.dp))
         PillButton(
@@ -173,14 +173,23 @@ private fun FoundCollection(collection: LinkState.FoundCollection, close: (() ->
     val (name, items, note, youtubePlaylist) = collection
     var download by remember(collection) { mutableStateOf(!youtubePlaylist) }
     val tracks = remember(items) { items.map { it.asStreamTrack() } }
-    Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        PlaylistArt(tracks, Modifier.size(120.dp), Radius.l)
-        Spacer(Modifier.height(14.dp))
-        Text(name ?: "Shared playlist", style = Slate.type.headline, textAlign = TextAlign.Center)
-        val length = items.sumOf { it.durationSec.coerceAtLeast(0) }
-        Overline(plural(items.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "", Modifier.padding(top = 6.dp))
-        if (note != null) {
-            Text(note, Modifier.padding(top = 4.dp), style = Slate.type.monoSmall, color = Slate.colors.textTertiary, textAlign = TextAlign.Center)
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PlaylistArt(tracks, Modifier.size(96.dp), Radius.l)
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name ?: "Shared playlist", style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                val length = items.sumOf { it.durationSec.coerceAtLeast(0) }
+                Text(
+                    plural(items.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
+                    Modifier.padding(top = 4.dp),
+                    style = Slate.type.small,
+                    color = Slate.colors.textSecondary,
+                )
+                if (note != null) {
+                    Text(note, Modifier.padding(top = 4.dp), style = Slate.type.small, color = Slate.colors.textTertiary)
+                }
+            }
         }
         if (youtubePlaylist) {
             Row(
@@ -210,11 +219,22 @@ private fun FoundChannel(channel: ChannelItem, close: (() -> Unit) -> Unit) {
     val library = LocalDeps.current.library
     val channels by remember { library.channels() }.collectAsStateWithLifecycle(emptyList())
     val saved = channels.any { it.id == channel.id }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Avatar(channel.avatarUrl, Modifier.size(96.dp).border(Dp.Hairline, Slate.colors.hairlineStrong, CircleShape))
-        Spacer(Modifier.height(14.dp))
-        Text(channel.name, style = Slate.type.headline, textAlign = TextAlign.Center)
-        if (channel.subscriberCount >= 0) Overline("${formatCount(channel.subscriberCount)} subscribers", Modifier.padding(top = 6.dp))
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Avatar(channel.avatarUrl, Modifier.size(72.dp).border(Dp.Hairline, Slate.colors.hairlineStrong, CircleShape))
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(channel.name, style = Slate.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (channel.subscriberCount >= 0) {
+                    Text(
+                        "${formatCount(channel.subscriberCount)} subscribers",
+                        Modifier.padding(top = 4.dp),
+                        style = Slate.type.small,
+                        color = Slate.colors.textSecondary,
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(18.dp))
         PillButton("Open channel", { close { nav.openChannel(channel.id) } }, Modifier.fillMaxWidth())
         PillButton(

@@ -1,7 +1,6 @@
 package dev.ytlisten.ui.player
 
 import androidx.compose.animation.core.animate
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -29,7 +28,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -37,6 +45,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalDeps
@@ -47,11 +56,15 @@ import dev.ytlisten.ui.components.CircleSize
 import dev.ytlisten.ui.components.CircleStyle
 import dev.ytlisten.ui.components.PlayPauseIcon
 import dev.ytlisten.ui.components.tappable
-import dev.ytlisten.ui.dither.rememberProgressDots
+import dev.ytlisten.ui.dither.DitherEdge
+import dev.ytlisten.ui.dither.DitherTiles
+import dev.ytlisten.ui.dither.tileBrush
 import dev.ytlisten.ui.theme.LocalDitherAccents
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * The contents of the floating card. The host draws the card itself and the artwork; this row
@@ -113,14 +126,22 @@ internal fun MiniPlayer(
                     },
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(track.title, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Title, artist and progress stack to the artwork's height: the title's cap line meets its
+                // top, the progress line its bottom.
+                Text(
+                    track.title,
+                    style = Slate.type.bodyStrong.copy(fontSize = 14.5.sp, lineHeight = 18.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     if (state.isBuffering) "Buffering…" else track.channelName,
-                    style = Slate.type.small,
+                    style = Slate.type.small.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
                     color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                MiniProgress({ clock.fraction }, Modifier.padding(top = 7.dp, end = 4.dp))
             }
             Spacer(Modifier.width(6.dp))
             val going = state.isPlaying || state.isBuffering
@@ -138,12 +159,45 @@ internal fun MiniPlayer(
             }
             CircleIconButton(Icons.Rounded.SkipNext, "Next track", player::next, size = CircleSize.S, iconSize = 26.dp)
         }
-        val dither = LocalDitherAccents.current
-        val dots = if (dither > 0f) rememberProgressDots(colors.accent) else null
-        Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp).height(2.dp)) {
-            drawRect(colors.hairlineStrong)
-            if (dots != null) drawRect(dots, alpha = 0.4f * dither)
-            drawRect(colors.accent, size = Size(size.width * clock.fraction, size.height))
-        }
     }
+}
+
+/**
+ * A short track under the title and artist. The played part has a rounded head; with dither accents on,
+ * that head dissolves into the track instead.
+ */
+@Composable
+private fun MiniProgress(fraction: () -> Float, modifier: Modifier = Modifier) {
+    val colors = Slate.colors
+    val dither = LocalDitherAccents.current
+    Spacer(
+        modifier.fillMaxWidth().height(3.dp).drawWithCache {
+            val r = CornerRadius(size.height / 2f)
+            val track = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, r)) }
+            val cell = max(1, 1.dp.toPx().roundToInt())
+            val cells = max(2, (16.dp.toPx() / cell).roundToInt())
+            val length = (cells * cell).toFloat()
+            val head = if (dither > 0f) {
+                tileBrush(DitherTiles.ramp(colors.accent.toArgb(), cell, cells, DitherEdge.Left), x = TileMode.Clamp)
+            } else null
+            onDrawBehind {
+                drawPath(track, colors.hairlineStrong)
+                val end = size.width * fraction().coerceIn(0f, 1f)
+                if (end <= 0f) return@onDrawBehind
+                if (head == null) {
+                    drawRoundRect(colors.accent, size = Size(end.coerceAtLeast(size.height), size.height), cornerRadius = r)
+                    return@onDrawBehind
+                }
+                // Whole pixels, so the solid part and the dissolve meet without a seam.
+                val start = (end - minOf(length, end)).roundToInt().toFloat()
+                val tail = end - start
+                clipPath(track) {
+                    drawRect(colors.accent, size = Size(start, size.height))
+                    translate(left = start) {
+                        clipRect(right = tail) { drawRect(head, size = Size(length, size.height)) }
+                    }
+                }
+            }
+        },
+    )
 }

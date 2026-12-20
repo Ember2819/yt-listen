@@ -141,9 +141,6 @@ fun SeekBar(
                     val played = if (enabled) accent else colors.textTertiary
                     val radius = (5.5.dp + 3.dp * grow.value).toPx()
                     drawLine(colors.hairlineStrong, Offset(pad, mid), Offset(pad + span, mid), thickness, StrokeCap.Round)
-                    if (dots != null) {
-                        drawLine(dots, Offset(pad, mid), Offset(pad + span, mid), thickness, StrokeCap.Round, alpha = 0.22f * dither)
-                    }
                     val loaded = buffered().coerceIn(0f, 1f)
                     if (loaded > value) {
                         val end = pad + loaded * span

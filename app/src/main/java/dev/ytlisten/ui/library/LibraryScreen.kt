@@ -26,7 +26,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,6 +84,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Playlist
@@ -112,7 +112,6 @@ import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.NameDialog
-import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.PlaylistPickerSheet
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SegmentedTabs
@@ -129,7 +128,6 @@ import dev.ytlisten.ui.components.TrackRow
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
-import dev.ytlisten.ui.dither.ditherTexture
 import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Radius
@@ -169,11 +167,11 @@ fun LibraryScreen() {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             AnimatedContent(selecting, transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(90)) }, label = "header") { inSelection ->
-                Row(
-                    Modifier.fillMaxWidth().height(76.dp).padding(start = if (inSelection) 12.dp else 20.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (inSelection) {
+                if (inSelection) {
+                    Row(
+                        Modifier.fillMaxWidth().height(84.dp).padding(start = 12.dp, end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         CircleIconButton(Icons.Rounded.Close, "Clear selection", model::clearSelection)
                         Text(
                             "${model.selection.size} selected",
@@ -181,18 +179,23 @@ fun LibraryScreen() {
                             style = Slate.type.headline,
                         )
                         CircleIconButton(Icons.Rounded.DoneAll, "Select all", model::selectAll)
-                    } else {
-                        Column(Modifier.weight(1f)) {
-                            Text("Library", Modifier.semantics { heading() }, style = Slate.type.display)
-                            val total = tracks?.total.orEmpty()
-                            Overline(
-                                "${plural(total.size, "track")}  ·  ${formatBytes(storage)} on device",
-                                Modifier.padding(top = 2.dp),
-                            )
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth().height(84.dp).padding(start = 20.dp, end = 10.dp, top = 6.dp)) {
+                        // The server button sits on the title's line, not floating against the whole block.
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Library", Modifier.weight(1f).semantics { heading() }, style = Slate.type.display)
+                            if (server == ServerStatus.None) {
+                                CircleIconButton(Icons.Rounded.Dns, "Connect to Navidrome", nav::openServer, tint = Slate.colors.textSecondary)
+                            }
                         }
-                        if (server == ServerStatus.None) {
-                            CircleIconButton(Icons.Rounded.Dns, "Connect to Navidrome", nav::openServer, style = CircleStyle.Tonal)
-                        }
+                        val total = tracks?.total.orEmpty()
+                        Text(
+                            "${plural(total.size, "track")} · ${formatBytes(storage)} on device",
+                            style = Slate.type.small,
+                            color = Slate.colors.textSecondary,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -359,6 +362,7 @@ private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, sel
         item(key = "count") {
             SectionHeader(
                 sort.label,
+                Modifier.padding(top = 10.dp),
                 count = if (list.visible.size == list.total.size) list.total.size.toString() else "${list.visible.size}/${list.total.size}",
             )
         }
@@ -422,8 +426,8 @@ private fun SortButton(selected: SortOrder, onSelect: (SortOrder) -> Unit) {
             Icons.AutoMirrored.Rounded.Sort,
             "Sort: ${selected.label}",
             { open = true },
-            tint = Slate.colors.textSecondary,
-            style = CircleStyle.Outline,
+            // Tonal like the favourites toggle beside it, so the two read as one set of controls.
+            style = CircleStyle.Tonal,
         )
     }
 }
@@ -468,7 +472,7 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
                 ChannelRow(
                     channel.name,
                     channel.avatarUrl,
-                    if (channel.autoDownload) "AUTO-ADDS NEW UPLOADS" else "SAVED",
+                    if (channel.autoDownload) "Auto-adds new uploads" else "Saved",
                     onClick = { nav.openChannel(channel.id) },
                     modifier = Modifier.animateItem(),
                     onLongClick = { menu = channel },
@@ -545,7 +549,12 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val length = members.sumOf { it.durationSec.coerceAtLeast(0) }
-                        Overline(plural(members.size, "track") + if (length > 0) "  ·  ${formatTotal(length)}" else "")
+                        Text(
+                            plural(members.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
+                            style = Slate.type.small,
+                            color = Slate.colors.textSecondary,
+                            maxLines = 1,
+                        )
                     }
                     CircleIconButton(Icons.Rounded.MoreVert, "More options for ${playlist.name}", { menu = playlist }, tint = Slate.colors.textTertiary)
                 }
@@ -656,20 +665,25 @@ private fun StorageCard(bytes: Long, count: Int) {
             .fillMaxWidth()
             .clip(shape)
             .background(colors.surface)
-            .border(Dp.Hairline, colors.hairline, shape)
-            .padding(16.dp),
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .semantics(mergeDescendants = true) {},
     ) {
-        Overline("Storage used")
-        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.Bottom) {
-            Text(formatBytes(bytes), style = Slate.type.monoLarge.copy(fontSize = Slate.type.display.fontSize))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(formatBytes(bytes), style = Slate.type.monoLarge.copy(fontSize = 34.sp, lineHeight = 40.sp))
             Spacer(Modifier.weight(1f))
-            Text("${formatBytes(free)} free", Modifier.padding(bottom = 4.dp), style = Slate.type.mono, color = colors.textTertiary)
+            Text("${formatBytes(free)} free", Modifier.padding(bottom = 5.dp), style = Slate.type.mono, color = colors.textTertiary)
         }
+        Text("Storage used", style = Slate.type.small, color = colors.textSecondary)
         // Share of the space this app could ever use that it is using now.
         val share = if (bytes + free > 0) (bytes.toFloat() / (bytes + free)) else 0f
-        Box(Modifier.padding(top = 10.dp).fillMaxWidth().height(8.dp).clip(RoundedCornerShape(2.dp)).ditherTexture(colors.hairlineStrong, 0.5f)) {
-            if (bytes > 0) Box(Modifier.fillMaxWidth(share.coerceIn(0.012f, 1f)).height(8.dp).background(colors.accent))
+        Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(colors.hairline)) {
+            if (bytes > 0) Box(Modifier.fillMaxWidth(share.coerceIn(0.02f, 1f)).height(6.dp).clip(RoundedCornerShape(50)).background(colors.accent))
         }
-        Overline(plural(count, "track") + " available offline", Modifier.padding(top = 10.dp))
+        Text(
+            plural(count, "track") + " available offline",
+            Modifier.padding(top = 10.dp),
+            style = Slate.type.small,
+            color = colors.textTertiary,
+        )
     }
 }

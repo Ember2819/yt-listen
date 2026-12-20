@@ -52,7 +52,6 @@ import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.CircleSize
 import dev.ytlisten.ui.components.Equalizer
-import dev.ytlisten.ui.components.Overline
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SlateSheet
@@ -218,6 +217,8 @@ fun AlbumTile(album: ServerAlbum, onClick: () -> Unit, modifier: Modifier = Modi
         Spacer(Modifier.height(8.dp))
         Text(album.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val detail = if (showArtist) album.artist else album.year?.toString() ?: "${album.songCount} songs"
-        if (detail.isNotBlank()) Overline(detail, Modifier.padding(top = 2.dp))
+        if (detail.isNotBlank()) {
+            Text(detail, Modifier.padding(top = 2.dp), style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
