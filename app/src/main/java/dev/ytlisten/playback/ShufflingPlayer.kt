@@ -22,6 +22,8 @@ class ShufflingPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     }
 
     override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+        // Already on: the queue is shuffled, and doing it again would lose the original order.
+        if (shuffleModeEnabled == exo.shuffleModeEnabled) return
         if (shuffleModeEnabled) shuffleNow() else unshuffleNow()
         exo.shuffleModeEnabled = shuffleModeEnabled
     }

@@ -268,8 +268,11 @@ class FakeLibraryRepository(
     private fun editPlaylist(id: Long, change: (Playlist) -> Playlist) =
         playlistState.update { list -> list.map { if (it.id == id) change(it) else it } }
     override suspend fun renamePlaylist(id: Long, name: String) = editPlaylist(id) { it.copy(name = name) }
-    override suspend fun addToPlaylist(playlistId: Long, trackId: String) =
-        editPlaylist(playlistId) { it.copy(trackIds = (it.trackIds - trackId) + trackId) }
+    override suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int?) = editPlaylist(playlistId) {
+        val others = it.trackIds - trackId
+        val at = (index ?: others.size).coerceIn(0, others.size)
+        it.copy(trackIds = others.take(at) + trackId + others.drop(at))
+    }
     override suspend fun removeFromPlaylist(playlistId: Long, trackId: String) =
         editPlaylist(playlistId) { it.copy(trackIds = it.trackIds - trackId) }
 

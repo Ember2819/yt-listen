@@ -112,6 +112,11 @@ class ServerViewModel(private val deps: UiDeps, private val app: AppViewModel) :
                 val server = (s as? ServerStatus.Connected)?.server
                 if (server != null && server != shownFor) {
                     shownFor = server
+                    // Whatever another server listed isn't here.
+                    artistsJob?.cancel()
+                    artists = Load.Loading
+                    playlistsJob?.cancel()
+                    playlists = Load.Loading
                     refresh()
                 }
             }

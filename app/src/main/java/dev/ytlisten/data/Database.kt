@@ -335,6 +335,19 @@ interface PlaylistDao {
     suspend fun append(playlistId: Long, trackId: String) {
         insertRef(PlaylistTrackRef(playlistId, trackId, maxPosition(playlistId) + 1))
     }
+
+    @Query("DELETE FROM playlist_tracks WHERE playlistId = :id")
+    suspend fun clearRefs(id: Long)
+
+    /** Puts a track at [index] in the playlist's order. Does nothing if it's already a member. */
+    @Transaction
+    suspend fun insertAt(playlistId: Long, trackId: String, index: Int) {
+        val ids = trackIds(playlistId).toMutableList()
+        if (trackId in ids) return
+        ids.add(index.coerceIn(0, ids.size), trackId)
+        clearRefs(playlistId)
+        insertRefs(ids.mapIndexed { i, id -> PlaylistTrackRef(playlistId, id, i) })
+    }
 }
 
 @Dao

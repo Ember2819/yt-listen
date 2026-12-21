@@ -51,6 +51,7 @@ object Chain {
                 return r to b
             } catch (e: TimeoutCancellationException) {
                 failures += b.name to e
+                currentCoroutineContext().ensureActive() // a caller's own timeout isn't this backend's failure
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -88,7 +89,9 @@ class StreamResolver(
     private val soundCloud: SoundCloudBackend = SoundCloudBackend(),
     private val navidrome: NavidromeBackend? = null,
 ) {
-    private val cache = ConcurrentHashMap<String, ResolvedStream>()
+    private class Cached(val stream: ResolvedStream, val quality: AudioQuality)
+
+    private val cache = ConcurrentHashMap<String, Cached>()
 
     suspend fun resolve(
         videoId: String,
@@ -99,7 +102,7 @@ class StreamResolver(
         val s = settings.settings.first()
         val q = quality ?: s.audioQuality
         if (useCache) {
-            cache[videoId]?.let { c ->
+            cache[videoId]?.takeIf { it.quality == q }?.stream?.let { c ->
                 if (c.backend !in exclude && c.expiresAt > System.currentTimeMillis()) return c
             }
         }
@@ -118,7 +121,7 @@ class StreamResolver(
                 else -> 40_000L // instance rotation tries several instances
             }
         }) { it.resolve(videoId, q) }
-        cache[videoId] = stream
+        cache[videoId] = Cached(stream, q)
         return stream
     }
 

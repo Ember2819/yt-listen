@@ -244,7 +244,8 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     override fun next() = exec { it.seekToNext() }
     override fun previous() = exec { it.seekToPrevious() }
     override fun seekTo(positionMs: Long) = exec {
-        it.seekTo(positionMs.coerceAtLeast(0))
+        // Naming the item makes this work before it has loaded too (a restored queue, say), when a plain seek is ignored.
+        it.seekTo(it.currentMediaItemIndex, positionMs.coerceAtLeast(0))
         publish()
     }
 

@@ -40,8 +40,11 @@ class PlaylistViewModel(
     fun remove(trackId: String) = app.perform("Couldn't remove that track") { deps.library.removeFromPlaylist(id, trackId) }
 
     fun removeWithUndo(track: Track) = app.perform("Couldn't remove that track") {
+        val index = state.value?.playlist?.trackIds?.indexOf(track.id)?.takeIf { it >= 0 }
         deps.library.removeFromPlaylist(id, track.id)
-        app.message("Removed from playlist", "Undo", 4500) { add(track.id) }
+        app.message("Removed from playlist", "Undo", 4500) {
+            app.perform("Couldn't add that track") { deps.library.addToPlaylist(id, track.id, index) }
+        }
     }
 
     fun rename(name: String) = app.perform("Couldn't rename the playlist") { deps.library.renamePlaylist(id, name) }

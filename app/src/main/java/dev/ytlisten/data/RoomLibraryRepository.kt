@@ -181,6 +181,8 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     override suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean) {
         val existing = channels.get(channel.id)
+        // Uploads from before auto-add was turned on (or back on) aren't wanted, so start from a fresh baseline.
+        val lastSeen = existing?.lastSeenVideoId?.takeIf { existing.autoDownload || !autoDownload }
         channels.upsert(
             ChannelEntity(
                 id = channel.id,
@@ -188,11 +190,11 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                 avatarUrl = channel.avatarUrl ?: existing?.avatarUrl,
                 addedAt = existing?.addedAt ?: System.currentTimeMillis(),
                 autoDownload = autoDownload,
-                lastSeenVideoId = existing?.lastSeenVideoId,
+                lastSeenVideoId = lastSeen,
                 lastRefreshedAt = existing?.lastRefreshedAt ?: 0,
             ),
         )
-        if (autoDownload && existing?.lastSeenVideoId == null) markBaseline(channel.id)
+        if (autoDownload && lastSeen == null) markBaseline(channel.id)
     }
 
     /** Remember the newest current upload so only uploads *after* subscribing get auto-added. */
@@ -210,8 +212,13 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     override suspend fun removeChannel(id: String) = channels.delete(id)
 
     override suspend fun setChannelAutoDownload(id: String, enabled: Boolean) {
+        val before = channels.get(id) ?: return
+        val fresh = enabled && (!before.autoDownload || before.lastSeenVideoId == null)
+        // Forget the old baseline first: if the new one can't be fetched now, the next check sets it instead of
+        // adding everything uploaded while this was off.
+        if (fresh) channels.setLastSeen(id, null, before.lastRefreshedAt)
         channels.setAutoDownload(id, enabled)
-        if (enabled && channels.get(id)?.lastSeenVideoId == null) markBaseline(id)
+        if (fresh) markBaseline(id)
     }
 
     override suspend fun refreshChannels(): Int {
@@ -256,9 +263,9 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         name.trim().takeIf { it.isNotEmpty() }?.let { playlists.rename(id, it) }
     }
 
-    override suspend fun addToPlaylist(playlistId: Long, trackId: String) {
+    override suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int?) {
         if (tracks.get(trackId) == null) return
-        playlists.append(playlistId, trackId)
+        if (index == null) playlists.append(playlistId, trackId) else playlists.insertAt(playlistId, trackId, index)
     }
 
     override suspend fun removeFromPlaylist(playlistId: Long, trackId: String) = playlists.deleteRef(playlistId, trackId)

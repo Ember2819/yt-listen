@@ -64,7 +64,8 @@ interface LibraryRepository {
     suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long
     suspend fun deletePlaylist(id: Long)
     suspend fun renamePlaylist(id: Long, name: String)
-    suspend fun addToPlaylist(playlistId: Long, trackId: String)
+    /** Adds at [index] in the playlist's order, or at the end when null. */
+    suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int? = null)
     suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
 
     suspend fun addRecentSearch(query: String)
