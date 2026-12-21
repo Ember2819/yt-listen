@@ -51,7 +51,9 @@ final class WallpaperTests: XCTestCase {
         s.wallpaperBlur = 0.37
         s.visualizerEnabled = false
         XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(s)), s)
-        XCTAssertEqual(ColorPalette.allCases.count, 9)
+        XCTAssertEqual(ColorPalette.allCases.count, 15)
+        XCTAssertEqual(ColorPalette.allCases.filter(\.isBright).count, 9)
+        XCTAssertEqual(ColorPalette(rawValue: "BUBBLEGUM"), .bubblegum)
         XCTAssertEqual(ColorPalette.cobalt.label, "Cobalt")
         XCTAssertEqual(WallpaperStyle.allCases.filter(\.isPreset), [.eclipse, .dunes, .tide, .prism])
     }
