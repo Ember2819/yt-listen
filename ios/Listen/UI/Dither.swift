@@ -284,7 +284,7 @@ enum Backdrop {
             // A soft glow behind the artwork, stronger on one side. It rises in from nothing below the top bar,
             // thins out towards both sides and is gone by ~70% of the height, so no edge of it stops on a line.
             let fall = max(0, 1 - fy / 0.72)
-            let rise = min(1, max(0, (fy - 0.07) / 0.16))
+            let rise = min(1, max(0, (fy - 0.11) / 0.14))
             let edge = min(1, min(fx, 1 - fx) / 0.14)
             let side = 0.6 + 0.4 * sin(fx * .pi * 1.3 + 0.4)
             let d = fall * fall * rise * edge * side * intensity
