@@ -2,6 +2,7 @@ package dev.ytlisten.extract
 
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ChannelDetails
+import dev.ytlisten.core.Chapter
 import dev.ytlisten.core.Page
 import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
@@ -59,6 +60,7 @@ data class ResolvedStream(
     val isHls: Boolean = false,
     /** How long [url] works for, when the backend knows better than [expiresAt]'s guess. */
     val lifetimeMs: Long? = null,
+    val chapters: List<Chapter> = emptyList(),
 ) {
     /** googlevideo URLs carry an `expire` epoch-seconds param; otherwise assume ~5h. */
     val expiresAt: Long

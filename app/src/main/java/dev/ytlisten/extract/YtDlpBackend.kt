@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import dev.ytlisten.core.Chapter
+import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.AudioQuality
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +115,14 @@ class YtDlpBackend(private val context: Context) : StreamBackend {
             channelId = o.str("channel_id"),
             durationSec = o.long("duration") ?: -1,
             thumbnailUrl = o.str("thumbnail"),
+            chapters = Chapters.of(
+                o.arrAt("chapters").orEmpty().mapNotNull { it.obj() }.mapNotNull { c ->
+                    // Seconds, usually as a decimal ("90.0").
+                    c.str("start_time")?.toDoubleOrNull()?.let { Chapter((it * 1000).toLong(), c.str("title").orEmpty()) }
+                },
+                o.str("description"),
+                o.long("duration") ?: -1,
+            ),
         )
     }
 

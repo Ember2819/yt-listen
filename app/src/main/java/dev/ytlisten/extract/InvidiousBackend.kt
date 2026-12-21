@@ -1,6 +1,7 @@
 package dev.ytlisten.extract
 
 import android.content.Context
+import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.ChannelItem
@@ -227,6 +228,7 @@ class InvidiousBackend(context: Context) : SearchBackend, ChannelBackend, Stream
             channelId = o.str("authorId"),
             durationSec = o.long("lengthSeconds") ?: -1,
             thumbnailUrl = YouTubeLinks.videoThumbnail(videoId, "hqdefault"),
+            chapters = Chapters.of(emptyList(), o.str("description"), o.long("lengthSeconds") ?: -1),
         )
     }
 }

@@ -21,6 +21,7 @@
 - Search YouTube videos and channels, and follow channels in your library
 - Import public or unlisted YouTube and YouTube Music playlists from **Library → Playlists → Import link** or share a link to Listen. Preview the track count and choose whether to download the audio. New tracks stream by default
 - Open **Now playing → Lyrics** for free synced or plain lyrics. Tap a timed line to seek. Listen looks up the song on LRCLIB when you open the view. Songs on your Navidrome server use only that server
+- Jump around long mixes and podcasts by chapter. **Now playing** parts the seek bar where chapters start and names the one playing. Tap the name to see them all. They come from YouTube’s own chapters or a tracklist with times in the description, and downloads keep them offline
 - Add the resizable **Listen** player widget from your Android launcher for artwork and playback controls
 - Ask Android Auto to play a saved song, artist or playlist by name. A general play request resumes your queue
 - Use **Settings → Library backup** to export a compressed `.listen` file or merge one into your library. It includes tracks, favourites, ordered playlists, saved channels and per-track play history. Audio and sign-in details stay on the device. Server songs require the original Navidrome server

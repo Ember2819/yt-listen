@@ -31,6 +31,11 @@ fun interface LyricsRepository {
     suspend fun lookup(track: Track): Lyrics?
 }
 
+fun interface ChaptersRepository {
+    /** [track]'s chapters, in order; empty while they aren't known and when it has none. */
+    fun chapters(track: Track): Flow<List<Chapter>>
+}
+
 /** Local library (Room-backed). Adding a video enqueues its audio download automatically. */
 interface LibraryRepository {
     fun tracks(sort: SortOrder = SortOrder.RECENTLY_ADDED): Flow<List<Track>>

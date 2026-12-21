@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.core.Chapter
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalDeps
@@ -69,9 +72,19 @@ val MiniPlayerHeight = 64.dp
 private val MiniArtSize = 44.dp
 private val MiniArtStart = 10.dp
 
-internal enum class PlayerOverlay { None, Queue, Sleep, Speed, Lyrics, Menu }
+internal enum class PlayerOverlay { None, Queue, Sleep, Speed, Lyrics, Chapters, Menu }
 
 private data class ArtKey(val id: String, val url: String?)
+
+/** [track]'s chapters, starting from none for each track. */
+@Composable
+private fun rememberChapters(track: Track): List<Chapter> {
+    val repository = LocalDeps.current.chapters
+    return key(track.id) {
+        val chapters by remember(repository) { repository.chapters(track) }.collectAsStateWithLifecycle(emptyList())
+        chapters
+    }
+}
 
 /** Player state without the fields that tick. */
 @Composable
@@ -132,6 +145,7 @@ fun PlayerHost(
     val player = LocalDeps.current.player
     val clock = rememberPlaybackClock(player)
     val colors = Slate.colors
+    val chapters = rememberChapters(track)
     var overlay by rememberSaveable { mutableStateOf(PlayerOverlay.None) }
 
     val showFull by remember(sheet) { derivedStateOf { sheet.progress > 0.001f } }
@@ -257,6 +271,7 @@ fun PlayerHost(
                     state = state,
                     track = track,
                     clock = clock,
+                    chapters = chapters,
                     swipe = swipe,
                     onSlot = { if (it.width > 0f && it != measured) measured = it },
                     onCollapse = sheet::collapse,
@@ -291,6 +306,10 @@ fun PlayerHost(
         PlayerOverlay.Sleep -> SleepTimerSheet(state) { overlay = PlayerOverlay.None }
         PlayerOverlay.Speed -> SpeedSheet(state) { overlay = PlayerOverlay.None }
         PlayerOverlay.Lyrics -> LyricsSheet(track, clock, state.isPlaying || state.isBuffering) { overlay = PlayerOverlay.None }
+        PlayerOverlay.Chapters ->
+            if (chapters.isNotEmpty()) ChaptersSheet(chapters, clock, state.isPlaying) { overlay = PlayerOverlay.None }
+            // On to a track without any.
+            else LaunchedEffect(Unit) { overlay = PlayerOverlay.None }
         PlayerOverlay.Menu -> TrackActionsSheet(track, onDismiss = { overlay = PlayerOverlay.None }, showQueueActions = false)
     }
 }

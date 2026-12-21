@@ -184,6 +184,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             return
         }
         dao.markDone(id, dest.absolutePath, dest.length(), stream.source, stream.mimeType)
+        if (stream.chapters.isNotEmpty()) engine.chapters.save(id, stream.chapters)
     }
 
     private fun kotlinx.coroutines.CoroutineScope.launchThumb(id: String, url: String?) = launchIO {

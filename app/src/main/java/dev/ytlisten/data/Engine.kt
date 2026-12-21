@@ -41,7 +41,8 @@ class Engine private constructor(context: Context) {
     val navidromeBackend: NavidromeBackend by lazy { NavidromeBackend(navidromeStore) }
     val navidrome: SubsonicNavidromeRepository by lazy { SubsonicNavidromeRepository(navidromeStore) }
     val lyrics by lazy { FreeLyricsRepository(navidromeStore) }
-    val resolver: StreamResolver by lazy { StreamResolver(settings, newPipe, piped, invidious, ytDlp, navidrome = navidromeBackend) }
+    val resolver: StreamResolver by lazy { StreamResolver(settings, newPipe, piped, invidious, ytDlp, navidrome = navidromeBackend, onChapters = chapters::remember) }
+    val chapters: ChapterStore by lazy { ChapterStore(storage::chaptersFile) { id -> resolver.resolve(id, lastResort = false).chapters } }
     val search: ChainSearchRepository by lazy { ChainSearchRepository(newPipe, piped, invidious, resolver) }
 
     val downloads: DownloadScheduler by lazy { DownloadScheduler(app, settings) }
@@ -63,6 +64,7 @@ class Storage(context: Context) {
     val thumbDir: File = File(context.filesDir, "thumbs")
 
     fun audioFile(id: String, ext: String) = File(audioDir, "$id.$ext")
+    fun chaptersFile(id: String) = File(File(audioDir.parentFile, "chapters"), "$id.json")
     fun partFile(id: String) = File(audioDir, "$id.part")
     fun partMetaFile(id: String) = File(audioDir, "$id.part.json")
     fun thumbFile(id: String) = File(thumbDir, "$id.jpg")
@@ -72,6 +74,7 @@ class Storage(context: Context) {
     fun deleteAll(id: String) {
         audioDir.listFiles { f -> f.name.startsWith("$id.") }?.forEach { it.delete() }
         deletePartial(id)
+        chaptersFile(id).delete()
         thumbFile(id).delete()
         squareThumbFile(id).delete()
     }
@@ -80,6 +83,7 @@ class Storage(context: Context) {
     fun deleteAudio(id: String) {
         audioDir.listFiles { f -> f.name.startsWith("$id.") }?.forEach { it.delete() }
         deletePartial(id)
+        chaptersFile(id).delete()
     }
 
     fun deletePartial(id: String) {

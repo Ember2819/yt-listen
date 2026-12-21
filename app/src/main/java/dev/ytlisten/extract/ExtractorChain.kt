@@ -3,6 +3,7 @@ package dev.ytlisten.extract
 import android.util.Log
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ChannelDetails
+import dev.ytlisten.core.Chapter
 import dev.ytlisten.core.Page
 import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
@@ -50,8 +51,8 @@ object Chain {
                 if (failures.isNotEmpty()) Log.i(TAG, "$what succeeded with ${b.name} after: ${summary(failures)}")
                 return r to b
             } catch (e: TimeoutCancellationException) {
-                failures += b.name to e
                 currentCoroutineContext().ensureActive() // a caller's own timeout isn't this backend's failure
+                failures += b.name to e
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -88,6 +89,8 @@ class StreamResolver(
     val ytDlp: YtDlpBackend,
     private val soundCloud: SoundCloudBackend = SoundCloudBackend(),
     private val navidrome: NavidromeBackend? = null,
+    /** Told the chapters of every stream resolved, none included. */
+    private val onChapters: (id: String, chapters: List<Chapter>) -> Unit = { _, _ -> },
 ) {
     private class Cached(val stream: ResolvedStream, val quality: AudioQuality)
 
@@ -98,6 +101,8 @@ class StreamResolver(
         exclude: Set<String> = emptySet(),
         useCache: Boolean = true,
         quality: AudioQuality? = null,
+        /** Whether to fall back on yt-dlp, which is slow and heavy, when nothing else works. */
+        lastResort: Boolean = true,
     ): ResolvedStream {
         val s = settings.settings.first()
         val q = quality ?: s.audioQuality
@@ -112,7 +117,7 @@ class StreamResolver(
         else if (NavidromeId.isSong(videoId)) listOfNotNull(navidrome)
         else buildList<StreamBackend> {
             add(newPipe); add(piped); add(invidious)
-            if (s.enableYtDlpFallback) add(ytDlp)
+            if (lastResort && s.enableYtDlpFallback) add(ytDlp)
         }.filter { it.name !in exclude }
         val (stream, _) = Chain.firstSuccess("resolve $videoId", backends, timeoutMs = {
             when (it) {
@@ -122,6 +127,7 @@ class StreamResolver(
             }
         }) { it.resolve(videoId, q) }
         cache[videoId] = Cached(stream, q)
+        onChapters(videoId, stream.chapters)
         return stream
     }
 

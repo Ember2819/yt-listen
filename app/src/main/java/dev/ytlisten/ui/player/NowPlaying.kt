@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -100,6 +101,8 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.graphics.shapes.Morph
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.core.Chapter
+import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
@@ -158,6 +161,7 @@ internal fun NowPlaying(
     state: PlayerState,
     track: Track,
     clock: PlaybackClock,
+    chapters: List<Chapter>,
     swipe: ArtSwipe,
     onSlot: (Rect) -> Unit,
     onCollapse: () -> Unit,
@@ -183,7 +187,7 @@ internal fun NowPlaying(
             val controls: @Composable ColumnScope.() -> Unit = {
                 TitleBlock(track, compact, onCollapse)
                 Spacer(Modifier.height(if (compact) 2.dp else 12.dp))
-                SeekSection(clock)
+                SeekSection(clock, chapters) { onOverlay(PlayerOverlay.Chapters) }
                 Spacer(Modifier.height(if (compact) 0.dp else 6.dp))
                 Transport(state, compact)
                 if (!actionsInHeader) {
@@ -547,10 +551,15 @@ private fun FavouriteToggle(favourite: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun SeekSection(clock: PlaybackClock) {
+private fun SeekSection(clock: PlaybackClock, chapters: List<Chapter>, onChapters: () -> Unit) {
     val player = LocalDeps.current.player
+    val haptics = rememberHaptics()
     var scrub by remember { mutableStateOf<Float?>(null) }
     val duration by remember(clock) { derivedStateOf { clock.durationMs } }
+    val marks = remember(chapters, duration) {
+        if (duration > 0) chapters.map { it.startMs.toFloat() / duration } else emptyList()
+    }
+    fun chapterAt(fraction: Float) = Chapters.indexAt(chapters, (fraction * clock.durationMs).toLong())
     // The times tuck up under the track rather than sitting a full touch target below it.
     Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
         SeekBar(
@@ -561,10 +570,15 @@ private fun SeekSection(clock: PlaybackClock) {
                 player.seekTo(target)
                 clock.positionMs = target
             },
-            onScrub = { scrub = it },
+            onScrub = {
+                val before = scrub
+                if (it != null && before != null && chapterAt(it) != chapterAt(before)) haptics.tick()
+                scrub = it
+            },
             description = "Playback position",
             enabled = duration > 0,
             dither = LocalDitherAccents.current,
+            marks = marks,
         )
         val elapsed by remember(clock) {
             derivedStateOf { formatMs(scrub?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs) }
@@ -575,11 +589,43 @@ private fun SeekSection(clock: PlaybackClock) {
                 else "−" + formatMs(clock.durationMs - (scrub?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 32.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 32.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(elapsed, style = Slate.type.mono, color = if (scrub != null) Slate.colors.accent else Slate.colors.textSecondary)
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                if (chapters.isNotEmpty()) {
+                    // Follows the finger during a scrub, so a chapter can be found by dragging.
+                    val index by remember(clock, chapters) {
+                        derivedStateOf { scrub?.let(::chapterAt) ?: Chapters.indexAt(chapters, clock.positionMs) }
+                    }
+                    ChapterButton(chapters.getOrNull(index)?.title, scrub != null, onChapters)
+                }
+            }
             Text(remaining, style = Slate.type.mono, color = Slate.colors.textTertiary)
         }
+    }
+}
+
+/** The chapter playing now, between the two times. Opens the list of them all. */
+@Composable
+private fun ChapterButton(title: String?, scrubbing: Boolean, onClick: () -> Unit) {
+    val colors = Slate.colors
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(Radius.s))
+            .tappable(onClick, onClickLabel = "Show chapters", role = Role.Button)
+            .semantics(mergeDescendants = true) { contentDescription = if (title != null) "Chapter: $title" else "Chapters" }
+            .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title ?: "Chapters",
+            Modifier.weight(1f, fill = false).clearAndSetSemantics { },
+            style = Slate.type.small,
+            color = if (scrubbing) colors.accent else colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(Icons.Rounded.ChevronRight, null, Modifier.size(16.dp), tint = colors.textTertiary)
     }
 }
 

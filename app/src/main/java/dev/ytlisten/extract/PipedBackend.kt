@@ -1,6 +1,8 @@
 package dev.ytlisten.extract
 
 import android.content.Context
+import dev.ytlisten.core.Chapter
+import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.ChannelItem
@@ -220,6 +222,11 @@ class PipedBackend(context: Context, private val settings: SettingsRepository) :
             channelId = o.str("uploaderUrl")?.substringAfterLast('/')?.takeIf { YouTubeLinks.isChannelId(it) },
             durationSec = o.long("duration") ?: -1,
             thumbnailUrl = o.str("thumbnailUrl"),
+            chapters = Chapters.of(
+                o.arrAt("chapters").orEmpty().mapNotNull { it.obj() }.mapNotNull { c -> c.long("start")?.let { Chapter(it * 1000, c.str("title").orEmpty()) } },
+                o.str("description"),
+                o.long("duration") ?: -1,
+            ),
         )
     }
 }
