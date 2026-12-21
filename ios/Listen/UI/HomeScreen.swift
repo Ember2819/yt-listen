@@ -67,7 +67,7 @@ struct HomeScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     OffsetReader(space: "home").id("top")
                     PullToRefresh(offset: offset, refreshing: refreshing)
-                    header(trackCount: feed?.trackCount ?? 0)
+                    header()
                     if let feed = feed {
                         if empty {
                             EmptyState(title: "Find your first track",
@@ -75,8 +75,9 @@ struct HomeScreen: View {
                                        seed: "home", action: "Search YouTube") { router.select(.search) }
                                 .padding(.top, 40)
                             if server.connected {
-                                PillButton("Browse Navidrome", sym: .server, style: .secondary) { router.select(.server) }
-                                    .expanded().padding(.horizontal, 24).padding(.top, 12)
+                                // The quieter alternative to the primary action, right beneath it.
+                                PillButton("Browse Navidrome", sym: .server, style: .ghost) { router.select(.server) }
+                                    .frame(maxWidth: .infinity).padding(.top, 4)
                             }
                         } else {
                             FilterRow(selection: filter) { f in
@@ -117,28 +118,27 @@ struct HomeScreen: View {
                 .padding(.top, 4)
         }
         if !feed.continueListening.isEmpty {
-            SectionHeader(title: "Continue listening").padding(.top, 14)
-            TrackShelf(tracks: feed.continueListening, resume: true, currentId: model.currentId, onMenu: menu)
+            ShelfTitle(title: "Continue listening")
+            TrackShelf(tracks: feed.continueListening, resume: true, currentId: model.currentId, playing: model.isPlaying, onMenu: menu)
         }
         if !feed.recent.isEmpty {
-            SectionHeader(title: "Recently added", action: "Library") { openLibrary(.tracks) }.padding(.top, 14)
-            TrackShelf(tracks: feed.recent, resume: false, currentId: model.currentId, onMenu: menu)
+            ShelfTitle(title: "Recently added", action: "Library") { openLibrary(.tracks) }
+            TrackShelf(tracks: feed.recent, resume: false, currentId: model.currentId, playing: model.isPlaying, onMenu: menu)
         }
         if !feed.channels.isEmpty {
-            SectionHeader(title: "Your channels", action: "See all") { openLibrary(.channels) }.padding(.top, 14)
-            DitherShelf(spacing: 6, inset: 14) {
+            ShelfTitle(title: "Your channels", action: "See all") { openLibrary(.channels) }
+            DitherShelf(spacing: 6, inset: 14, edge: ShelfTitle.fade) {
                 ForEach(feed.channels) { ch in
                     ChannelBubble(channel: ch) { router.push(.channel(ch.id, ChannelItem(id: ch.id, name: ch.name, avatarUrl: ch.avatarUrl))) }
                 }
             }
-            .padding(.top, 4)
         }
         if !feed.favourites.isEmpty {
-            SectionHeader(title: "Favourites", count: feed.favourites.count, action: "See all") { select(.favourites) }.padding(.top, 14)
-            TrackShelf(tracks: Array(feed.favourites.prefix(12)), resume: false, currentId: model.currentId, onMenu: menu)
+            ShelfTitle(title: "Favourites", count: feed.favourites.count, action: "See all") { select(.favourites) }
+            TrackShelf(tracks: Array(feed.favourites.prefix(12)), resume: false, currentId: model.currentId, playing: model.isPlaying, onMenu: menu)
         }
         if !feed.downloads.isEmpty {
-            SectionHeader(title: "Downloading", count: feed.downloads.count, action: "See all") { openLibrary(.downloads) }.padding(.top, 14)
+            ShelfTitle(title: "Downloading", count: feed.downloads.count, action: "See all") { openLibrary(.downloads) }
             ForEach(Array(feed.downloads.prefix(3))) { t in trackRow(t, in: [t], more: false) }
         }
     }
@@ -147,7 +147,7 @@ struct HomeScreen: View {
 
     @ViewBuilder
     private func playlists(_ feed: HomeFeed) -> some View {
-        SectionHeader(title: "Your playlists", action: "Manage") { openLibrary(.playlists) }
+        ShelfTitle(title: "Your playlists", action: "Manage") { openLibrary(.playlists) }
         if feed.playlists.isEmpty {
             EmptyState(title: "No playlists yet", message: "Create your first playlist in Library.", seed: "playlists",
                        action: "Open Library") { openLibrary(.playlists) }
@@ -182,7 +182,7 @@ struct HomeScreen: View {
                        seed: offline ? "offline" : "favourites", action: "Open Library") { openLibrary(offline ? .downloads : .tracks) }
                 .padding(.top, 24)
         } else {
-            SectionHeader(title: plural(tracks.count, "track"), action: "Shuffle") { app.play(tracks, shuffle: true) }
+            ShelfTitle(title: plural(tracks.count, "track"), action: "Shuffle") { app.play(tracks, shuffle: true) }
             // Lazy: a large library can have thousands of downloads.
             LazyVStack(spacing: 0) {
                 ForEach(tracks) { t in trackRow(t, in: tracks, more: true) }
@@ -223,26 +223,31 @@ struct HomeScreen: View {
                  onCancel: { app.cancelDownload(t.id) })
     }
 
-    private static let headerDate: DateFormatter = {
-        let date = DateFormatter()
-        date.setLocalizedDateFormatFromTemplate("EEE d MMM")
-        return date
-    }()
-
-    private func header(trackCount: Int) -> some View {
-        var parts = [Self.headerDate.string(from: Date())]
-        if trackCount > 0 { parts.append(plural(trackCount, "track")) }
-        if model.storageBytes > 0 { parts.append(Fmt.bytes(model.storageBytes)) }
-        return LargeTitle(title: greeting(), overline: "Listen", subline: parts.joined(separator: " \u{00B7} ")) {
+    /// Two weights on one line: a quiet "Good" lets the time of day carry the header (Android 1.9).
+    private func header() -> some View {
+        let c = theme.colors
+        let time = timeOfDay()
+        let size: CGFloat = 30
+        return HStack(alignment: .center, spacing: 12) {
+            (Text("Good").font(Fonts.sans(size, 500)).foregroundColor(c.textSecondary)
+                + Text(" " + time).font(Fonts.sans(size, 700)).foregroundColor(c.text))
+                .tracking(-0.022 * size)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
             StatsButton { router.push(.stats) }
         }
+        .padding(.leading, 20)
+        .padding(.trailing, 12)
+        .padding(.top, 24)
+        .padding(.bottom, 10)
     }
 
-    private func greeting() -> String {
+    private func timeOfDay() -> String {
         switch Calendar.current.component(.hour, from: Date()) {
-        case 5...11: return "Good morning"
-        case 12...17: return "Good afternoon"
-        default: return "Good evening"
+        case 5...11: return "morning"
+        case 12...17: return "afternoon"
+        default: return "evening"
         }
     }
 }
@@ -266,10 +271,12 @@ private struct FilterRow: View {
                         Haptics.tick()
                         onSelect(f)
                     } label: {
-                        Text(f.label).font(Fonts.sans(13, 600)).foregroundColor(on ? c.onAccent : c.text).lineLimit(1)
+                        // Inactive filters are outlined; only the active one is filled, never both on one pill.
+                        Text(f.label).font(Fonts.sans(13, on ? 600 : 500)).foregroundColor(on ? c.onAccent : c.textSecondary).lineLimit(1)
                             .padding(.horizontal, narrow ? 9 : 15)
                             .frame(height: 34)
-                            .background(Capsule().fill(on ? c.accent : c.high))
+                            .background(Capsule().fill(on ? c.accent : Color.clear))
+                            .overlay(Capsule().strokeBorder(on ? Color.clear : c.hairlineStrong, lineWidth: 1))
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -278,7 +285,7 @@ private struct FilterRow: View {
                 }
             }
             .padding(.horizontal, 20)
-            .animation(.easeOut(duration: 0.16), value: selection)
+            .animation(.easeOut(duration: 0.18), value: selection)
         }
     }
 }
@@ -308,7 +315,7 @@ private struct Shortcuts: View {
     var body: some View {
         let width = UIScreen.main.bounds.width - 40
         let columns = width >= 600 ? 3 : (width < 270 ? 1 : 2)
-        let art: CGFloat = width < 320 ? 48 : 58
+        let art: CGFloat = width < 320 ? 42 : 48
         let items = feed.shortcuts.enumerated().map { Item.track($0.offset, $0.element) } + feed.playlistShortcuts.map { Item.playlist($0) }
         VStack(spacing: 8) {
             ForEach(0..<((items.count + columns - 1) / columns), id: \.self) { row in
@@ -323,28 +330,32 @@ private struct Shortcuts: View {
         .padding(.horizontal, 20)
     }
 
+    /// Artwork sits inset in the tile, its corners concentric with the tile's.
+    private static let inset: CGFloat = 5
+
     @ViewBuilder
     private func tile(_ item: Item, art: CGFloat) -> some View {
         let c = theme.colors
+        let inset = Self.inset
+        let outline = RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
+        let sleeve = RoundedRectangle(cornerRadius: Radius.s - inset, style: .continuous)
         switch item {
         case .track(let index, let t):
             let current = t.id == currentId
             HStack(spacing: 0) {
-                ZStack {
-                    Color.clear.overlay(RemoteImage(url: t.thumbnailUrl, trackId: t.id, pixels: 160))
-                    if current {
-                        c.bg.opacity(0.54)
-                        Equalizer(playing: playing)
-                    }
-                }
-                .frame(width: art, height: art)
-                .clipped()
-                Text(t.title).font(Fonts.sans(13, 600)).foregroundColor(current ? c.accent : c.text).lineLimit(2)
-                    .padding(.horizontal, 9)
+                Color.clear.overlay(RemoteImage(url: t.thumbnailUrl, trackId: t.id, pixels: 160))
+                    .frame(width: art, height: art)
+                    .clipShape(sleeve)
+                Text(t.title).font(Fonts.sans(13, 600)).tracking(-0.05).foregroundColor(current ? c.accent : c.text).lineLimit(2)
+                    .padding(.leading, 11).padding(.trailing, current ? 4 : 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if current {
+                    Equalizer(playing: playing, size: 14).padding(.trailing, 7)
+                }
             }
+            .padding(inset)
             .background(current ? c.accentWash : c.raised.opacity(0.92))
-            .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
+            .clipShape(outline)
             .onTapAndHold({
                 if t.isResumable { app.play([t]) } else { app.play(feed.shortcuts, start: index) }
             }, hold: { onMenu(t) })
@@ -357,20 +368,73 @@ private struct Shortcuts: View {
                 router.push(.playlist(p.id))
             } label: {
                 HStack(spacing: 0) {
-                    PlaylistArt(tracks: p.covers, radius: 0).frame(width: art, height: art)
+                    PlaylistArt(tracks: p.covers, radius: Radius.s - inset).frame(width: art, height: art)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(p.playlist.name).font(Fonts.sans(13, 600)).foregroundColor(c.text).lineLimit(1)
-                        Text("Playlist").style(.small).foregroundColor(c.textSecondary).lineLimit(1)
+                        Text(p.playlist.name).font(Fonts.sans(13, 600)).tracking(-0.05).foregroundColor(c.text).lineLimit(1)
+                        Text("Playlist").font(Fonts.sans(12, 400)).foregroundColor(c.textSecondary).lineLimit(1)
                     }
-                    .padding(.horizontal, 9)
+                    .padding(.leading, 11).padding(.trailing, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(inset)
                 .background(c.raised.opacity(0.92))
-                .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
+                .clipShape(outline)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PressStyle(scale: 0.97))
         }
+    }
+}
+
+/// One rhythm for every Home section: air above, the title, then a little space to what it heads.
+private struct ShelfTitle: View {
+    let title: String
+    var count: Int? = nil
+    var action: String? = nil
+    var onAction: (() -> Void)? = nil
+    @EnvironmentObject var theme: Theme
+
+    /// How wide a shelf's edge dissolves: wide enough to read as a fade rather than a dotted border.
+    static let fade: CGFloat = 44
+
+    init(title: String, count: Int? = nil, action: String? = nil, onAction: (() -> Void)? = nil) {
+        self.title = title; self.count = count; self.action = action; self.onAction = onAction
+    }
+
+    var body: some View {
+        let c = theme.colors
+        HStack(alignment: .center, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(Fonts.sans(20, 700)).tracking(-0.4).foregroundColor(c.text).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                    .layoutPriority(1)
+                // A quiet figure beside the title rather than a badge.
+                if let n = count, n > 0 {
+                    Text("\(n)").style(.mono).foregroundColor(c.textTertiary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let a = action, let f = onAction {
+                Button {
+                    Haptics.tick()
+                    f()
+                } label: {
+                    HStack(spacing: 1) {
+                        Text(a).font(Fonts.sans(13, 500)).foregroundColor(c.textSecondary).lineLimit(1)
+                        Glyph(.chevronRight, size: 16, color: c.textTertiary)
+                    }
+                    .padding(.leading, 10).padding(.trailing, 2)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+            }
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 10)
+        .padding(.top, 16)
+        .padding(.bottom, 4)
+        .frame(minHeight: 48)
     }
 }
 
@@ -380,18 +444,19 @@ private struct TrackShelf: View {
     let tracks: [Track]
     let resume: Bool
     let currentId: String?
+    var playing = false
     let onMenu: (Track) -> Void
     @EnvironmentObject var app: AppModel
 
     var body: some View {
-        DitherShelf(spacing: 14) {
+        DitherShelf(spacing: 14, edge: ShelfTitle.fade) {
             ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
-                ShelfCard(track: t, resume: resume, current: t.id == currentId) {
+                ShelfCard(track: t, resume: resume, current: t.id == currentId, playing: playing) {
                     if resume { app.play([t]) } else { app.play(tracks, start: i) }
                 } onHold: { onMenu(t) }
             }
         }
-        .padding(.top, 8)
+        .padding(.top, 4)
     }
 }
 
@@ -399,6 +464,7 @@ private struct ShelfCard: View {
     let track: Track
     let resume: Bool
     let current: Bool
+    var playing = false
     let onTap: () -> Void
     let onHold: () -> Void
     @EnvironmentObject var theme: Theme
@@ -411,22 +477,33 @@ private struct ShelfCard: View {
             ZStack(alignment: .bottomTrailing) {
                 Color.clear.overlay(RemoteImage(url: track.thumbnailUrl, trackId: track.id, pixels: resume ? 440 : 300, crop: !resume))
                 if resume {
-                    Glyph(.play, size: 20, color: c.text)
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(c.raised))
-                        .padding(10)
-                    if total > 0 {
-                        VStack {
-                            Spacer()
-                            DitherProgressBar(progress: Double(track.lastPositionMs) / Double(total), height: 3).background(c.bg.opacity(0.75))
+                    // The playing card's badge becomes the equalizer.
+                    ZStack {
+                        if current {
+                            Equalizer(playing: playing, size: 13)
+                        } else {
+                            Glyph(.play, size: 18, color: c.accent)
                         }
                     }
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(c.bg))
+                    .padding(8)
                 }
             }
-            .frame(width: width, height: resume ? 122 : width)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.xs, style: .continuous))
-            Text(track.title).style(.button).foregroundColor(current ? c.accent : c.text).lineLimit(1).padding(.top, 8)
-            Text(resume && total > 0 ? "\(Fmt.total(max(0, (total - track.lastPositionMs) / 1000))) left \u{00B7} \(track.channelName)" : track.channelName)
+            .frame(width: width, height: resume ? 120 : width)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+            if resume && total > 0 {
+                // Played so far, then what's left in figures: the line and the number read as one.
+                HStack(spacing: 10) {
+                    ResumeLine(progress: Double(track.lastPositionMs) / Double(total))
+                    Text("\(Fmt.total(max(0, (total - track.lastPositionMs) / 1000))) left")
+                        .font(Fonts.mono(11, 400)).foregroundColor(c.textSecondary).lineLimit(1).fixedSize()
+                }
+                .padding(.top, 9)
+            }
+            Text(track.title).style(.button).foregroundColor(current ? c.accent : c.text).lineLimit(1)
+                .padding(.top, resume && total > 0 ? 7 : 9)
+            Text(track.channelName)
                 .style(.small).foregroundColor(c.textSecondary).lineLimit(1).padding(.top, 2).padding(.bottom, 4)
         }
         .frame(width: width)
@@ -437,26 +514,63 @@ private struct ShelfCard: View {
     }
 }
 
-/// A cookie-shaped shortcut to listening stats; it turns a little further each time it is pressed.
+/// How far into a track: a 3-point rounded line. With dither accents on, the played part dissolves into the rest
+/// at its head instead of stopping square.
+private struct ResumeLine: View {
+    let progress: Double
+    @EnvironmentObject var theme: Theme
+
+    private static let height: CGFloat = 3
+    private static let head = 18
+
+    var body: some View {
+        let c = theme.colors
+        let h = Self.height
+        GeometryReader { geo in
+            let end = geo.size.width * CGFloat(min(1, max(0, progress)))
+            let head = CGFloat(Self.head)
+            ZStack(alignment: .leading) {
+                Capsule().fill(c.hairlineStrong)
+                if end > 0 {
+                    if theme.ditherAccents > 0 {
+                        // Solid up to the head, then a ramp that thins to nothing exactly at the played point.
+                        Rectangle().fill(c.accent).frame(width: max(0, end - head))
+                        DitherImage(image: DitherCache.image("resumeHead", cols: Self.head, rows: Int(h), cell: 1, color: c.accentRGB) { x, _ in
+                            1.1 - Double(x) / Double(Self.head - 1) * 1.1
+                        })
+                        .frame(width: head, height: h)
+                        .offset(x: end - head)
+                    } else {
+                        Capsule().fill(c.accent).frame(width: max(h, end))
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: h, alignment: .leading)
+            .clipShape(Capsule())
+        }
+        .frame(height: h)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A tonal circle with a bar chart, the shortcut to listening stats.
 private struct StatsButton: View {
     let action: () -> Void
     @EnvironmentObject var theme: Theme
-    @State var turn: Double = 10
 
     var body: some View {
         let c = theme.colors
         Button {
             Haptics.tick()
-            withAnimation(Motion.springy) { turn += 90 }
             action()
         } label: {
-            ZStack {
-                StarShape(.cookie9, spin: turn).fill(c.accentWash)
-                StarShape(.cookie9, spin: turn).stroke(c.accent.opacity(0.6), lineWidth: 1.5)
-                InsightsIcon(color: c.accent, size: 24)
-            }
-            .frame(width: 56, height: 56)
-            .frame(width: 60, height: 60)
+            Image(systemName: "chart.bar.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(c.text)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(c.high))
+                .frame(width: 48, height: 48)
+                .contentShape(Circle())
         }
         .buttonStyle(PressStyle(scale: 0.88))
         .accessibilityLabel("Listening stats")

@@ -245,14 +245,15 @@ private struct DockView: View {
             let width = min(Dock.maxWidth, geo.size.width - Dock.margin * 2)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                // Content fades into the page colour behind the dock, in dither.
+                // Content fades into the page colour behind the dock. With dither accents the fade is wide enough to
+                // dissolve: it starts from no dots at all and thickens until it meets the solid dock backdrop.
                 ZStack {
                     LinearGradient(colors: [c.bg.opacity(0), c.bg], startPoint: .top, endPoint: .bottom)
                     if theme.ditherAccents > 0 {
                         DitherFade(color: c.bgRGB, solidEdge: .bottom, cell: 2).opacity(theme.ditherAccents)
                     }
                 }
-                .frame(height: 28).allowsHitTesting(false)
+                .frame(height: theme.ditherAccents > 0 ? 44 : 28).allowsHitTesting(false)
                 VStack(spacing: Dock.gap) {
                     if let t = player.current {
                         MiniPlayer(track: t)
@@ -281,10 +282,16 @@ struct FloatingNav: View {
     @EnvironmentObject var theme: Theme
     @EnvironmentObject var server: NavidromeStore
     @State var pop: [Tab: Double] = [:]
+    /// The lit pill slides between tabs: [pillFrom] is where it set off, [pillTo] where it is going, and
+    /// [pillStep] counts slides so each one animates from 0 to 1 past [pillBase].
+    @State private var pillFrom: PillSpan? = nil
+    @State private var pillTo: PillSpan? = nil
+    @State private var pillBase: CGFloat = 0
+    @State private var pillStep: CGFloat = 0
 
     private let disc: CGFloat = 48
     private let rim: CGFloat = 8
-    private static let labelFont = Fonts.ui(true, 11, 500)
+    private static let labelFont = Fonts.ui(false, 13, 600)
 
     private func label(_ t: Tab) -> String {
         switch t {
@@ -307,8 +314,8 @@ struct FloatingNav: View {
     }
 
     private func labelWidth(_ t: Tab) -> CGFloat {
-        let s = label(t).uppercased() as NSString
-        return ceil(s.size(withAttributes: [.font: Self.labelFont, .kern: 0.12 * 11]).width)
+        let s = label(t) as NSString
+        return ceil(s.size(withAttributes: [.font: Self.labelFont]).width)
     }
 
     var body: some View {
@@ -323,54 +330,110 @@ struct FloatingNav: View {
         let widths = tabs.map { $0 == sel ? disc + extra : disc }
         let starts: [CGFloat] = tabs.indices.map { i in rim + widths[..<i].reduce(0, +) + gap * CGFloat(i) }
         let si = tabs.firstIndex(of: sel) ?? 0
+        let target = PillSpan(index: si, left: starts[si], right: starts[si] + widths[si])
 
         ZStack(alignment: .leading) {
             Capsule().fill(c.raised)
             Capsule().strokeBorder(c.hairlineStrong, lineWidth: 1)
-            Capsule().fill(c.accent)
-                .frame(width: widths[si], height: disc)
-                .offset(x: starts[si])
-            ForEach(tabs.indices, id: \.self) { i in
-                let t = tabs[i]
-                let on = t == sel
-                Button {
-                    Haptics.tick()
-                    if !on && theme.richMotion {
-                        pop[t] = 0
-                        withAnimation(Motion.springy) { pop[t] = 1 }
-                    }
-                    if t == .server && on { server.browser.popToRoot() }
-                    router.select(t)
-                } label: {
-                    HStack(spacing: 0) {
-                        Glyph(icon(t, on), size: 22, color: on ? c.onAccent : c.textSecondary)
-                            .rotationEffect(.degrees((1 - (pop[t] ?? 1)) * -90))
-                            .scaleEffect(0.55 + 0.45 * (pop[t] ?? 1))
-                            .frame(width: disc, height: disc)
-                        if on && extra > 0 {
-                            Text(label(t).uppercased()).font(Font(Self.labelFont as CTFont)).tracking(0.12 * 11)
-                                .foregroundColor(c.onAccent).lineLimit(1).fixedSize()
-                                .transition(.opacity)
+            // Outside the buttons' animation, so the pill keeps its own stretching spring.
+            SlidingPill(from: pillFrom ?? target, to: pillTo ?? target, base: pillBase, step: pillStep, height: disc)
+                .fill(c.accent)
+                .allowsHitTesting(false)
+            ZStack(alignment: .leading) {
+                ForEach(tabs.indices, id: \.self) { i in
+                    let t = tabs[i]
+                    let on = t == sel
+                    Button {
+                        Haptics.tick()
+                        if !on && theme.richMotion {
+                            pop[t] = 0
+                            withAnimation(Motion.springy) { pop[t] = 1 }
                         }
+                        if t == .server && on { server.browser.popToRoot() }
+                        router.select(t)
+                    } label: {
+                        HStack(spacing: 0) {
+                            Glyph(icon(t, on), size: 22, color: on ? c.onAccent : c.textSecondary)
+                                .rotationEffect(.degrees((1 - (pop[t] ?? 1)) * -90))
+                                .scaleEffect(0.55 + 0.45 * (pop[t] ?? 1))
+                                .frame(width: disc, height: disc)
+                            if on && extra > 0 {
+                                Text(label(t)).font(Font(Self.labelFont as CTFont))
+                                    .foregroundColor(c.onAccent).lineLimit(1).fixedSize()
+                                    .transition(.opacity)
+                            }
+                        }
+                        .frame(width: widths[i], height: disc, alignment: .leading)
+                        .contentShape(Capsule())
                     }
-                    .frame(width: widths[i], height: disc, alignment: .leading)
-                    .contentShape(Capsule())
+                    .buttonStyle(PressStyle(scale: 0.86))
+                    .offset(x: starts[i])
+                    .accessibilityLabel(label(t))
+                    .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
                 }
-                .buttonStyle(PressStyle(scale: 0.86))
-                .offset(x: starts[i])
-                .accessibilityLabel(label(t))
-                .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
             }
+            .frame(width: width, height: Dock.navHeight, alignment: .leading)
+            .animation(Motion.snappy, value: sel)
         }
         .frame(width: width, height: Dock.navHeight)
         .clipShape(Capsule())
-        .animation(Motion.snappy, value: sel)
+        .onAppear { if pillTo == nil { pillFrom = target; pillTo = target } }
+        .onChange(of: target) { next in slidePill(to: next) }
+    }
+
+    /// The edge heading for the new tab leads and the other follows, so the pill stretches as it travels.
+    /// With Reduce Motion it moves at once.
+    private func slidePill(to next: PillSpan) {
+        let previous = pillTo ?? next
+        pillFrom = previous
+        pillTo = next
+        pillBase = pillStep
+        if previous.index == next.index || theme.reduceMotion {
+            pillStep += 1
+        } else {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) { pillStep += 1 }
+        }
+    }
+}
+
+/// Where the nav's lit pill sits: its tab and its two edges, in points from the nav's leading edge.
+private struct PillSpan: Equatable {
+    var index: Int
+    var left: CGFloat
+    var right: CGFloat
+}
+
+/// The active tab's pill. Only [step] animates; the leading edge eases out early and the trailing edge late.
+private struct SlidingPill: Shape {
+    var from: PillSpan
+    var to: PillSpan
+    var base: CGFloat
+    var step: CGFloat
+    var height: CGFloat
+
+    var animatableData: CGFloat {
+        get { step }
+        set { step = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let f = step - base
+        let clamped = max(0, f)
+        // Past 1 (spring overshoot) both edges move together, so the pill settles as one piece.
+        let quick: CGFloat = f >= 1 ? f : 1 - pow(1 - clamped, 2.2)
+        let slow: CGFloat = f >= 1 ? f : pow(clamped, 1.7)
+        let forward = to.left >= from.left
+        let left = from.left + (to.left - from.left) * (forward ? slow : quick)
+        let right = from.right + (to.right - from.right) * (forward ? quick : slow)
+        let box = CGRect(x: left, y: rect.midY - height / 2, width: max(height, right - left), height: height)
+        return Path(roundedRect: box, cornerRadius: height / 2, style: .continuous)
     }
 }
 
 // MARK: - Screen scaffolding
 
-/// The big page title with a mono line beneath, used at the top of every main screen.
+/// The big page title with an optional sentence-case caption beneath, used at the top of every main screen.
+/// [overline] and [subline] are shown as written (no capitals added), joined into one quiet line under the title.
 struct LargeTitle<Trailing: View>: View {
     let title: String
     var overline: String? = nil
@@ -382,10 +445,11 @@ struct LargeTitle<Trailing: View>: View {
         let c = theme.colors
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                if let o = overline { Overline(o, color: c.accent) }
                 Text(title).style(.display).foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
-                if let s = subline { Overline(s).minimumScaleFactor(0.8) }
+                if let caption = caption {
+                    Text(caption).style(.small).foregroundColor(c.textSecondary).lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing()
@@ -393,6 +457,11 @@ struct LargeTitle<Trailing: View>: View {
         .padding(.horizontal, 20)
         .padding(.top, 28)
         .padding(.bottom, 12)
+    }
+
+    private var caption: String? {
+        let parts = [overline, subline].compactMap { $0?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
     }
 }
 

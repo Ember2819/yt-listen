@@ -1,10 +1,10 @@
 # Listen for iOS
 
-Listen 1.8 runs on arm64 iPhones and iPads. The app, widget and share extension target **iOS 15.0**. That includes the iPhone 6s on iOS 15.8.8. The iOS code and build workflow live on `ios-port`.
+Listen 1.9 runs on arm64 iPhones and iPads. The app, widget and share extension target **iOS 15.0**. That includes the iPhone 6s on iOS 15.8.8. The iOS code and build workflow live on `ios-port`.
 
 ## Install or update
 
-1. Open a successful [iOS build on ios-port](https://github.com/Ember2819/yt-listen/actions/workflows/ios.yml?query=branch%3Aios-port) and download the **ipa** artifact. Extract the ZIP to get `Listen-1.8.1.ipa`.
+1. Open a successful [iOS build on ios-port](https://github.com/Ember2819/yt-listen/actions/workflows/ios.yml?query=branch%3Aios-port) and download the **ipa** artifact. Extract the ZIP to get `Listen-1.9.0.ipa`.
 2. On a device with [TrollStore](https://github.com/opa334/TrollStore), open the IPA in TrollStore and choose **Install**. Install over the existing app to keep your library.
 3. For songs that failed on an older build, open **Library → Downloads → Failed → Retry all**. You can also retry an individual song in Search or from a shared link.
 
@@ -22,7 +22,7 @@ Listen 1.8 runs on arm64 iPhones and iPads. The app, widget and share extension 
 - Paste a music link in Search, or choose **Listen** in the iOS share sheet and open the app after sending. Spotify and Pandora links use YouTube matches. Public SoundCloud audio plays directly where available. Restricted tracks fall back to a YouTube match.
 - Use **Home → Offline** for saved songs. **Library → Downloads** shows progress and lets you pause, resume or retry. Two songs can transfer at a time. If iOS suspends the app, queued work resumes when you reopen it. Some sources require restarting an interrupted transfer.
 - Use **Settings → Navidrome** to connect a Navidrome or Subsonic server. Browse and search the server, shuffle, build mixes, save a mix to the server as a playlist, or download music for offline use. Private songs are omitted from public playlist links.
-- Choose from nine palettes, four display modes, built-in wallpapers or a photo in **Settings → Appearance**. The visualizer, dither accents, wallpaper blur and light effects are adjustable separately.
+- Choose from fifteen palettes (grouped into Muted and Bright), four display modes, built-in wallpapers or a photo in **Settings → Appearance**. The visualizer, dither accents, wallpaper blur and light effects are adjustable separately.
 - Use the queue, shuffle, repeat, speed, sleep timer and lock-screen controls during playback. The app records listening stats locally.
 
 Use HTTPS for your music server. Local network access may require permission on the phone. Listen saves the sign-in in the device Keychain when available, with a protected file excluded from backups as a fallback. Servers that reject token authentication may require a reversibly encoded password. Disconnecting clears the sign-in and keeps downloaded music.
@@ -59,7 +59,7 @@ ldid -SListenWidget/ListenWidget.entitlements "$APP/PlugIns/ListenWidget.appex/L
 ldid -SListen/Listen.entitlements "$APP/Listen"
 mkdir -p dist/Payload
 cp -R "$APP" dist/Payload/
-(cd dist && zip -qry Listen-1.8.1.ipa Payload)
+(cd dist && zip -qry Listen-1.9.0.ipa Payload)
 ```
 
 The [macOS workflow](../.github/workflows/ios.yml) also verifies the deployment target and architecture of both binaries. It installs the app on an iPhone simulator, serves a generated recording over loopback, rejects a later range with HTTP 403, checks that the next source finishes the transfer, compares the saved file byte for byte, reloads the library and decodes the final audio frames offline. It also saves a short, segmented AAC tone and decodes the resulting M4A file. The verification hook is compiled only for the simulator. Demo screenshots use a separate clean installation. To explore the sample library, launch with `-demo -demoTheme dark` and optionally `-demoScreen nowplaying`, `-demoLightEffects`, or `-demoWallpaper tide -demoAccents`.

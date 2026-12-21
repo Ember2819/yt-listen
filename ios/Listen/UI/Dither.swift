@@ -119,7 +119,8 @@ struct DitherFade: View {
     }
 }
 
-/// Progress: a solid run, a short dithered tail, then a dotted track.
+/// Progress on a plain rounded track. With dithering on, the played run's front dissolves into the track in Bayer
+/// dots over about 22 points, so it ends at nothing rather than at a hard edge. No texture along the rest.
 struct DitherProgressBar: View {
     var progress: Double
     var height: CGFloat = 3
@@ -133,31 +134,38 @@ struct DitherProgressBar: View {
             let w = geo.size.width
             let p = CGFloat(min(1, max(0, progress)))
             let c = theme.colors
-            let dithered = theme.dither > 0
+            let tint = fill ?? c.accent
+            let end = w * p
             ZStack(alignment: .leading) {
-                if dithered {
-                    DitherImage(image: DitherCache.image("track", cols: max(1, Int(w / 1.5)), rows: max(1, Int(height / 1.5)), cell: 1.5, color: c.hairlineStrongRGB) { _, _ in 0.5 })
-                        .frame(width: CGFloat(max(1, Int(w / 1.5))) * 1.5, height: CGFloat(max(1, Int(height / 1.5))) * 1.5)
-                } else {
-                    c.hairline
-                }
+                c.hairlineStrong
                 if indeterminate {
-                    Capsule().fill(fill ?? c.accent).frame(width: w * 0.28)
+                    Capsule().fill(tint).frame(width: w * 0.28)
                         .offset(x: sweep ? w * 0.72 : 0)
                         .onAppear { withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { sweep = true } }
-                } else if !dithered {
+                } else if theme.dither <= 0 {
                     // Dithering off: a plain bar.
-                    Rectangle().fill(fill ?? c.accent).frame(width: max(0, w * p))
+                    Rectangle().fill(tint).frame(width: max(0, end))
                 } else {
-                    Rectangle().fill(fill ?? c.accent).frame(width: max(0, w * p - 10))
-                    DitherImage(image: DitherCache.image("tail", cols: 10, rows: max(1, Int(height / 1.5)), cell: 1.5, color: c.accentRGB) { x, _ in 1 - Double(x) / 10 })
-                        .frame(width: 15, height: CGFloat(max(1, Int(height / 1.5))) * 1.5)
-                        .offset(x: max(0, w * p - 10))
-                        .opacity(p > 0.01 ? 1 : 0)
+                    let cell: CGFloat = 1.5
+                    let cols = 15
+                    let rows = max(1, Int(ceil(height / cell)))
+                    let tail = min(CGFloat(cols) * cell, end)
+                    Rectangle().fill(tint).frame(width: max(0, end - tail))
+                    // The dense end of the ramp meets the solid run; the sparse end thins out to nothing.
+                    DitherImage(image: DitherCache.image("progressTail", cols: cols, rows: rows, cell: cell, color: c.accentRGB) { x, _ in
+                        1 - (Double(x) + 0.5) / Double(cols)
+                    })
+                    .frame(width: CGFloat(cols) * cell, height: CGFloat(rows) * cell)
+                    .frame(width: tail, height: height, alignment: .leading)
+                    .clipped()
+                    .offset(x: max(0, end - tail))
+                    .opacity(fill == nil && p > 0.005 ? 1 : 0)
+                    // A custom fill colour can't use the accent-coloured cells, so it ends plainly.
+                    if fill != nil { Rectangle().fill(tint).frame(width: tail).offset(x: max(0, end - tail)) }
                 }
             }
-            .frame(height: height)
-            .clipped()
+            .frame(width: w, height: height, alignment: .leading)
+            .clipShape(Capsule())
         }
         .frame(height: height)
     }
@@ -176,7 +184,7 @@ struct DitherShelf<Content: View>: View {
     @State private var extent = Extent()
     @State private var fades = (left: false, right: false)
 
-    init(spacing: CGFloat = 14, alignment: VerticalAlignment = .top, inset: CGFloat = 20, edge: CGFloat = 18,
+    init(spacing: CGFloat = 14, alignment: VerticalAlignment = .top, inset: CGFloat = 20, edge: CGFloat = 44,
          @ViewBuilder content: @escaping () -> Content) {
         self.spacing = spacing; self.alignment = alignment; self.inset = inset; self.edge = edge; self.content = content
     }

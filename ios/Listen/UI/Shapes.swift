@@ -120,3 +120,43 @@ struct WaveLine: Shape {
         return p
     }
 }
+
+/// A square whose corners run from a circle (corner 0.5) to a soft squircle (smaller values), as on Android's
+/// play button and player toggles. [corner] is the corner radius as a fraction of the shorter side and animates,
+/// so one shape can breathe between round and square. Smaller corners also stretch each curve a little further
+/// along its edges, so the square reads as a squircle rather than a rounded rectangle.
+struct SoftSquare: Shape {
+    var corner: CGFloat
+
+    var animatableData: CGFloat {
+        get { corner }
+        set { corner = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let half = min(rect.width, rect.height) / 2
+        let f = min(0.5, max(0, corner))
+        let smooth = (0.5 - f) / 0.5 // 0 for a circle, 1 for a sharp square
+        let r = half * 2 * f
+        // How far along each edge the corner's curve reaches, and how long its handles are.
+        let e = min(half, r * (1 + 0.28 * smooth))
+        let h = e * (0.5523 + 0.1 * smooth)
+        let minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
+        var p = Path()
+        p.move(to: CGPoint(x: minX + e, y: minY))
+        p.addLine(to: CGPoint(x: maxX - e, y: minY))
+        p.addCurve(to: CGPoint(x: maxX, y: minY + e),
+                   control1: CGPoint(x: maxX - e + h, y: minY), control2: CGPoint(x: maxX, y: minY + e - h))
+        p.addLine(to: CGPoint(x: maxX, y: maxY - e))
+        p.addCurve(to: CGPoint(x: maxX - e, y: maxY),
+                   control1: CGPoint(x: maxX, y: maxY - e + h), control2: CGPoint(x: maxX - e + h, y: maxY))
+        p.addLine(to: CGPoint(x: minX + e, y: maxY))
+        p.addCurve(to: CGPoint(x: minX, y: maxY - e),
+                   control1: CGPoint(x: minX + e - h, y: maxY), control2: CGPoint(x: minX, y: maxY - e + h))
+        p.addLine(to: CGPoint(x: minX, y: minY + e))
+        p.addCurve(to: CGPoint(x: minX + e, y: minY),
+                   control1: CGPoint(x: minX, y: minY + e - h), control2: CGPoint(x: minX + e - h, y: minY))
+        p.closeSubpath()
+        return p
+    }
+}

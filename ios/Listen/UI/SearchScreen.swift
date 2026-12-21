@@ -259,7 +259,8 @@ struct SearchScreen: View {
                         }
                         .padding(.horizontal, 20).padding(.vertical, 10)
                     } else if !model.hasMore {
-                        Overline("End of results").frame(maxWidth: .infinity).padding(24)
+                        Text("End of results").style(.small).foregroundColor(theme.colors.textTertiary)
+                            .frame(maxWidth: .infinity).padding(24)
                     }
                 }
                 Spacer().frame(height: dockInset)
@@ -280,14 +281,55 @@ private struct ChannelResult: View {
         var parts: [String] = []
         if channel.subscriberCount >= 0 { parts.append("\(Fmt.count(channel.subscriberCount)) subscribers") }
         if channel.videoCount >= 0 { parts.append("\(Fmt.count(channel.videoCount)) videos") }
-        let subtitle = (parts.isEmpty ? "Channel" : parts.joined(separator: " \u{00B7} ")).uppercased()
+        let subtitle = parts.isEmpty ? "Channel" : parts.joined(separator: " \u{00B7} ")
         return ChannelRow(name: channel.name, avatarUrl: channel.avatarUrl, subtitle: subtitle, onTap: { router.push(.channel(channel.id, channel)) }) {
-            Chip(label: saved ? "Saved" : "Save", selected: saved) {
+            SaveChannelPill(saved: saved) {
                 if saved { router.push(.channel(channel.id, channel)) } else { app.saveChannel(channel); router.show("Channel saved") }
             }
-            .padding(.trailing, 10)
+            .padding(.trailing, 6)
         }
     }
+}
+
+/// Save sits as a quiet tonal pill; once saved it drops back to a check and a word in the accent, with no fill,
+/// so a row of results never shouts.
+private struct SaveChannelPill: View {
+    let saved: Bool
+    let action: () -> Void
+    @EnvironmentObject var theme: Theme
+
+    var body: some View {
+        let c = theme.colors
+        let tint = saved ? c.accent : c.text
+        Button {
+            Haptics.tick()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Glyph(saved ? .check : .add, size: 16, color: tint)
+                Text(saved ? "Saved" : "Save").style(.button).foregroundColor(tint).lineLimit(1)
+            }
+            .padding(.leading, 12).padding(.trailing, 14)
+            .frame(height: 34)
+            .background(Capsule().fill(saved ? Color.clear : searchTonal(c)))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .animation(Motion.snappy, value: saved)
+        }
+        .buttonStyle(PressStyle(scale: 0.94))
+        .accessibilityLabel(saved ? "Saved. Open channel" : "Save channel")
+    }
+}
+
+/// The fill of tonal controls (Android 1.9's `tonal`): one step up from the surface, leaning a little toward the accent.
+private func searchTonal(_ c: SlateColors) -> Color {
+    let t = c.isDark ? 0.07 : 0.05
+    let a = c.highRGB, b = c.accentRGB
+    func mix(_ shift: UInt32) -> Double {
+        let x = Double((a >> shift) & 0xFF) / 255, y = Double((b >> shift) & 0xFF) / 255
+        return x + (y - x) * t
+    }
+    return Color(.sRGB, red: mix(16), green: mix(8), blue: mix(0), opacity: 1)
 }
 
 /// Quiet placeholder rows while results load.

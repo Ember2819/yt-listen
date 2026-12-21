@@ -23,20 +23,25 @@ struct PlaylistScreen: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         OffsetReader(space: "playlist")
                         Spacer().frame(height: 56)
-                        VStack(spacing: 0) {
-                            PlaylistArt(tracks: tracks, radius: Radius.l).frame(width: 168, height: 168)
-                            Text(p.name).style(.headline).foregroundColor(c.text).multilineTextAlignment(.center).padding(.top, 16)
-                            Overline(plural(tracks.count, "track") + (length > 0 ? "  \u{00B7}  \(Fmt.total(length))" : "")).padding(.top, 6)
-                            HStack(spacing: 10) {
+                        // A stacked header with presence: a big mosaic, the name at display size, then a plain caption.
+                        VStack(alignment: .leading, spacing: 0) {
+                            PlaylistArt(tracks: tracks, radius: Radius.l).frame(width: 184, height: 184)
+                            Text(p.name).style(.display).foregroundColor(c.text).lineLimit(3).lineSpacing(TypeStyle.display.lineSpacing)
+                                .fixedSize(horizontal: false, vertical: true).padding(.top, 20)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(plural(tracks.count, "track") + (length > 0 ? " \u{00B7} \(Fmt.total(length))" : ""))
+                                .style(.small).foregroundColor(c.textSecondary).lineLimit(1).padding(.top, 4)
+                            HStack(spacing: 8) {
                                 PillButton("Play", sym: .play, enabled: !tracks.isEmpty) { app.play(tracks) }.expanded()
                                 PillButton("Shuffle", sym: .shuffle, style: .secondary, enabled: !tracks.isEmpty) { app.play(tracks, shuffle: true) }.expanded()
-                                CircleButton(.add, "Add tracks", style: .outline) { router.present(.addToPlaylist(p.id)) }
+                                CircleButton(.add, "Add tracks", style: .tonal) { router.present(.addToPlaylist(p.id)) }
                             }
-                            .padding(.top, 18)
+                            .padding(.top, 20)
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 20)
-                        SectionHeader(title: "Tracks").padding(.top, 10)
+                        .padding(.top, 4)
+                        SectionHeader(title: "Tracks").padding(.top, 14)
                         if tracks.isEmpty {
                             EmptyState(title: "This playlist is empty", message: "Pick tracks from your library to fill it.", seed: p.name, action: "Add tracks") {
                                 router.present(.addToPlaylist(p.id))
@@ -68,7 +73,7 @@ struct PlaylistScreen: View {
                 }
                 .coordinateSpace(name: "playlist")
                 .onPreferenceChange(ScrollOffsetKey.self) { offset = $0 }
-                TopBar(title: p.name, showTitle: offset > 220) {
+                TopBar(title: p.name, showTitle: offset > 290) {
                     if tracks.contains(where: { $0.asVideo.publicURL != nil }) {
                         CircleButton(.share, "Share playlist", tint: c.textSecondary) { app.sharePlaylist(p.name, tracks) }
                     }
@@ -146,18 +151,24 @@ private struct StatsBody: View {
                     if s.isEmpty {
                         EmptyState(title: "Nothing counted yet", message: "Play something and your listening time shows up here.", seed: "stats").padding(.top, 60)
                     } else {
+                        // One big number, the chart right under it, then the figures set like a printed table.
                         Hero(s: s)
-                        grid([("Today", minutes(s.todayMs), "min"), ("Last 7 days", minutes(s.weekMs), "min"),
-                              ("Last 30 days", minutes(s.monthMs), "min"),
-                              ("Daily average", minutes(s.activeDays > 0 ? s.totalMs / Int64(s.activeDays) : 0), "min")])
-                        grid([("Plays", count(s.plays), nil), ("Tracks", count(s.distinctTracks), nil),
-                              ("Current streak", count(s.currentStreak), s.currentStreak == 1 ? "day" : "days"),
-                              ("Longest streak", count(s.longestStreak), s.longestStreak == 1 ? "day" : "days")])
-                            .padding(.top, 10)
-                        SectionHeader(title: "Last 14 days").padding(.top, 18)
-                        DayBars(days: s.lastDays).padding(.top, 6)
+                        DayBars(days: s.lastDays).padding(.top, 28)
+                        SectionHeader(title: "Listening time").padding(.top, 20)
+                        Figures(items: [
+                            StatFigure(label: "Today", value: minutes(s.todayMs), unit: "min"),
+                            StatFigure(label: "Last 7 days", value: minutes(s.weekMs), unit: "min"),
+                            StatFigure(label: "Last 30 days", value: minutes(s.monthMs), unit: "min"),
+                            StatFigure(label: "Daily average", value: minutes(s.activeDays > 0 ? s.totalMs / Int64(s.activeDays) : 0), unit: "min"),
+                        ])
+                        SectionHeader(title: "Plays and streaks").padding(.top, 20)
+                        Streak(current: s.currentStreak, longest: s.longestStreak)
+                        Figures(items: [
+                            StatFigure(label: "Plays", value: count(s.plays), unit: nil),
+                            StatFigure(label: "Tracks", value: count(s.distinctTracks), unit: nil),
+                        ])
                         if !s.topTracks.isEmpty {
-                            SectionHeader(title: "Top tracks").padding(.top, 14)
+                            SectionHeader(title: "Top tracks").padding(.top, 20)
                             ForEach(Array(s.topTracks.enumerated()), id: \.element.id) { i, t in TopRow(rank: i + 1, item: t, detail: t.subtitle) }
                         }
                         if !s.topChannels.isEmpty {
@@ -165,24 +176,10 @@ private struct StatsBody: View {
                             ForEach(Array(s.topChannels.enumerated()), id: \.element.id) { i, t in TopRow(rank: i + 1, item: t, detail: plural(t.plays, "play")) }
                         }
                     }
-                    Spacer().frame(height: dockInset)
+                    Spacer().frame(height: dockInset + 16)
                 }
             }
         }
-    }
-
-    private func grid(_ items: [(String, String, String?)]) -> some View {
-        VStack(spacing: 10) {
-            ForEach(0..<(items.count / 2), id: \.self) { r in
-                HStack(spacing: 10) {
-                    ForEach(0..<2, id: \.self) { col in
-                        let it = items[r * 2 + col]
-                        Tile(label: it.0, value: it.1, unit: it.2)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 16)
     }
 }
 
@@ -198,13 +195,21 @@ private func count(_ n: Int) -> String {
     return f.string(from: NSNumber(value: n)) ?? "\(n)"
 }
 
+private func days(_ n: Int) -> String { n == 1 ? "day" : "days" }
+
+/// The figures in the table rows and the streak seal: mono, tabular, a little tighter than the mono scale.
+private func figureFont(_ size: CGFloat) -> Font { Fonts.mono(size, 400) }
+
+/// The one big number: total minutes, set large in Geist with tabular figures, no frame around it.
 private struct Hero: View {
     let s: ListeningStats
     @EnvironmentObject var theme: Theme
-    @State var spin = false
 
     var body: some View {
         let c = theme.colors
+        let total = minutes(s.totalMs)
+        // Steps down for very long totals so it never wraps.
+        let size: CGFloat = total.count <= 5 ? 96 : total.count <= 7 ? 76 : 60
         let hours = Double(s.totalMs) / 3_600_000
         var detail = ""
         if hours >= 1 { detail += String(format: "%.1f hours \u{00B7} ", hours) }
@@ -214,103 +219,178 @@ private struct Hero: View {
             let f = DateFormatter(); f.setLocalizedDateFormatFromTemplate("MMM d, yyyy")
             detail += " since " + f.string(from: d)
         }
-        return ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: Radius.xl, style: .continuous).fill(c.accentWash)
-            ZStack {
-                StarShape(.sunny, spin: spin ? 360 : 0).stroke(c.accent.opacity(0.35), lineWidth: 1.5).frame(width: 180, height: 180).offset(x: 48)
-                StarShape(.cookie9, spin: spin ? -360 : 0).stroke(c.accent.opacity(0.25), lineWidth: 1.5).frame(width: 120, height: 120).offset(x: 20)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .animation(theme.richMotion ? .linear(duration: 40).repeatForever(autoreverses: false) : nil, value: spin)
-            VStack(alignment: .leading, spacing: 2) {
-                Overline("Minutes listened", color: c.accent)
-                Text(minutes(s.totalMs)).style(.monoLarge).foregroundColor(c.text)
-                Text(detail).style(.small).foregroundColor(c.textSecondary)
-            }
-            .padding(.horizontal, 20).padding(.vertical, 18)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(total)
+                .font(Fonts.sans(size, 750).monospacedDigit())
+                .tracking(-0.055 * size)
+                .foregroundColor(c.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                // Trim the line box so the caption tucks right under the figures.
+                .padding(.top, -size * 0.1)
+                .padding(.bottom, -size * 0.14)
+            Text("minutes listened").style(.title).foregroundColor(c.accent).padding(.leading, 2).padding(.top, 4)
+            Text(detail).style(.small).foregroundColor(c.textSecondary).padding(.leading, 2).padding(.top, 4)
         }
-        .frame(minHeight: 150)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .onAppear { spin = true }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 18).padding(.trailing, 20).padding(.top, 20).padding(.bottom, 4)
         .accessibilityElement(children: .combine)
     }
 }
 
-private struct Tile: View {
+private struct StatFigure: Hashable {
     let label: String
     let value: String
     let unit: String?
+}
+
+/// Figures set two to a line between hairline rules, like a printed table rather than a wall of tiles.
+private struct Figures: View {
+    let items: [StatFigure]
+
+    var body: some View {
+        let rows = stride(from: 0, to: items.count, by: 2).map { Array(items[$0..<min($0 + 2, items.count)]) }
+        VStack(spacing: 0) {
+            ForEach(rows.indices, id: \.self) { r in
+                Hairline()
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(rows[r], id: \.self) { FigureCell(figure: $0) }
+                    if rows[r].count == 1 { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                }
+            }
+            Hairline()
+        }
+        .padding(.horizontal, 20)
+    }
+}
+
+private struct FigureCell: View {
+    let figure: StatFigure
     @EnvironmentObject var theme: Theme
 
     var body: some View {
         let c = theme.colors
-        VStack(alignment: .leading, spacing: 6) {
-            Overline(label)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value).style(.headline).foregroundColor(c.text)
-                if let u = unit { Text(u).style(.mono).foregroundColor(c.textTertiary) }
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(figure.value).font(figureFont(28)).tracking(-0.03 * 28).foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.6)
+                if let u = figure.unit { Text(u).style(.small).foregroundColor(c.textTertiary).lineLimit(1) }
             }
+            Text(figure.label).style(.small).foregroundColor(c.textSecondary).lineLimit(1)
         }
-        .padding(.horizontal, 14).padding(.vertical, 14)
+        .padding(.top, 14).padding(.bottom, 14).padding(.trailing, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: Radius.l)
         .accessibilityElement(children: .combine)
     }
 }
 
+/// The current streak sits in a scalloped seal: a small award for showing up day after day.
+private struct Streak: View {
+    let current: Int
+    let longest: Int
+    @EnvironmentObject var theme: Theme
+
+    var body: some View {
+        let c = theme.colors
+        let lit = current > 0
+        HStack(spacing: 16) {
+            ZStack {
+                StarShape(.cookie12).fill(lit ? c.accent : c.accentWash)
+                Text("\(current)").font(figureFont(24)).tracking(-0.03 * 24).foregroundColor(lit ? c.onAccent : c.accent)
+                    .lineLimit(1).minimumScaleFactor(0.5).padding(.horizontal, 8)
+            }
+            .frame(width: 64, height: 64)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Current streak").style(.bodyStrong).foregroundColor(c.text)
+                Text("\(current) \(days(current)) in a row \u{00B7} longest \(longest) \(days(longest))")
+                    .style(.small).foregroundColor(c.textSecondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 20).padding(.top, 2).padding(.bottom, 14)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Fourteen solid pills: past days quieter, today at full strength. Only today and the busiest day carry a number.
 private struct DayBars: View {
     let days: [Int64]
     @EnvironmentObject var theme: Theme
     @State var grown = false
 
+    private let plot: CGFloat = 128
+
     var body: some View {
         let c = theme.colors
-        let maxMs = max(1, days.max() ?? 1)
+        let top = days.max() ?? 0
+        let maxMs = max(1, top)
+        let peak: Int? = top > 0 ? days.firstIndex(of: top) : nil
         let cal = Calendar.current
         let today = Date()
-        VStack(spacing: 6) {
-            HStack(alignment: .bottom, spacing: 5) {
+        let dates = days.indices.map { cal.date(byAdding: .day, value: -(days.count - 1 - $0), to: today) ?? today }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .lastTextBaseline) {
+                Text("Last 14 days").style(.bodyStrong).foregroundColor(c.text)
+                Spacer(minLength: 8)
+                Text("min per day").style(.small).foregroundColor(c.textTertiary)
+            }
+            HStack(alignment: .bottom, spacing: 6) {
                 ForEach(days.indices, id: \.self) { i in
-                    let ms = days[i]
-                    let target = ms <= 0 ? 0 : min(1, max(0.06, Double(ms) / Double(maxMs)))
-                    let isToday = i == days.count - 1
-                    ZStack(alignment: .bottom) {
-                        Capsule().fill(c.hairline).frame(height: 2)
-                        if target > 0 {
-                            GeometryReader { g in
-                                VStack {
-                                    Spacer(minLength: 0)
-                                    ZStack {
-                                        if isToday { c.accent } else {
-                                            c.raised
-                                            DitherImage(image: DitherCache.image("bar", cols: 12, rows: 70, cell: 2, color: c.accentRGB) { _, _ in 0.55 })
-                                        }
-                                    }
-                                    .frame(height: g.size.height * CGFloat(grown ? target : 0))
-                                    .clipShape(Capsule())
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .animation(theme.richMotion ? Motion.springy.delay(0.12 + Double(i) * 0.035) : nil, value: grown)
+                    bar(i, maxMs: maxMs, labelled: i == days.count - 1 || i == peak)
                 }
             }
-            .frame(height: 120)
-            HStack(spacing: 5) {
+            .padding(.top, 12)
+            HStack(spacing: 6) {
                 ForEach(days.indices, id: \.self) { i in
-                    let d = cal.date(byAdding: .day, value: -(days.count - 1 - i), to: today) ?? today
-                    Text(String(cal.veryShortWeekdaySymbols[cal.component(.weekday, from: d) - 1]))
-                        .style(.monoSmall).foregroundColor(i == days.count - 1 ? c.text : c.textTertiary)
+                    let isToday = i == days.count - 1
+                    Text(String(cal.veryShortWeekdaySymbols[cal.component(.weekday, from: dates[i]) - 1]))
+                        .font(Fonts.sans(11, isToday ? 600 : 400))
+                        .foregroundColor(isToday ? c.text : c.textTertiary)
+                        .lineLimit(1)
                         .frame(maxWidth: .infinity)
                 }
             }
+            .padding(.top, 8)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .onAppear { grown = true }
         .accessibilityElement()
-        .accessibilityLabel("Last 14 days of listening")
+        .accessibilityLabel(summary(dates))
+    }
+
+    private func bar(_ i: Int, maxMs: Int64, labelled: Bool) -> some View {
+        let c = theme.colors
+        let ms = days[i]
+        let isToday = i == days.count - 1
+        let target: Double = ms <= 0 ? 0 : min(1, max(0.05, Double(ms) / Double(maxMs)))
+        let height: CGFloat = plot * CGFloat(grown ? target : 0)
+        let fill: Color = isToday ? c.accent : c.accent.opacity(0.42)
+        let delay: Double = 0.12 + Double(i) * 0.035
+        return VStack(spacing: 4) {
+            Text(labelled ? minutes(ms) : " ")
+                .style(.monoSmall)
+                .foregroundColor(isToday ? c.accent : c.textTertiary)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(width: 1)
+            ZStack(alignment: .bottom) {
+                if target > 0 {
+                    Capsule().fill(fill).frame(height: max(0, height))
+                } else {
+                    // A dot, so a day with nothing still reads as a day.
+                    Circle().fill(c.hairlineStrong).frame(width: 6, height: 6)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: plot, alignment: .bottom)
+        }
+        .frame(maxWidth: .infinity)
+        .animation(theme.richMotion ? Motion.springy.delay(delay) : nil, value: grown)
+    }
+
+    private func summary(_ dates: [Date]) -> String {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEE d")
+        return "Last 14 days: " + days.indices.map { "\(f.string(from: dates[$0])), \(minutes(days[$0])) min" }.joined(separator: "; ")
     }
 }
 
@@ -322,26 +402,29 @@ private struct TopRow: View {
 
     var body: some View {
         let c = theme.colors
+        // The podium sits in shapes; the rest of the ranks are plain numerals.
         let podium: StarSpec? = rank == 1 ? .cookie9 : rank == 2 ? .clover4 : rank == 3 ? .sunny : nil
         HStack(spacing: 0) {
-            ZStack(alignment: .leading) {
+            ZStack {
                 if let p = podium {
-                    ZStack {
-                        StarShape(p).fill(rank == 1 ? c.accent : c.accentWash)
-                        Text("\(rank)").style(.mono).foregroundColor(rank == 1 ? c.onAccent : c.accent)
-                    }
-                    .frame(width: 34, height: 34)
+                    StarShape(p).fill(rank == 1 ? c.accent : c.accentWash)
+                    Text("\(rank)").style(.mono).foregroundColor(rank == 1 ? c.onAccent : c.accent)
                 } else {
-                    Text(String(format: "%02d", rank)).style(.mono).foregroundColor(c.textTertiary).padding(.leading, 6)
+                    Text("\(rank)").style(.mono).foregroundColor(c.textTertiary)
                 }
             }
-            .frame(width: 44, alignment: .leading)
+            .frame(width: 34, height: 34)
+            .frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title).style(.bodyStrong).foregroundColor(c.text).lineLimit(1)
                 if !detail.trimmed().isEmpty { Text(detail).style(.small).foregroundColor(c.textTertiary).lineLimit(1) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text("\(minutes(item.listenedMs)) min").style(.mono).foregroundColor(c.textSecondary).padding(.leading, 12)
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(minutes(item.listenedMs)).style(.mono).foregroundColor(c.textSecondary)
+                Text(" min").font(Fonts.sans(12, 400)).foregroundColor(c.textTertiary)
+            }
+            .padding(.leading, 12)
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
         .frame(minHeight: 56)
@@ -406,7 +489,7 @@ struct SharedLinkSheet: View {
             if let p = progress {
                 DitherProgressBar(progress: p, height: 3)
             }
-            Text(text).style(.monoSmall).foregroundColor(c.textTertiary).lineLimit(1)
+            Text(text).style(.small).foregroundColor(c.textTertiary).lineLimit(1)
         }
         .padding(.horizontal, 20).padding(.vertical, 8)
     }
@@ -414,7 +497,7 @@ struct SharedLinkSheet: View {
     private func foundVideo(_ v: VideoItem, note: String?) -> some View {
         let c = theme.colors
         let saved = app.isSaved(v.id)
-        let meta = [Fmt.videoMeta(v).nilIfBlank, note].compactMap { $0 }.joined(separator: "  \u{00B7}  ")
+        let meta = [Fmt.videoMeta(v).nilIfBlank, note].compactMap { $0 }.joined(separator: " \u{00B7} ")
         return VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
                 Color.clear.overlay(RemoteImage(url: v.thumbnailUrl, trackId: nil, pixels: 640, crop: false))
@@ -424,7 +507,7 @@ struct SharedLinkSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: Radius.l, style: .continuous))
             Text(v.title).style(.headline).foregroundColor(c.text).lineLimit(3).padding(.top, 14)
             Text(v.channelName).style(.body).foregroundColor(c.textSecondary).padding(.top, 4)
-            if !meta.isEmpty { Overline(meta).padding(.top, 4) }
+            if !meta.isEmpty { Text(meta).style(.small).foregroundColor(c.textTertiary).lineLimit(1).padding(.top, 4) }
             if saved, let state = library.track(v.id)?.downloadState, state == .failed || state == .paused || state == .streaming {
                 PillButton(state == .failed ? "Retry download" : state == .streaming ? "Download" : "Resume download", sym: .download) { app.retry(v.id) }
                     .expanded().padding(.top, 18)
@@ -447,12 +530,30 @@ struct SharedLinkSheet: View {
         let c = theme.colors
         let tracks = items.map { app.transientTrack($0) }
         let length = items.reduce(Int64(0)) { $0 + max(0, $1.durationSec) }
-        return VStack(spacing: 0) {
-            PlaylistArt(tracks: tracks, radius: Radius.l).frame(width: 120, height: 120)
-            Text(name).style(.headline).foregroundColor(c.text).multilineTextAlignment(.center).padding(.top, 14)
-            Overline(plural(items.count, "track") + (length > 0 ? "  \u{00B7}  \(Fmt.total(length))" : "")).padding(.top, 6)
-            if let n = note { Text(n).style(.monoSmall).foregroundColor(c.textTertiary).multilineTextAlignment(.center).padding(.top, 4) }
-            Toggle("Download audio", isOn: $downloadAudio).foregroundColor(c.text).padding(.top, 12)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 16) {
+                PlaylistArt(tracks: tracks, radius: Radius.l).frame(width: 96, height: 96)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(name).style(.headline).foregroundColor(c.text).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                    Text(plural(items.count, "track") + (length > 0 ? " \u{00B7} \(Fmt.total(length))" : ""))
+                        .style(.small).foregroundColor(c.textSecondary).lineLimit(1).padding(.top, 4)
+                    if let n = note { Text(n).style(.small).foregroundColor(c.textTertiary).padding(.top, 4) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 12) {
+                Text("Download \(plural(items.count, "track")) for offline listening").style(.bodyStrong).foregroundColor(c.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                SlateToggle(isOn: $downloadAudio)
+            }
+            .frame(minHeight: 56)
+            .contentShape(Rectangle())
+            .onTapGesture { Haptics.toggle(); downloadAudio.toggle() }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Download \(plural(items.count, "track")) for offline listening")
+            .accessibilityValue(downloadAudio ? "On" : "Off")
+            .accessibilityAddTraits(.isButton)
+            .padding(.top, 10)
             PillButton("Save as playlist", sym: .add) {
                 closeThen(router) {
                     let id = library.createPlaylist(name)
@@ -463,7 +564,7 @@ struct SharedLinkSheet: View {
                     router.push(.playlist(id))
                 }
             }
-            .frame(maxWidth: .infinity).padding(.top, 18)
+            .expanded().padding(.top, 18)
             PillButton("Play now", sym: .play, style: .secondary) { closeThen(router) { app.play(items) } }
                 .expanded().padding(.top, 8)
         }
@@ -473,10 +574,17 @@ struct SharedLinkSheet: View {
     private func foundChannel(_ ch: ChannelItem) -> some View {
         let c = theme.colors
         let saved = library.channel(ch.id) != nil
-        return VStack(spacing: 0) {
-            Avatar(url: ch.avatarUrl, seed: ch.name).overlay(Circle().strokeBorder(c.hairlineStrong, lineWidth: 1)).frame(width: 96, height: 96)
-            Text(ch.name).style(.headline).foregroundColor(c.text).multilineTextAlignment(.center).padding(.top, 14)
-            if ch.subscriberCount >= 0 { Overline("\(Fmt.count(ch.subscriberCount)) subscribers").padding(.top, 6) }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 16) {
+                Avatar(url: ch.avatarUrl, seed: ch.name).overlay(Circle().strokeBorder(c.hairlineStrong, lineWidth: 1)).frame(width: 72, height: 72)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(ch.name).style(.headline).foregroundColor(c.text).lineLimit(2)
+                    if ch.subscriberCount >= 0 {
+                        Text("\(Fmt.count(ch.subscriberCount)) subscribers").style(.small).foregroundColor(c.textSecondary).padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             PillButton("Open channel") { closeThen(router) { router.push(.channel(ch.id, ch)) } }.expanded().padding(.top, 18)
             PillButton(saved ? "Saved" : "Save channel", sym: saved ? .check : .add, style: .secondary, enabled: !saved) { app.saveChannel(ch) }
                 .expanded().padding(.top, 8)

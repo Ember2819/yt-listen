@@ -91,7 +91,17 @@ struct LibraryScreen: View {
             .frame(height: 76)
             .padding(.top, 28)
         } else {
-            LargeTitle(title: "Library", subline: "\(plural(all.count, "track"))  \u{00B7}  \(Fmt.bytes(library.storageBytes)) on device")
+            // The title with a plain sentence-case line under it (LargeTitle sets its subline as an overline).
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Library").style(.display).foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.7)
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(plural(all.count, "track")) \u{00B7} \(Fmt.bytes(library.storageBytes)) on device")
+                    .style(.small).foregroundColor(c.textSecondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 28)
+            .padding(.bottom, 12)
         }
     }
 
@@ -121,18 +131,17 @@ struct LibraryScreen: View {
                         Haptics.toggle()
                         withAnimation(Motion.snappy) { favouritesOnly.toggle() }
                     } label: {
+                        // Tonal like the sort button beside it, so the two read as one set of controls.
                         Glyph(favouritesOnly ? .heartFill : .heart, size: 22, color: favouritesOnly ? c.accent : c.text)
                             .frame(width: 52, height: 52)
-                            .background(Circle().fill(favouritesOnly ? c.accentWash : c.raised))
-                            .overlay(Circle().strokeBorder(favouritesOnly ? c.accent.opacity(0.45) : c.hairline, lineWidth: 1))
+                            .background(Circle().fill(favouritesOnly ? c.accentWash : libraryTonal(c)))
                     }
                     .buttonStyle(PressStyle(scale: 0.88))
                     .accessibilityLabel(favouritesOnly ? "Show all tracks" : "Show favourites only")
                     Button { Haptics.tick(); router.present(.sort) } label: {
                         Glyph(.sort, size: 22, color: c.text)
                             .frame(width: 52, height: 52)
-                            .background(Circle().fill(c.raised))
-                            .overlay(Circle().strokeBorder(c.hairline, lineWidth: 1))
+                            .background(Circle().fill(libraryTonal(c)))
                     }
                     .buttonStyle(PressStyle(scale: 0.88))
                     .accessibilityLabel("Sort: \(sort.label)")
@@ -143,7 +152,7 @@ struct LibraryScreen: View {
                     PillButton("Shuffle all", sym: .shuffle, style: .secondary, enabled: !list.isEmpty) { app.play(list, shuffle: true) }.expanded()
                 }
                 .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 8)
-                SectionHeader(title: sort.label, note: list.count == all.count ? "\(all.count)" : "\(list.count)/\(all.count)")
+                SectionHeader(title: sort.label, note: list.count == all.count ? "\(all.count)" : "\(list.count)/\(all.count)").padding(.top, 10)
                 if list.isEmpty {
                     EmptyState(title: "Nothing matches",
                                message: favouritesOnly && query.trimmed().isEmpty ? "Mark tracks as favourites and they'll show up here." : "Try another filter.",
@@ -222,7 +231,7 @@ struct LibraryScreen: View {
                 }
                 .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
                 ForEach(library.channels) { ch in
-                    ChannelRow(name: ch.name, avatarUrl: ch.avatarUrl, subtitle: ch.autoDownload ? "AUTO-ADDS NEW UPLOADS" : "SAVED",
+                    ChannelRow(name: ch.name, avatarUrl: ch.avatarUrl, subtitle: ch.autoDownload ? "Auto-adds new uploads" : "Saved",
                                onTap: { router.push(.channel(ch.id, ChannelItem(id: ch.id, name: ch.name, avatarUrl: ch.avatarUrl))) },
                                onHold: { router.present(.channelActions(ch)) }) {
                         CircleButton(.more, "More options for \(ch.name)", tint: theme.colors.textTertiary) { router.present(.channelActions(ch)) }
@@ -255,7 +264,8 @@ struct LibraryScreen: View {
                         PlaylistArt(tracks: members).frame(width: 60, height: 60)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(p.name).style(.bodyStrong).foregroundColor(c.text).lineLimit(1)
-                            Overline(plural(members.count, "track") + (length > 0 ? "  \u{00B7}  \(Fmt.total(length))" : ""))
+                            Text(plural(members.count, "track") + (length > 0 ? " \u{00B7} \(Fmt.total(length))" : ""))
+                                .style(.small).foregroundColor(c.textSecondary).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         CircleButton(.more, "More options for \(p.name)", tint: c.textTertiary) { router.present(.playlistActions(p)) }
@@ -322,28 +332,29 @@ private struct StorageCard: View {
     var body: some View {
         let c = theme.colors
         let share = bytes + free > 0 ? Double(bytes) / Double(bytes + free) : 0
+        // A quiet surface, no outline or overline: the figure leads and its label follows.
         VStack(alignment: .leading, spacing: 0) {
-            Overline("Storage used")
-            HStack(alignment: .bottom) {
-                Text(Fmt.bytes(bytes)).font(Fonts.mono(36, 400)).tracking(-1.4).foregroundColor(c.text)
-                Spacer()
-                Text("\(Fmt.bytes(free)) free").style(.mono).foregroundColor(c.textTertiary).padding(.bottom, 4)
+            HStack(alignment: .lastTextBaseline) {
+                Text(Fmt.bytes(bytes)).font(Fonts.mono(34, 400)).tracking(-0.04 * 34).foregroundColor(c.text).lineLimit(1)
+                Spacer(minLength: 8)
+                Text("\(Fmt.bytes(free)) free").style(.mono).foregroundColor(c.textTertiary).lineLimit(1)
             }
-            .padding(.top, 6)
+            Text("Storage used").style(.small).foregroundColor(c.textSecondary)
+            // Share of the space this app could ever use that it is using now.
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    DitherImage(image: DitherCache.image("storage", cols: Int(g.size.width / 2) + 1, rows: 4, cell: 2, color: c.hairlineStrongRGB) { _, _ in 0.5 })
-                    if bytes > 0 { Rectangle().fill(c.accent).frame(width: g.size.width * CGFloat(min(1, max(0.012, share)))) }
+                    Capsule().fill(c.hairline)
+                    if bytes > 0 { Capsule().fill(c.accent).frame(width: g.size.width * CGFloat(min(1, max(0.02, share)))) }
                 }
             }
-            .frame(height: 8)
-            .clipShape(RoundedRectangle(cornerRadius: 2))
-            .padding(.top, 10)
-            Overline(plural(count, "track") + " available offline").padding(.top, 10)
+            .frame(height: 6)
+            .padding(.top, 14)
+            Text(plural(count, "track") + " available offline").style(.small).foregroundColor(c.textTertiary).padding(.top, 10)
         }
-        .padding(16)
+        .padding(.horizontal, 18).padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
+        .background(RoundedRectangle(cornerRadius: Radius.l, style: .continuous).fill(c.surface))
+        .accessibilityElement(children: .combine)
         .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
         .task(id: bytes) {
             let available = await Task.detached(priority: .utility) { () -> Int64 in
@@ -385,4 +396,15 @@ struct PlaylistArt: View {
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(c.hairline, lineWidth: 1))
     }
+}
+
+/// The fill of tonal controls (Android 1.9's `tonal`): one step up from the surface, leaning a little toward the accent.
+private func libraryTonal(_ c: SlateColors) -> Color {
+    let t = c.isDark ? 0.07 : 0.05
+    let a = c.highRGB, b = c.accentRGB
+    func mix(_ shift: UInt32) -> Double {
+        let x = Double((a >> shift) & 0xFF) / 255, y = Double((b >> shift) & 0xFF) / 255
+        return x + (y - x) * t
+    }
+    return Color(.sRGB, red: mix(16), green: mix(8), blue: mix(0), opacity: 1)
 }

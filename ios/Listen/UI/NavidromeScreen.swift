@@ -118,7 +118,16 @@ private struct NavidromeLibrary: View {
         let query = Binding(get: { browser.query }, set: { browser.setQuery($0) })
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                LargeTitle(title: "Navidrome", overline: server.server?.name) {
+                // The title with the server's name under it in sentence case (LargeTitle's overline is set in capitals).
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Navidrome").style(.display).foregroundColor(theme.colors.text).lineLimit(1).minimumScaleFactor(0.7)
+                            .accessibilityAddTraits(.isHeader)
+                        if let name = server.server?.name, !name.isEmpty {
+                            Text(name).style(.small).foregroundColor(theme.colors.textSecondary).lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 4) {
                         CircleButton(.refresh, "Reload", tint: theme.colors.textSecondary) { browser.refresh() }
                         CircleButton(.shuffle, "Shuffle songs from the server", style: .tonal, enabled: !browser.shuffling) {
@@ -126,6 +135,9 @@ private struct NavidromeLibrary: View {
                         }
                     }
                 }
+                .padding(.horizontal, 20)
+                .padding(.top, 28)
+                .padding(.bottom, 12)
                 SlateField(placeholder: "Search your server", text: query, sym: .search, onSubmit: { searchFocused = false }, focus: $searchFocused)
                     .padding(.horizontal, 16).padding(.bottom, 10)
                 if browser.searching {
@@ -318,7 +330,7 @@ private struct NavidromeItemScreen: View {
     @MainActor private func reload() { model.load(route, server: server.server, client: server.client) }
 
     private func topBar(_ c: SlateColors) -> some View {
-        let showTitle = offset > 150
+        let showTitle = offset > 250
         return HStack(spacing: 8) {
             CircleButton(.back, "Back", style: .tonal) { browser.back() }
             Text(mix != nil ? "Made for you" : (model.state.value?.name ?? previewTitle)).style(.bodyStrong).foregroundColor(c.text).lineLimit(1)
@@ -337,28 +349,29 @@ private struct NavidromeItemScreen: View {
     @ViewBuilder private func header(_ col: NavidromeCollection) -> some View {
         let c = theme.colors
         let songs = col.songs
+        let length = songs.reduce(Int64(0)) { $0 + max(0, $1.durationSec) }
+        // Stacked like a library playlist: a big cover, the name at display size, then plain sentence-case lines.
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .bottom, spacing: 18) {
-                Group {
-                    if let m = mix {
-                        NavidromeMixArt(mix: m)
-                    } else if case .artist = route {
-                        Color.clear.overlay(RemoteImage(url: col.coverUrl, pixels: 336)).clipShape(Circle())
-                    } else {
-                        Artwork(url: col.coverUrl, radius: Radius.m, pixels: 336)
-                    }
+            Group {
+                if let m = mix {
+                    NavidromeMixArt(mix: m)
+                } else if case .artist = route {
+                    Color.clear.overlay(RemoteImage(url: col.coverUrl, pixels: 552)).clipShape(Circle())
+                } else {
+                    Artwork(url: col.coverUrl, radius: Radius.l, pixels: 552)
                 }
-                .frame(width: 112, height: 112)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(col.name).style(.headline).foregroundColor(c.text).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                    if !col.subtitle.isEmpty {
-                        Text(col.subtitle).style(.small).foregroundColor(c.textSecondary).lineLimit(2).padding(.top, 4)
-                    }
-                    let length = songs.reduce(Int64(0)) { $0 + max(0, $1.durationSec) }
-                    Overline(plural(songs.count, "song") + (length > 0 ? "  \u{00B7}  " + Fmt.total(length) : "")).padding(.top, 8)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(width: 184, height: 184)
+            Text(col.name).style(.display).foregroundColor(c.text).lineLimit(3).lineSpacing(TypeStyle.display.lineSpacing)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 20)
+            if !col.subtitle.isEmpty {
+                Text(col.subtitle).style(.small).foregroundColor(c.textSecondary).lineLimit(2).padding(.top, 4)
+            }
+            Text(plural(songs.count, "song") + (length > 0 ? " \u{00B7} " + Fmt.total(length) : ""))
+                .style(.small).foregroundColor(c.textSecondary).lineLimit(1)
+                .padding(.top, col.subtitle.isEmpty ? 4 : 0)
             if !songs.isEmpty {
                 HStack(spacing: 8) {
                     PillButton("Play", sym: .play) { app.play(songs) }.expanded()
@@ -372,10 +385,10 @@ private struct NavidromeItemScreen: View {
                         }.expanded()
                     }
                 }
-                .padding(.top, 18)
+                .padding(.top, 20)
             }
         }
-        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 4)
+        .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 4)
     }
 
     @MainActor private func save(_ m: NavidromeMix) {

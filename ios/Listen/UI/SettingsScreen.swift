@@ -26,15 +26,15 @@ struct SettingsScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     LargeTitle(title: "Settings").id("top")
 
-                    SettingsGroup(title: "Appearance") {
+                    SettingsGroup(title: "Appearance", first: true) {
                         VStack(alignment: .leading, spacing: 2) {
                             RowTitle("Theme")
                             RowDetail(themeDetail(s.themeMode))
                             SegmentedTabs(items: [(ThemeMode.system, "System"), (.light, "Light"), (.dark, "Dark"), (.black, "Black")],
                                           selection: Binding(get: { settings.value.themeMode }, set: { m in set { $0.themeMode = m } }))
-                                .padding(.top, 12)
+                                .padding(.top, 8)
                         }
-                        .padding(.horizontal, 20).padding(.vertical, 10)
+                        .padding(.horizontal, settingsInset).padding(.top, 8).padding(.bottom, 6)
                         PalettePicker(selected: s.palette, mode: s.themeMode) { p in set { $0.palette = p } }
                         WallpaperSetting(style: s.wallpaperStyle, blur: s.wallpaperBlur) { st in set { $0.wallpaperStyle = st } } onBlur: { b in
                             set { $0.wallpaperBlur = b }
@@ -56,13 +56,13 @@ struct SettingsScreen: View {
                             RowDetail(qualityDetail(s.audioQuality))
                             SegmentedTabs(items: [(AudioQuality.best, "Best"), (.balanced, "Balanced"), (.dataSaver, "Data saver")],
                                           selection: Binding(get: { settings.value.audioQuality }, set: { q in set { $0.audioQuality = q } }))
-                                .padding(.top, 12)
+                                .padding(.top, 8)
                         }
-                        .padding(.horizontal, 20).padding(.vertical, 10)
+                        .padding(.horizontal, settingsInset).padding(.vertical, 10)
                     }
 
                     SettingsGroup(title: "Listening") {
-                        ValueRow(title: "Listening stats", detail: "Minutes listened, streaks and your top tracks.", trailing: "\u{203A}") { router.push(.stats) }
+                        ValueRow(title: "Listening stats", detail: "Minutes listened, streaks and your top tracks.", chevron: true) { router.push(.stats) }
                     }
 
                     SettingsGroup(title: "Playback") {
@@ -84,9 +84,8 @@ struct SettingsScreen: View {
                         SettingsGroup(title: "Storage") {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(Fmt.bytes(library.storageBytes)).font(Fonts.mono(36, 400)).tracking(-1.4).foregroundColor(theme.colors.text)
-                                        .lineLimit(1).minimumScaleFactor(0.6)
-                                    Overline(plural(downloaded.count, "downloaded track"))
+                                    StorageFigure(text: Fmt.bytes(library.storageBytes))
+                                    Text(plural(downloaded.count, "downloaded track")).style(.small).foregroundColor(theme.colors.textSecondary).lineLimit(1)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 PillButton("Clear downloads", style: .danger, enabled: !downloaded.isEmpty) {
@@ -95,7 +94,7 @@ struct SettingsScreen: View {
                                                             confirm: "Clear", danger: true) { app.clearAllDownloads() })
                                 }
                             }
-                            .padding(.horizontal, 20).padding(.vertical, 10)
+                            .padding(.horizontal, settingsInset).padding(.vertical, 10)
                         }
 
                         SettingsGroup(title: "Updates") {
@@ -167,20 +166,34 @@ struct SettingsScreen: View {
 
 // MARK: - Rows
 
+/// Where text and controls start inside a settings card.
+private let settingsInset: CGFloat = 16
+
+/// A titled card of settings. The title sits on the screen's left rail with the page title, with a steady gap
+/// above it; the card is a plain filled surface with no outline, so the rows inside carry the detail.
 struct SettingsGroup<Content: View>: View {
     let title: String
-    @ViewBuilder var content: () -> Content
+    var first = false
+    let content: () -> Content
     @EnvironmentObject var theme: Theme
 
+    init(title: String, first: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.first = first; self.content = content
+    }
+
     var body: some View {
+        let c = theme.colors
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(title: title).padding(.top, 14)
+            Text(title).style(.title).foregroundColor(c.text).lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 20)
+                .padding(.top, first ? 4 : 28)
+                .padding(.bottom, 10)
             VStack(alignment: .leading, spacing: 0) { content() }
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .card(radius: Radius.xl)
+                .background(RoundedRectangle(cornerRadius: Radius.l, style: .continuous).fill(c.isDark ? c.surface : c.raised))
                 .padding(.horizontal, 16)
-                .padding(.top, 4)
         }
     }
 }
@@ -194,9 +207,26 @@ private struct RowTitle: View {
 
 private struct RowDetail: View {
     let text: String
+    var lines: Int? = nil
     @EnvironmentObject var theme: Theme
-    init(_ t: String) { text = t }
-    var body: some View { Text(text).style(.small).foregroundColor(theme.colors.textTertiary).fixedSize(horizontal: false, vertical: true) }
+    init(_ t: String, lines: Int? = nil) { text = t; self.lines = lines }
+    var body: some View {
+        Text(text).style(.small).foregroundColor(theme.colors.textSecondary).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A setting's title over its detail line.
+private struct RowText: View {
+    let title: String
+    let detail: String
+    var lines: Int? = nil
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            RowTitle(title)
+            RowDetail(detail, lines: lines)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 struct ToggleRow: View {
@@ -206,15 +236,11 @@ struct ToggleRow: View {
     @EnvironmentObject var theme: Theme
 
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                RowTitle(title)
-                RowDetail(detail)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 12) {
+            RowText(title: title, detail: detail)
             SlateToggle(isOn: $isOn)
         }
-        .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 10)
+        .padding(.leading, settingsInset).padding(.trailing, 8).padding(.vertical, 10)
         .frame(minHeight: 64)
         .contentShape(Rectangle())
         .onTapGesture { Haptics.toggle(); isOn.toggle() }
@@ -224,23 +250,35 @@ struct ToggleRow: View {
     }
 }
 
+/// A setting that shows a value or opens something. [chevron] marks one that leads to another screen; a trailing
+/// "\u{203A}" is drawn as the same chevron.
 struct ValueRow: View {
     let title: String
     let detail: String
     var trailing: String? = nil
+    var chevron = false
     var action: (() -> Void)? = nil
     @EnvironmentObject var theme: Theme
 
+    init(title: String, detail: String, trailing: String? = nil, chevron: Bool = false, action: (() -> Void)? = nil) {
+        self.title = title; self.detail = detail; self.trailing = trailing; self.chevron = chevron; self.action = action
+    }
+
     var body: some View {
-        let inner = HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                RowTitle(title)
-                Text(detail).style(.small).foregroundColor(theme.colors.textTertiary).lineLimit(2)
+        let c = theme.colors
+        let arrow = chevron || trailing == "\u{203A}"
+        let value = trailing == "\u{203A}" ? nil : trailing
+        let inner = HStack(spacing: 0) {
+            RowText(title: title, detail: detail, lines: 2)
+            if let t = value {
+                Text(t).style(t.contains { $0.isLetter } ? .small : .mono).foregroundColor(c.textSecondary).lineLimit(1)
+                    .padding(.leading, 16)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let t = trailing { Text(t).style(.mono).foregroundColor(theme.colors.textSecondary) }
+            if arrow {
+                Glyph(.chevronRight, size: 18, color: c.textTertiary, weight: .semibold).padding(.leading, 8)
+            }
         }
-        .padding(.horizontal, 20).padding(.vertical, 10)
+        .padding(.leading, settingsInset).padding(.trailing, arrow ? 10 : settingsInset).padding(.vertical, 10)
         .frame(minHeight: 64)
         .contentShape(Rectangle())
         if let a = action {
@@ -251,6 +289,131 @@ struct ValueRow: View {
     }
 }
 
+/// A size as a mono figure with its unit set smaller, in sans, on the same baseline.
+private struct StorageFigure: View {
+    let text: String
+    @EnvironmentObject var theme: Theme
+
+    var body: some View {
+        let c = theme.colors
+        let parts = text.split(separator: " ", maxSplits: 1).map(String.init)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(parts.first ?? text).font(Fonts.mono(36, 400)).tracking(-1.4).foregroundColor(c.text)
+            if parts.count > 1 { Text(parts[1]).style(.title).foregroundColor(c.textSecondary) }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+    }
+}
+
+/// The settings slider: a thick rounded track split by a slim upright handle, the part before it in the accent
+/// and the part after it tonal, ending in a small stop dot. The handle thins while it is held. Tap anywhere to
+/// jump there, or drag. [onScrub] reports the live value while dragging, then nil.
+private struct SettingSlider: View {
+    let value: Double
+    let description: String
+    let valueText: String
+    var onScrub: (Double?) -> Void = { _ in }
+    let onSeek: (Double) -> Void
+    @EnvironmentObject var theme: Theme
+    @State var scrub: Double?
+
+    private var track: CGFloat { 16 }
+    private var gap: CGFloat { 5 }
+    private var inner: CGFloat { 3 }
+    private var handleHeight: CGFloat { 34 }
+    /// Keeps the handle inside the view at either end.
+    private var edge: CGFloat { 2 }
+
+    var body: some View {
+        GeometryReader { geo in
+            let c = theme.colors
+            let w = geo.size.width
+            let span = max(1, w - edge * 2)
+            let f = CGFloat(min(1, max(0, scrub ?? value)))
+            let x = edge + span * f
+            let mid = geo.size.height / 2
+            let held = scrub != nil && !theme.reduceMotion
+            let handle: CGFloat = held ? 2.5 : 4
+            let dot = w - track / 2
+            ZStack(alignment: .topLeading) {
+                piece(from: 0, to: x - gap, leading: track / 2, trailing: inner, color: c.accent, mid: mid)
+                piece(from: x + gap, to: w, leading: inner, trailing: track / 2, color: c.tonal, mid: mid)
+                // The stop dot marks where the track ends, until the handle reaches it.
+                if dot - x > gap + 4 {
+                    Circle().fill(c.accent).frame(width: 4, height: 4).position(x: dot, y: mid)
+                }
+                RoundedRectangle(cornerRadius: handle / 2, style: .continuous).fill(c.accent)
+                    .frame(width: handle, height: handleHeight)
+                    .position(x: x, y: mid)
+                    .animation(Motion.press, value: held)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        let nf = Double(min(1, max(0, (v.location.x - edge) / span)))
+                        if scrub == nil { Haptics.tick() }
+                        scrub = nf
+                        onScrub(nf)
+                    }
+                    .onEnded { _ in
+                        guard let s = scrub else { return }
+                        Haptics.tick()
+                        onSeek(s)
+                        scrub = nil
+                        onScrub(nil)
+                    }
+            )
+        }
+        .frame(height: 48)
+        .accessibilityElement()
+        .accessibilityLabel(description)
+        .accessibilityValue(valueText)
+        .accessibilityAdjustableAction { dir in
+            switch dir {
+            case .increment: onSeek(min(1, value + 0.05))
+            case .decrement: onSeek(max(0, value - 0.05))
+            @unknown default: break
+            }
+        }
+    }
+
+    /// One part of the track, between [from] and [to], with its own radius at each end. Nothing when too short.
+    @ViewBuilder
+    private func piece(from: CGFloat, to: CGFloat, leading: CGFloat, trailing: CGFloat, color: Color, mid: CGFloat) -> some View {
+        let width = to - from
+        if width > 0.5 {
+            SliderPieceShape(leading: min(leading, width / 2), trailing: min(trailing, width / 2))
+                .fill(color)
+                .frame(width: width, height: track)
+                .position(x: from + width / 2, y: mid)
+        }
+    }
+}
+
+/// A rounded bar with its own corner radius at each end.
+private struct SliderPieceShape: Shape {
+    var leading: CGFloat
+    var trailing: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        let l = min(leading, r.height / 2), t = min(trailing, r.height / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + l, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - t, y: r.minY))
+        p.addArc(center: CGPoint(x: r.maxX - t, y: r.minY + t), radius: t, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - t))
+        p.addArc(center: CGPoint(x: r.maxX - t, y: r.maxY - t), radius: t, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX + l, y: r.maxY))
+        p.addArc(center: CGPoint(x: r.minX + l, y: r.maxY - l), radius: l, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + l))
+        p.addArc(center: CGPoint(x: r.minX + l, y: r.minY + l), radius: l, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        p.closeSubpath()
+        return p
+    }
+}
+
 private struct PalettePicker: View {
     let selected: ColorPalette
     let mode: ThemeMode
@@ -258,32 +421,38 @@ private struct PalettePicker: View {
     @EnvironmentObject var theme: Theme
 
     var body: some View {
-        let all = ColorPalette.allCases
         VStack(alignment: .leading, spacing: 0) {
             RowTitle("Palette")
             RowDetail("Colors for the whole app, in light and dark.")
-            VStack(spacing: 8) {
-                ForEach(0..<((all.count + 2) / 3), id: \.self) { r in
-                    HStack(spacing: 8) {
-                        ForEach(0..<3, id: \.self) { col in
-                            let i = r * 3 + col
-                            if i < all.count {
-                                let p = all[i]
-                                let base = Palettes.variant(p, dark: theme.colors.isDark)
-                                PaletteTile(label: p.label, swatch: mode == .black ? base.blackened() : base, active: p == selected) {
-                                    Haptics.tick()
-                                    onSelect(p)
-                                }
-                            } else {
-                                Color.clear.frame(maxWidth: .infinity)
+            group("Muted", ColorPalette.allCases.filter { !$0.isBright })
+            group("Bright", ColorPalette.allCases.filter { $0.isBright })
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    /// One labelled grid of palettes, three to a row.
+    private func group(_ title: String, _ all: [ColorPalette]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).style(.small).foregroundColor(theme.colors.textSecondary)
+                .padding(.top, 12)
+            ForEach(0..<((all.count + 2) / 3), id: \.self) { r in
+                HStack(spacing: 8) {
+                    ForEach(0..<3, id: \.self) { col in
+                        let i = r * 3 + col
+                        if i < all.count {
+                            let p = all[i]
+                            let base = Palettes.variant(p, dark: theme.colors.isDark)
+                            PaletteTile(label: p.label, swatch: mode == .black ? base.blackened() : base, active: p == selected) {
+                                Haptics.tick()
+                                onSelect(p)
                             }
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity)
                         }
                     }
                 }
             }
-            .padding(.top, 10)
         }
-        .padding(.horizontal, 20).padding(.vertical, 10)
     }
 }
 
@@ -372,16 +541,16 @@ private struct WallpaperSetting: View {
                     Spacer()
                     Text("\(Int((amount * 100).rounded()))%").style(.mono).foregroundColor(c.textSecondary)
                 }
-                .padding(.top, 14)
-                SeekBar(fraction: amount, onScrub: { v in wallpaper.previewBlur = v }) { v in
+                .padding(.top, 12)
+                SettingSlider(value: amount, description: "Wallpaper blur", valueText: "\(Int((amount * 100).rounded()))%",
+                              onScrub: { v in wallpaper.previewBlur = v }) { v in
                     onBlur(v)
                     // Show the saved value at once, before the slider lets go of its preview.
                     wallpaper.show(style: style, blur: v)
                 }
-                .accessibilityLabel("Wallpaper blur")
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 10)
+        .padding(.horizontal, settingsInset).padding(.vertical, 10)
         .onDisappear { wallpaper.previewBlur = nil }
         .sheet(isPresented: $picking) {
             WallpaperPhotoPicker { provider in
@@ -409,7 +578,7 @@ private struct WallpaperSetting: View {
         } label: {
             VStack(spacing: 0) {
                 ZStack {
-                    c.high
+                    c.high.opacity(0.6)
                     if selected, option != .none, let shown = wallpaper.image {
                         Image(uiImage: shown).resizable().scaledToFill()
                     } else if option.isPreset {
@@ -431,13 +600,16 @@ private struct WallpaperSetting: View {
                             .padding(6)
                     }
                 }
-                Text(needsPhoto ? "Add photo" : option.label).style(.small).foregroundColor(c.text).lineLimit(1).minimumScaleFactor(0.8)
-                    .padding(.vertical, 5)
+                Text(needsPhoto ? "Add photo" : option.label).style(.small).foregroundColor(selected ? c.text : c.textSecondary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.vertical, 6)
             }
-            .background(c.raised)
+            .background(c.tonal)
             .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+            // An accent ring on the chosen tile only; the others are set off by their fill.
             .overlay(RoundedRectangle(cornerRadius: Radius.s, style: .continuous)
-                .strokeBorder(selected ? c.accent : c.hairline, lineWidth: selected ? 1.5 : 1))
+                .strokeBorder(selected ? c.accent : Color.clear, lineWidth: 2))
+            .animation(Motion.snappy, value: selected)
         }
         .buttonStyle(PressStyle(scale: 0.95))
         .disabled(wallpaper.busy)
@@ -458,6 +630,7 @@ private struct DitherSetting: View {
         let c = theme.colors
         let value = local ?? saved
         let shown = snap(value)
+        let label = shown == 0 ? "Off" : "\(Int((value * 100).rounded()))%"
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .bottomLeading) {
                 c.bg
@@ -469,7 +642,7 @@ private struct DitherSetting: View {
                         .frame(width: CGFloat(Int(g.size.width / cell) + 1) * cell, height: CGFloat(Int(g.size.height / cell) + 1) * cell, alignment: .topLeading)
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    Overline("Preview", color: c.textSecondary)
+                    Text("Preview").style(.overline).foregroundColor(c.textSecondary)
                     DitherProgressBar(progress: 0.62)
                 }
                 .padding(14)
@@ -477,19 +650,18 @@ private struct DitherSetting: View {
             }
             .frame(height: 168)
             .clipShape(RoundedRectangle(cornerRadius: Radius.l, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.l, style: .continuous).strokeBorder(c.hairline, lineWidth: 1))
             HStack {
                 RowTitle("Dither intensity")
                 Spacer()
-                Text(shown == 0 ? "Off" : "\(Int((value * 100).rounded()))%").style(.mono).foregroundColor(c.textSecondary)
+                Text(label).style(.mono).foregroundColor(c.textSecondary)
             }
             .padding(.top, 14)
-            SeekBar(fraction: value, onScrub: { v in local = v }) { v in
+            SettingSlider(value: value, description: "Dither intensity", valueText: label, onScrub: { v in local = v }) { v in
                 local = nil
                 onSave(snap(v))
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 4)
+        .padding(.horizontal, settingsInset).padding(.top, 6).padding(.bottom, 8)
     }
 
     private var previewPalette: [ImageLoader.RGB] {
@@ -518,9 +690,12 @@ private struct UpdateStatusCard: View {
                 status("You're up to date", "Checked \(repo) at \(timeText(at))", dot: c.positive)
                 PillButton("Check again", style: .ghost, compact: true) { Task { await updates.check() } }
             case .available(let u):
-                Overline("Update available", color: c.accent)
+                HStack(spacing: 10) {
+                    Circle().fill(c.accent).frame(width: 8, height: 8)
+                    Text("Update available").style(.overline).foregroundColor(c.accent)
+                }
                 Text(u.title.isEmpty ? "Listen \(u.versionName)" : u.title).style(.title).foregroundColor(c.text).lineLimit(2)
-                Text("\(u.versionName)  \u{00B7}  \(Fmt.bytes(u.ipaSizeBytes))").style(.mono).foregroundColor(c.textTertiary)
+                Text("\(u.versionName) \u{00B7} \(Fmt.bytes(u.ipaSizeBytes))").style(.mono).foregroundColor(c.textSecondary)
                 if !u.notes.trimmed().isEmpty {
                     Text(u.notes.trimmed()).style(.small).foregroundColor(c.textSecondary).lineLimit(expanded ? nil : 4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -555,8 +730,9 @@ private struct UpdateStatusCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(radius: Radius.l, fill: c.raised)
-        .padding(.horizontal, 12).padding(.vertical, 6)
+        // A well set into the settings card (the page colour showing through), not a card on a card.
+        .background(RoundedRectangle(cornerRadius: Radius.m, style: .continuous).fill(c.bg))
+        .padding(.horizontal, 10).padding(.vertical, 6)
         .animation(Motion.snappy, value: updates.state)
     }
 
@@ -565,7 +741,7 @@ private struct UpdateStatusCard: View {
             if let d = dot { Circle().fill(d).frame(width: 8, height: 8).padding(.top, 7) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).style(.bodyStrong).foregroundColor(theme.colors.text)
-                Text(detail).style(.small).foregroundColor(theme.colors.textTertiary).fixedSize(horizontal: false, vertical: true)
+                Text(detail).style(.small).foregroundColor(theme.colors.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -579,6 +755,7 @@ private struct UpdateStatusCard: View {
 }
 
 private struct BackupSettings: View {
+    @EnvironmentObject var theme: Theme
     @EnvironmentObject var app: AppModel
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var router: Router
@@ -587,24 +764,25 @@ private struct BackupSettings: View {
 
     var body: some View {
         SettingsGroup(title: "Library backup") {
-            Text("Merge tracks, favourites, playlists, channels and play history. Audio and sign-in details stay on this device.")
-                .font(.footnote).foregroundColor(.secondary)
-            HStack {
-                Button("Export .listen") {
-                    busy = true
-                    let archive = LibraryArchive(tracks: library.tracks, playlists: library.playlists, channels: library.channels)
-                    Task {
-                        defer { busy = false }
-                        do {
-                            let url = try await Task.detached { try Backup.export(archive) }.value
-                            app.share([url])
-                        } catch { router.show("Couldn’t export this library") }
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Merge tracks, favourites, playlists, channels and play history. Audio and sign-in details stay on this device.")
+                    .style(.small).foregroundColor(theme.colors.textSecondary).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    PillButton("Export .listen", style: .secondary, compact: true, loading: busy, enabled: !busy) {
+                        busy = true
+                        let archive = LibraryArchive(tracks: library.tracks, playlists: library.playlists, channels: library.channels)
+                        Task {
+                            defer { busy = false }
+                            do {
+                                let url = try await Task.detached { try Backup.export(archive) }.value
+                                app.share([url])
+                            } catch { router.show("Couldn’t export this library") }
+                        }
                     }
+                    PillButton("Import backup", style: .secondary, compact: true, enabled: !busy) { importing = true }
                 }
-                Spacer()
-                if busy { ProgressView() }
-                Button("Import backup") { importing = true }
-            }.disabled(busy).padding(.vertical, 10)
+            }
+            .padding(.horizontal, settingsInset).padding(.vertical, 10)
         }.fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             guard case .success(let url) = result else { return }
             busy = true

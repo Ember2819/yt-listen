@@ -147,10 +147,36 @@ private struct SheetActionStyle: ButtonStyle {
 }
 
 private struct PressedHintKey: EnvironmentKey { static let defaultValue = false }
+private struct SheetRowInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 18 }
 extension EnvironmentValues {
     var isPressedHint: Bool {
         get { self[PressedHintKey.self] }
         set { self[PressedHintKey.self] = newValue }
+    }
+    /// How far a sheet action's content sits from its row's edges; a [SheetGroup] tightens it to keep the rail.
+    var sheetRowInset: CGFloat {
+        get { self[SheetRowInsetKey.self] }
+        set { self[SheetRowInsetKey.self] = newValue }
+    }
+}
+
+/// A rounded group of sheet actions, set off from the sheet by its fill alone: a raised step in the dark, a
+/// recessed one in the light, where white on near-white would vanish. No outline.
+struct SheetGroup<Content: View>: View {
+    let content: () -> Content
+    @EnvironmentObject var theme: Theme
+
+    init(@ViewBuilder content: @escaping () -> Content) { self.content = content }
+
+    var body: some View {
+        let c = theme.colors
+        VStack(spacing: 0) { content() }
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .environment(\.sheetRowInset, 10)
+            .background(RoundedRectangle(cornerRadius: Radius.l, style: .continuous).fill(c.isDark ? c.raised : c.bg))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
     }
 }
 
@@ -162,6 +188,7 @@ private struct SheetActionLabel: View {
     let detail: String?
     @EnvironmentObject var theme: Theme
     @Environment(\.isPressedHint) var pressed
+    @Environment(\.sheetRowInset) var inset
 
     var body: some View {
         let c = theme.colors
@@ -176,9 +203,9 @@ private struct SheetActionLabel: View {
             }
             .frame(width: 40, height: 40)
             Text(label).style(.body).foregroundColor(tint).frame(maxWidth: .infinity, alignment: .leading).lineLimit(2)
-            if let d = detail { Text(d).style(.mono).foregroundColor(c.textTertiary) }
+            if let d = detail { Text(d).style(d.contains { $0.isLetter } ? .small : .mono).foregroundColor(c.textTertiary).lineLimit(1) }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, inset)
         .padding(.vertical, 3)
         .frame(minHeight: 56)
         .contentShape(Rectangle())
@@ -193,21 +220,20 @@ struct SheetHeader: View {
     @EnvironmentObject var theme: Theme
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Color.clear.overlay(RemoteImage(url: artwork, trackId: trackId, pixels: 160))
-                    .frame(width: 52, height: 52)
-                    .clipShape(StarShape(.cookie9))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).style(.bodyStrong).foregroundColor(theme.colors.text).lineLimit(2)
-                    Text(subtitle).style(.small).foregroundColor(theme.colors.textSecondary).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        let c = theme.colors
+        HStack(spacing: 16) {
+            Color.clear.overlay(RemoteImage(url: artwork, trackId: trackId, pixels: 200))
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).style(.title).foregroundColor(c.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text(subtitle).style(.small).foregroundColor(c.textSecondary).lineLimit(1)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 14)
-            Hairline().padding(.bottom, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 2)
+        .padding(.bottom, 12)
     }
 }
 
@@ -230,24 +256,26 @@ struct VideoActionsSheet: View {
         let saved = app.isSaved(video.id)
         VStack(spacing: 0) {
             SheetHeader(artwork: video.thumbnailUrl, title: video.title, subtitle: video.channelName)
-            SheetAction(.play, "Play now", detail: saved ? nil : "STREAM") { closeThen(router) { app.play([video]) } }
-            SheetAction(.playlistPlay, "Play next") { closeThen(router) { app.playNext(app.transientTrack(video)) } }
-            SheetAction(.queue, "Add to queue") { closeThen(router) { app.enqueue(app.transientTrack(video)) } }
-            if saved, let state = library.track(video.id)?.downloadState, state == .failed || state == .paused || state == .streaming {
-                SheetAction(.download, state == .failed ? "Retry download" : state == .streaming ? "Download" : "Resume download") {
-                    closeThen(router) { app.retry(video.id) }
+            SheetGroup {
+                SheetAction(.play, "Play now", detail: saved ? nil : "Streams") { closeThen(router) { app.play([video]) } }
+                SheetAction(.playlistPlay, "Play next") { closeThen(router) { app.playNext(app.transientTrack(video)) } }
+                SheetAction(.queue, "Add to queue") { closeThen(router) { app.enqueue(app.transientTrack(video)) } }
+                if saved, let state = library.track(video.id)?.downloadState, state == .failed || state == .paused || state == .streaming {
+                    SheetAction(.download, state == .failed ? "Retry download" : state == .streaming ? "Download" : "Resume download") {
+                        closeThen(router) { app.retry(video.id) }
+                    }
+                } else if saved {
+                    SheetAction(.taskAlt, "In your library", enabled: false) {}
+                } else {
+                    SheetAction(.add, "Add to library") { closeThen(router) { app.add(video) } }
                 }
-            } else if saved {
-                SheetAction(.taskAlt, "In your library", enabled: false) {}
-            } else {
-                SheetAction(.add, "Add to library") { closeThen(router) { app.add(video) } }
-            }
-            if let cid = video.channelId {
-                SheetAction(.person, "Open channel") { closeThen(router) { router.push(.channel(cid, nil)) } }
-            }
-            if let url = video.publicURL {
-                SheetAction(.link, "Copy link") { closeThen(router) { app.copyLink(url) } }
-                SheetAction(.share, "Share") { closeThen(router) { app.shareLink(video.title, url) } }
+                if let cid = video.channelId {
+                    SheetAction(.person, "Open channel") { closeThen(router) { router.push(.channel(cid, nil)) } }
+                }
+                if let url = video.publicURL {
+                    SheetAction(.link, "Copy link") { closeThen(router) { app.copyLink(url) } }
+                    SheetAction(.share, "Share") { closeThen(router) { app.shareLink(video.title, url) } }
+                }
             }
             Spacer().frame(height: 10)
         }
@@ -268,48 +296,58 @@ struct TrackActionsSheet: View {
         let saved = app.isSaved(t.id)
         VStack(spacing: 0) {
             SheetHeader(artwork: t.thumbnailUrl, trackId: t.id, title: t.title, subtitle: t.channelName)
-            if showQueue {
-                SheetAction(.playlistPlay, "Play next") { closeThen(router) { app.playNext(t) } }
-                SheetAction(.queue, "Add to queue") { closeThen(router) { app.enqueue(t) } }
-            }
-            SheetAction(.playlistAdd, "Add to playlist") { router.present(.playlistPicker([t])) }
-            if saved {
-                SheetAction(t.favorite ? .heartFill : .heart, t.favorite ? "Remove from favourites" : "Add to favourites") {
-                    closeThen(router) { library.setFavorite(t.id, !t.favorite) }
+            SheetGroup {
+                // Groups keep each builder under ten children.
+                Group {
+                    if showQueue {
+                        SheetAction(.playlistPlay, "Play next") { closeThen(router) { app.playNext(t) } }
+                        SheetAction(.queue, "Add to queue") { closeThen(router) { app.enqueue(t) } }
+                    }
+                    SheetAction(.playlistAdd, "Add to playlist") { router.present(.playlistPicker([t])) }
+                    if saved {
+                        SheetAction(t.favorite ? .heartFill : .heart, t.favorite ? "Remove from favourites" : "Add to favourites") {
+                            closeThen(router) { library.setFavorite(t.id, !t.favorite) }
+                        }
+                    } else {
+                        SheetAction(.add, "Add to library") { closeThen(router) { app.add(t.asVideo) } }
+                    }
+                    if let cid = t.channelId {
+                        SheetAction(.person, "Open channel") { closeThen(router) { router.push(.channel(cid, nil)) } }
+                    }
+                    if let url = t.asVideo.publicURL {
+                        SheetAction(.link, "Copy link") { closeThen(router) { app.copyLink(url) } }
+                        SheetAction(.share, "Share link") { closeThen(router) { app.shareLink(t.title, url) } }
+                    }
                 }
-            } else {
-                SheetAction(.add, "Add to library") { closeThen(router) { app.add(t.asVideo) } }
-            }
-            if let cid = t.channelId {
-                SheetAction(.person, "Open channel") { closeThen(router) { router.push(.channel(cid, nil)) } }
-            }
-            if let url = t.asVideo.publicURL {
-                SheetAction(.link, "Copy link") { closeThen(router) { app.copyLink(url) } }
-                SheetAction(.share, "Share link") { closeThen(router) { app.shareLink(t.title, url) } }
-            }
-            if saved && (t.downloadState == .streaming || t.downloadState == .paused || t.downloadState == .failed) {
-                SheetAction(.download, t.downloadState == .failed ? "Retry download" : "Download") {
-                    closeThen(router) { app.retry(t.id) }
+                Group {
+                    if saved && (t.downloadState == .streaming || t.downloadState == .paused || t.downloadState == .failed) {
+                        SheetAction(.download, t.downloadState == .failed ? "Retry download" : "Download") {
+                            closeThen(router) { app.retry(t.id) }
+                        }
+                    }
+                    if t.isDownloaded {
+                        SheetAction(.note, "Share audio file") { closeThen(router) { app.shareAudioFile(t) } }
+                    }
+                    if saved {
+                        SheetAction(.rename, "Rename") {
+                            router.present(.name(title: "Rename track", initial: t.title, placeholder: "Title", confirm: "Rename") { name in
+                                library.rename(t.id, name)
+                            })
+                        }
+                    }
+                    SheetAction(.info, "Details") { router.present(.details(t)) }
+                    if selectable {
+                        SheetAction(.checkCircle, "Select") { closeThen(router) { router.selectRequest = t.id } }
+                    }
+                    if let pid = playlistId {
+                        SheetAction(.trash, "Remove from this playlist") { closeThen(router) { library.removeFromPlaylist(pid, t.id) } }
+                    }
                 }
             }
-            if t.isDownloaded {
-                SheetAction(.note, "Share audio file") { closeThen(router) { app.shareAudioFile(t) } }
-            }
-            if saved {
-                SheetAction(.rename, "Rename") {
-                    router.present(.name(title: "Rename track", initial: t.title, placeholder: "Title", confirm: "Rename") { name in
-                        library.rename(t.id, name)
-                    })
+            if playlistId == nil && saved {
+                SheetGroup {
+                    SheetAction(.trash, "Remove from library", danger: true) { closeThen(router) { app.remove([t]) } }
                 }
-            }
-            SheetAction(.info, "Details") { router.present(.details(t)) }
-            if selectable {
-                SheetAction(.checkCircle, "Select") { closeThen(router) { router.selectRequest = t.id } }
-            }
-            if let pid = playlistId {
-                SheetAction(.trash, "Remove from this playlist") { closeThen(router) { library.removeFromPlaylist(pid, t.id) } }
-            } else if saved {
-                SheetAction(.trash, "Remove from library", danger: true) { closeThen(router) { app.remove([t]) } }
             }
             Spacer().frame(height: 10)
         }
@@ -326,19 +364,22 @@ struct PlaylistPickerSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             SectionHeader(title: "Add to playlist", count: tracks.count)
-            SheetAction(.add, "New playlist") {
-                router.present(.name(title: "New playlist", initial: "", placeholder: "Name", confirm: "Create") { name in
-                    let id = library.createPlaylist(name)
-                    app.addToPlaylist(id, tracks)
-                })
+            SheetGroup {
+                SheetAction(.add, "New playlist") {
+                    router.present(.name(title: "New playlist", initial: "", placeholder: "Name", confirm: "Create") { name in
+                        let id = library.createPlaylist(name)
+                        app.addToPlaylist(id, tracks)
+                    })
+                }
             }
-            Hairline()
-            FitScroll(maxHeight: min(360, maxHeight - 140)) {
-                VStack(spacing: 0) {
-                    ForEach(library.playlists) { p in
-                        let all = tracks.allSatisfy { p.trackIds.contains($0.id) }
-                        SheetAction(all ? .taskAlt : .queue, p.name, enabled: !all, detail: "\(p.trackIds.count)") {
-                            closeThen(router) { app.addToPlaylist(p.id, tracks) }
+            if !library.playlists.isEmpty {
+                FitScroll(maxHeight: min(360, maxHeight - 160)) {
+                    SheetGroup {
+                        ForEach(library.playlists) { p in
+                            let all = tracks.allSatisfy { p.trackIds.contains($0.id) }
+                            SheetAction(all ? .taskAlt : .queue, p.name, enabled: !all, detail: "\(p.trackIds.count)") {
+                                closeThen(router) { app.addToPlaylist(p.id, tracks) }
+                            }
                         }
                     }
                 }
@@ -407,19 +448,23 @@ struct ChannelActionsSheet: View {
         let ch = library.channel(channel.id) ?? channel
         VStack(spacing: 0) {
             SectionHeader(title: ch.name)
-            SheetAction(.person, "Open channel") {
-                closeThen(router) { router.push(.channel(ch.id, ChannelItem(id: ch.id, name: ch.name, avatarUrl: ch.avatarUrl))) }
+            SheetGroup {
+                SheetAction(.person, "Open channel") {
+                    closeThen(router) { router.push(.channel(ch.id, ChannelItem(id: ch.id, name: ch.name, avatarUrl: ch.avatarUrl))) }
+                }
+                SheetAction(ch.autoDownload ? .close : .add, ch.autoDownload ? "Stop auto-adding uploads" : "Auto-add new uploads") {
+                    closeThen(router) { app.setAutoDownload(ch.id, !ch.autoDownload) }
+                }
+                SheetAction(.share, "Share channel") {
+                    closeThen(router) { app.shareLink(ch.name, "https://www.youtube.com/channel/\(ch.id)") }
+                }
             }
-            SheetAction(ch.autoDownload ? .close : .add, ch.autoDownload ? "Stop auto-adding uploads" : "Auto-add new uploads") {
-                closeThen(router) { app.setAutoDownload(ch.id, !ch.autoDownload) }
-            }
-            SheetAction(.share, "Share channel") {
-                closeThen(router) { app.shareLink(ch.name, "https://www.youtube.com/channel/\(ch.id)") }
-            }
-            SheetAction(.trash, "Remove channel", danger: true) {
-                closeThen(router) {
-                    library.removeChannel(ch.id)
-                    router.show("Removed \u{201C}\(ch.name)\u{201D}")
+            SheetGroup {
+                SheetAction(.trash, "Remove channel", danger: true) {
+                    closeThen(router) {
+                        library.removeChannel(ch.id)
+                        router.show("Removed \u{201C}\(ch.name)\u{201D}")
+                    }
                 }
             }
             Spacer().frame(height: 10)
@@ -437,17 +482,21 @@ struct PlaylistActionsSheet: View {
         let p = library.playlist(playlist.id) ?? playlist
         VStack(spacing: 0) {
             SectionHeader(title: p.name)
-            if library.tracks(in: p).contains(where: { $0.asVideo.publicURL != nil }) {
-                SheetAction(.share, "Share playlist") { closeThen(router) { app.sharePlaylist(p.name, library.tracks(in: p)) } }
+            SheetGroup {
+                if library.tracks(in: p).contains(where: { $0.asVideo.publicURL != nil }) {
+                    SheetAction(.share, "Share playlist") { closeThen(router) { app.sharePlaylist(p.name, library.tracks(in: p)) } }
+                }
+                SheetAction(.rename, "Rename") {
+                    router.present(.name(title: "Rename playlist", initial: p.name, placeholder: "Name", confirm: "Rename") { library.renamePlaylist(p.id, $0) })
+                }
             }
-            SheetAction(.rename, "Rename") {
-                router.present(.name(title: "Rename playlist", initial: p.name, placeholder: "Name", confirm: "Rename") { library.renamePlaylist(p.id, $0) })
-            }
-            SheetAction(.trash, "Delete playlist", danger: true) {
-                router.present(.confirm(title: "Delete \u{201C}\(p.name)\u{201D}?", message: "The tracks stay in your library.", confirm: "Delete", danger: true) {
-                    library.deletePlaylist(p.id)
-                    if router.stack(router.tab).last == .playlist(p.id) { router.pop() }
-                })
+            SheetGroup {
+                SheetAction(.trash, "Delete playlist", danger: true) {
+                    router.present(.confirm(title: "Delete \u{201C}\(p.name)\u{201D}?", message: "The tracks stay in your library.", confirm: "Delete", danger: true) {
+                        library.deletePlaylist(p.id)
+                        if router.stack(router.tab).last == .playlist(p.id) { router.pop() }
+                    })
+                }
             }
             Spacer().frame(height: 10)
         }
@@ -461,10 +510,12 @@ struct SortSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             SectionHeader(title: "Sort by")
-            ForEach(SortOrder.allCases, id: \.self) { o in
-                SheetAction(o == sort ? .check : sym(o), o.label, detail: o == sort ? "\u{25CF}" : nil) {
-                    sort = o
-                    router.dismissSheet()
+            SheetGroup {
+                ForEach(SortOrder.allCases, id: \.self) { o in
+                    SheetAction(o == sort ? .check : sym(o), o.label, detail: o == sort ? "\u{25CF}" : nil) {
+                        sort = o
+                        router.dismissSheet()
+                    }
                 }
             }
             Spacer().frame(height: 10)
@@ -556,10 +607,11 @@ private struct ModalCard: View {
         case .details(let t):
             VStack(alignment: .leading, spacing: 10) {
                 Text(t.title).style(.bodyStrong).foregroundColor(c.text).fixedSize(horizontal: false, vertical: true)
+                // Figures and ids in mono; names and words in the text face.
                 ForEach(detailRows(t), id: \.0) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Overline(row.0).frame(width: 78, alignment: .leading)
-                        Text(row.1).style(.mono).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(row.0).style(.small).foregroundColor(c.textTertiary).lineLimit(1).frame(width: 78, alignment: .leading)
+                        Text(row.1).style(row.2 ? .mono : .small).foregroundColor(c.text).frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                     }
                 }
@@ -616,17 +668,19 @@ private struct ModalCard: View {
         }
     }
 
-    private func detailRows(_ t: Track) -> [(String, String)] {
-        var rows: [(String, String)] = [("Channel", t.channelName), ("Length", Fmt.duration(t.durationSec)), ("Status", Fmt.downloadStatus(t))]
-        if t.fileSizeBytes > 0 { rows.append(("Size", Fmt.bytes(t.fileSizeBytes))) }
-        if let s = t.sourceUsed { rows.append(("Source", s)) }
-        if let m = t.mimeType { rows.append(("Format", m)) }
+    /// Label, value, and whether the value is a figure (shown in mono).
+    private func detailRows(_ t: Track) -> [(String, String, Bool)] {
+        var rows: [(String, String, Bool)] = [("Channel", t.channelName, false), ("Length", Fmt.duration(t.durationSec), true),
+                                              ("Status", Fmt.downloadStatus(t), false)]
+        if t.fileSizeBytes > 0 { rows.append(("Size", Fmt.bytes(t.fileSizeBytes), true)) }
+        if let s = t.sourceUsed { rows.append(("Source", s, false)) }
+        if let m = t.mimeType { rows.append(("Format", m, true)) }
         if t.addedAt > 0 {
             let f = DateFormatter(); f.dateStyle = .medium
-            rows.append(("Added", f.string(from: Date(timeIntervalSince1970: Double(t.addedAt) / 1000))))
+            rows.append(("Added", f.string(from: Date(timeIntervalSince1970: Double(t.addedAt) / 1000)), false))
         }
-        rows.append(("Plays", "\(t.playCount)"))
-        rows.append(("Track ID", t.id))
+        rows.append(("Plays", "\(t.playCount)", true))
+        rows.append(("Track ID", t.id, true))
         return rows
     }
 }

@@ -239,6 +239,27 @@ private struct TapHold: ViewModifier {
     }
 }
 
+// MARK: - Tonal fill
+
+/// Linear blend of two 0xRRGGBB colours, [t] of the way from [a] to [b].
+private func blendRGB(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
+    func ch(_ v: UInt32, _ shift: UInt32) -> Double { Double((v >> shift) & 0xFF) }
+    func mixed(_ shift: UInt32) -> UInt32 {
+        let v = ch(a, shift) + (ch(b, shift) - ch(a, shift)) * t
+        return UInt32(max(0, min(255, v.rounded()))) << shift
+    }
+    return mixed(16) | mixed(8) | mixed(0)
+}
+
+extension SlateColors {
+    /// The fill of tonal controls (secondary buttons, unselected chips and segments, tonal circles): one step up
+    /// from the surface, leaning a little toward the accent so it carries the palette. No outline needed.
+    var tonalRGB: UInt32 { blendRGB(raw[3], raw[9], isDark ? 0.07 : 0.05) }
+    var tonal: Color { Color(rgb: tonalRGB) }
+    /// A tonal fill tinted toward the danger colour, for destructive secondary buttons.
+    var tonalDanger: Color { Color(rgb: blendRGB(tonalRGB, raw[12], isDark ? 0.16 : 0.09)) }
+}
+
 // MARK: - Buttons
 
 enum CircleSize {
@@ -267,7 +288,7 @@ struct CircleButton<Label: View>: View {
         let tint: Color
         switch (style, active) {
         case (.filled, _), (_, true): fill = c.accent; line = .clear; tint = c.onAccent
-        case (.tonal, _): fill = c.raised; line = c.hairlineStrong; tint = c.text
+        case (.tonal, _): fill = c.tonal; line = .clear; tint = c.text
         case (.outline, _): fill = .clear; line = c.hairlineStrong; tint = c.text
         case (.ghost, _): fill = .clear; line = .clear; tint = c.text
         }
@@ -277,7 +298,7 @@ struct CircleButton<Label: View>: View {
         } label: {
             ZStack {
                 Circle().fill(fill)
-                if line != .clear { Circle().strokeBorder(line, lineWidth: style == .outline ? 1.5 : 1) }
+                if line != .clear { Circle().strokeBorder(line, lineWidth: 1) }
                 content(enabled ? tint : c.textTertiary)
             }
             .frame(width: size, height: size)
@@ -332,8 +353,8 @@ struct PillButton: View {
         let tint: Color
         switch style {
         case .primary: fill = dim ? c.high : c.accent; line = nil; tint = dim ? c.textTertiary : c.onAccent
-        case .secondary: fill = c.raised; line = c.hairlineStrong; tint = c.text
-        case .danger: fill = c.raised; line = c.hairlineStrong; tint = c.danger
+        case .secondary: fill = c.tonal; line = nil; tint = dim ? c.textTertiary : c.text
+        case .danger: fill = dim ? c.tonal : c.tonalDanger; line = nil; tint = dim ? c.textTertiary : c.danger
         case .ghost: fill = .clear; line = nil; tint = c.accent
         }
         return Button {
@@ -410,8 +431,8 @@ struct SlateToggle: View {
     var body: some View {
         let c = theme.colors
         ZStack(alignment: isOn ? .trailing : .leading) {
-            Capsule().fill(isOn ? c.accent : c.bg)
-            Capsule().strokeBorder(isOn ? Color.clear : c.hairlineStrong, lineWidth: 1)
+            Capsule().fill(isOn ? c.accent : c.tonal)
+            Capsule().strokeBorder(isOn ? Color.clear : c.hairlineStrong, lineWidth: 1.5)
             StarShape(isOn ? .cookie9 : StarSpec(points: 9, inner: 0.995, round: 0.5), spin: isOn ? 40 : 0)
                 .fill(isOn ? c.onAccent : c.textTertiary)
                 .frame(width: isOn ? 22 : 18, height: isOn ? 22 : 18)
@@ -431,42 +452,161 @@ struct SlateToggle: View {
     }
 }
 
-/// A row of equal pills; the chosen one fills with the accent. [counts] adds a small number after a label.
+/// A connected button group. Every segment is tonal, the ends are round and the joins tight; the selected segment
+/// fills with the accent, springs fully round and widens a little. Each segment is as wide as its own label and
+/// badge need, and they share whatever room is left, so a label never shrinks or clips. [counts] adds a small
+/// accent badge after a label.
 struct SegmentedTabs<T: Hashable>: View {
     let items: [(T, String)]
     @Binding var selection: T
     var counts: [T: Int] = [:]
     var height: CGFloat = 44
     @EnvironmentObject var theme: Theme
+    /// Each segment's natural content width, measured unseen.
+    @State var natural: [Int: CGFloat] = [:]
+
+    private var gap: CGFloat { 3 }
+    private var join: CGFloat { 8 }
+    /// The most side padding a segment gets beyond its own slim margin.
+    private var maxPad: CGFloat { 10 }
+    /// The slim margin every segment keeps on each side of its label.
+    private var margin: CGFloat { 6 }
+
+    var body: some View {
+        GeometryReader { geo in
+            let widths = layout(geo.size.width)
+            HStack(spacing: gap) {
+                ForEach(items.indices, id: \.self) { i in
+                    segment(i).frame(width: widths[i])
+                }
+            }
+            .frame(width: geo.size.width, height: height, alignment: .leading)
+        }
+        .frame(height: height)
+        // Measures each label and badge at its natural size, unseen, so the layout above can size segments to fit.
+        .background(measurer)
+    }
+
+    private var measurer: some View {
+        HStack(spacing: 0) {
+            ForEach(items.indices, id: \.self) { i in
+                content(i, on: false)
+                    .fixedSize()
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: SegmentWidthKey.self, value: [i: g.size.width])
+                    })
+            }
+        }
+        .fixedSize()
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onPreferenceChange(SegmentWidthKey.self) { w in if w != natural { natural = w } }
+    }
+
+    /// Widths for each segment: what its content needs, then the room left over shared out, the selected
+    /// segment taking a little more. If even the content doesn't fit, everything gives up the same share.
+    private func layout(_ total: CGFloat) -> [CGFloat] {
+        let n = items.count
+        guard n > 0 else { return [] }
+        let available = max(0, total - gap * CGFloat(n - 1))
+        guard natural.count == n else { return Array(repeating: available / CGFloat(n), count: n) }
+        let content = (0..<n).map { (natural[$0] ?? 0) + margin * 2 }
+        let needed = content.reduce(0, +)
+        guard needed > 0 else { return Array(repeating: available / CGFloat(n), count: n) }
+        if needed <= available {
+            let pad = min(maxPad, (available - needed) / CGFloat(2 * n))
+            let base = content.map { $0 + pad * 2 }
+            let weights = items.indices.map { items[$0].0 == selection ? 2.2 : 1.0 }
+            let sum = weights.reduce(0, +)
+            let spare = max(0, available - base.reduce(0, +))
+            return base.indices.map { base[$0] + spare * CGFloat(weights[$0] / sum) }
+        }
+        return content.map { $0 * available / needed }
+    }
+
+    private func content(_ i: Int, on: Bool) -> some View {
+        let c = theme.colors
+        let value = items[i].0
+        return HStack(spacing: 5) {
+            Text(items[i].1).style(.button).foregroundColor(on ? c.onAccent : c.textSecondary).lineLimit(1)
+            if let n = counts[value], n > 0 { TabBadge(count: n, inverted: on) }
+        }
+    }
+
+    private func segment(_ i: Int) -> some View {
+        let c = theme.colors
+        let value = items[i].0
+        let on = value == selection
+        let full = height / 2
+        let shape = SegmentShape(leading: on || i == 0 ? full : join, trailing: on || i == items.count - 1 ? full : join)
+        return Button {
+            guard !on else { return }
+            Haptics.tick()
+            withAnimation(Motion.snappy) { selection = value }
+        } label: {
+            content(i, on: on)
+                .padding(.horizontal, margin)
+                .frame(maxWidth: .infinity, minHeight: height)
+                .background(shape.fill(on ? c.accent : c.tonal))
+                .contentShape(shape)
+        }
+        .buttonStyle(PressStyle(scale: 0.95))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+private struct SegmentWidthKey: PreferenceKey {
+    static var defaultValue: [Int: CGFloat] { [:] }
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// A rounded rectangle with its own corner radius on each side, so a segment's joins can be tight and its ends round.
+private struct SegmentShape: Shape {
+    var leading: CGFloat
+    var trailing: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(leading, trailing) }
+        set { leading = newValue.first; trailing = newValue.second }
+    }
+
+    func path(in r: CGRect) -> Path {
+        let l = min(leading, r.height / 2, r.width / 2)
+        let t = min(trailing, r.height / 2, r.width / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + l, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - t, y: r.minY))
+        p.addArc(center: CGPoint(x: r.maxX - t, y: r.minY + t), radius: t, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - t))
+        p.addArc(center: CGPoint(x: r.maxX - t, y: r.maxY - t), radius: t, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX + l, y: r.maxY))
+        p.addArc(center: CGPoint(x: r.minX + l, y: r.maxY - l), radius: l, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + l))
+        p.addArc(center: CGPoint(x: r.minX + l, y: r.minY + l), radius: l, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// A count in a small capsule: accent on a tonal segment, reversed on a filled one. Caps at 99+.
+private struct TabBadge: View {
+    let count: Int
+    let inverted: Bool
+    @EnvironmentObject var theme: Theme
 
     var body: some View {
         let c = theme.colors
-        HStack(spacing: 3) {
-            ForEach(items.indices, id: \.self) { i in
-                let value = items[i].0
-                let label = items[i].1
-                let on = value == selection
-                Button {
-                    guard !on else { return }
-                    Haptics.tick()
-                    withAnimation(Motion.snappy) { selection = value }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(label).style(.bodyStrong).foregroundColor(on ? c.onAccent : c.textSecondary).lineLimit(1).minimumScaleFactor(0.75)
-                        if let n = counts[value], n > 0 {
-                            Text("\(n)").style(.monoSmall).foregroundColor(on ? c.onAccent : c.textSecondary)
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: height)
-                    .background(Capsule().fill(on ? c.accent : c.surface))
-                    .overlay(Capsule().strokeBorder(on ? Color.clear : c.hairline, lineWidth: 1))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(PressStyle(scale: 0.95))
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
+        let label: String = count > 99 ? "99+" : String(count)
+        Text(label).style(.monoSmall)
+            .foregroundColor(inverted ? c.accent : c.onAccent)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 4)
+            .frame(minWidth: 17, minHeight: 17)
+            .background(Capsule().fill(inverted ? c.onAccent : c.accent))
     }
 }
 
@@ -485,12 +625,11 @@ struct Chip: View {
         } label: {
             HStack(spacing: 6) {
                 if let s = sym { Glyph(s, size: 14, color: selected ? c.onAccent : c.textSecondary) }
-                Text(label).style(.small).foregroundColor(selected ? c.onAccent : c.text).lineLimit(1)
+                Text(label).style(.small).foregroundColor(selected ? c.onAccent : c.textSecondary).lineLimit(1)
             }
             .padding(.horizontal, 14)
             .frame(height: 34)
-            .background(Capsule().fill(selected ? c.accent : c.raised))
-            .overlay(Capsule().strokeBorder(selected ? Color.clear : c.hairlineStrong, lineWidth: 1))
+            .background(Capsule().fill(selected ? c.accent : c.tonal))
         }
         .buttonStyle(PressStyle(scale: 0.94))
         .animation(Motion.snappy, value: selected)
@@ -499,21 +638,23 @@ struct Chip: View {
 
 // MARK: - Text bits
 
+/// A small sentence-case label for metadata and captions. Shown as written: no capitals added.
 struct Overline: View {
     let text: String
     var color: Color? = nil
     @EnvironmentObject var theme: Theme
     init(_ text: String, color: Color? = nil) { self.text = text; self.color = color }
-    var body: some View { Text(text.uppercased()).style(.overline).foregroundColor(color ?? theme.colors.textTertiary).lineLimit(1) }
+    var body: some View { Text(text).style(.overline).foregroundColor(color ?? theme.colors.textTertiary).lineLimit(1) }
 }
 
+/// A quiet figure beside a title rather than a badge: the title leads, the count follows. Mono only when the
+/// text is purely a number; words stay in the text face.
 struct CountBadge: View {
     let text: String
     @EnvironmentObject var theme: Theme
     var body: some View {
-        Text(text).style(.monoSmall).lineLimit(1).foregroundColor(theme.colors.textSecondary)
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .background(Capsule().fill(theme.colors.high))
+        let numeric = !text.contains { $0.isLetter }
+        Text(text).style(numeric ? .mono : .small).lineLimit(1).foregroundColor(theme.colors.textTertiary)
     }
 }
 
@@ -530,9 +671,14 @@ struct SectionHeader: View {
         let c = theme.colors
         HStack(spacing: 0) {
             ShapeMark(seed: title).fill(c.accent).frame(width: 22, height: 22)
-            Text(title).style(.title).foregroundColor(c.text).lineLimit(1).padding(.leading, 14).layoutPriority(1)
-            if let n = count, n > 0 { CountBadge(text: "\(n)").padding(.leading, 10) }
-            if let n = note { CountBadge(text: n).padding(.leading, 10) }
+            // The title and its count share a baseline in their own row, which is centred against the action.
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).style(.title).foregroundColor(c.text).lineLimit(1).layoutPriority(1)
+                    .accessibilityAddTraits(.isHeader)
+                if let n = count, n > 0 { CountBadge(text: "\(n)") }
+                if let n = note { CountBadge(text: n) }
+            }
+            .padding(.leading, 14)
             Spacer(minLength: 8)
             if let a = action, let f = onAction {
                 Button {
@@ -773,23 +919,33 @@ struct TrackRow: View {
         let done = track.downloadState == .done
         HStack(spacing: 0) {
             if selectionMode { SelectionBox(selected: selected).padding(.trailing, 14).transition(.move(edge: .leading).combined(with: .opacity)) }
-            ZStack {
-                Color.clear.overlay(RemoteImage(url: track.thumbnailUrl, trackId: track.id, pixels: 160))
-                if isCurrent {
-                    c.bg.opacity(0.66)
-                    Equalizer(playing: isPlaying)
-                }
-            }
-            .frame(width: 52, height: 52)
-            .clipShape(isCurrent ? ErasedShape(StarShape(.cookie9)) : ErasedShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous)))
-            .animation(Motion.springy, value: isCurrent)
+            Color.clear.overlay(RemoteImage(url: track.thumbnailUrl, trackId: track.id, pixels: 160))
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.s, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
-                Text(track.title).style(.bodyStrong).foregroundColor(isCurrent ? c.accent : c.text).lineLimit(1)
+                HStack(spacing: 0) {
+                    // The row that is playing says so with a small live equalizer ahead of its title, and leaves
+                    // the artwork and the title's colour alone.
+                    if isCurrent {
+                        Equalizer(playing: isPlaying, size: 13)
+                            .padding(.trailing, 8)
+                            .transition(.opacity.combined(with: .scale(scale: 0.4, anchor: .leading)))
+                            .accessibilityLabel(isPlaying ? "Now playing" : "Paused")
+                    }
+                    Text(track.title).style(.bodyStrong).foregroundColor(c.text).lineLimit(1)
+                }
+                .animation(Motion.snappy, value: isCurrent)
                 HStack(spacing: 0) {
                     if track.favorite { Glyph(.heartFill, size: 11, color: c.accent).padding(.trailing, 6) }
                     Text(done ? track.channelName : Fmt.downloadStatus(track)).style(.small)
                         .foregroundColor(track.downloadState == .failed ? c.danger : c.textSecondary).lineLimit(1)
                     Text(Fmt.duration(track.durationSec)).style(.monoSmall).foregroundColor(c.textTertiary).padding(.leading, 8).fixedSize()
+                    if done && !selectionMode {
+                        // Downloaded is the usual state, so it is a quiet mark in the metadata, not a control.
+                        Glyph(.check, size: 13, color: c.textTertiary, weight: .bold)
+                            .padding(.leading, 5)
+                            .accessibilityLabel("Downloaded")
+                    }
                 }
                 if track.downloadState == .downloading || track.downloadState == .resolving {
                     DitherProgressBar(progress: track.progress, height: 3, indeterminate: track.downloadState == .resolving)
@@ -799,8 +955,9 @@ struct TrackRow: View {
             .padding(.leading, 14)
             Spacer(minLength: 6)
             if !selectionMode {
-                if showDownload { DownloadIndicator(track: track, onRetry: onRetry ?? {}, onCancel: onCancel ?? {}) }
-                if let m = onMore { CircleButton(.more, "More options for \(track.title)", size: .s, tint: c.textTertiary, iconSize: 20, action: m) }
+                // In progress, queued, failed and streaming tracks keep their control; downloaded ones show the check.
+                if showDownload && !done { DownloadIndicator(track: track, onRetry: onRetry ?? {}, onCancel: onCancel ?? {}) }
+                if let m = onMore { CircleButton(.more, "More options for \(track.title)", size: .s, tint: c.textTertiary, iconSize: 17, action: m) }
             } else {
                 Spacer().frame(width: 12)
             }
@@ -878,7 +1035,7 @@ struct ChannelRow<Trailing: View>: View {
                 .frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).style(.bodyStrong).foregroundColor(c.text).lineLimit(1)
-                Text(subtitle).style(.monoSmall).foregroundColor(c.textTertiary).lineLimit(1)
+                Text(subtitle).style(.small).foregroundColor(c.textSecondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 14)
@@ -948,16 +1105,20 @@ struct ErrorState: View {
 struct CardBackground: ViewModifier {
     var radius: CGFloat = Radius.l
     var fill: Color? = nil
+    /// A hairline around the fill. Pass false for a plain filled surface, set off by its fill alone.
+    var outline = true
     @EnvironmentObject var theme: Theme
     func body(content: Content) -> some View {
         content
             .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill ?? theme.colors.surface))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(theme.colors.hairline, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(outline ? theme.colors.hairline : Color.clear, lineWidth: 1))
     }
 }
 
 extension View {
-    func card(radius: CGFloat = Radius.l, fill: Color? = nil) -> some View { modifier(CardBackground(radius: radius, fill: fill)) }
+    func card(radius: CGFloat = Radius.l, fill: Color? = nil, outline: Bool = true) -> some View {
+        modifier(CardBackground(radius: radius, fill: fill, outline: outline))
+    }
 }
 
 struct SlateField: View {

@@ -274,7 +274,11 @@ enum ThemeMode: String, Codable, CaseIterable { case system = "SYSTEM", light = 
 enum ColorPalette: String, Codable, CaseIterable {
     case slate = "SLATE", graphite = "GRAPHITE", moss = "MOSS", dune = "DUNE", plum = "PLUM", harbor = "HARBOR"
     case rose = "ROSE", cobalt = "COBALT", citrus = "CITRUS"
+    // Saved by raw value: only ever append.
+    case blossom = "BLOSSOM", bubblegum = "BUBBLEGUM", peach = "PEACH", lilac = "LILAC", mint = "MINT", butter = "BUTTER"
     var label: String { rawValue.prefix(1) + rawValue.dropFirst().lowercased() }
+    /// A bright pastel or neon accent rather than a quiet tint; the picker groups these under Bright.
+    var isBright: Bool { [.rose, .cobalt, .citrus, .blossom, .bubblegum, .peach, .lilac, .mint, .butter].contains(self) }
 }
 
 /// What sits behind every screen: nothing (the theme background), the user's own photo or a built-in picture.
@@ -282,6 +286,8 @@ enum ColorPalette: String, Codable, CaseIterable {
 enum WallpaperStyle: String, Codable, CaseIterable {
     case none = "NONE", photo = "PHOTO", eclipse = "ECLIPSE", dunes = "DUNES", tide = "TIDE", prism = "PRISM"
     var label: String { rawValue.prefix(1) + rawValue.dropFirst().lowercased() }
+    /// A bright pastel or neon accent rather than a quiet tint; the picker groups these under Bright.
+    var isBright: Bool { [.rose, .cobalt, .citrus, .blossom, .bubblegum, .peach, .lilac, .mint, .butter].contains(self) }
     /// Drawn by the app rather than chosen from the photo library.
     var isPreset: Bool { self != .none && self != .photo }
 }

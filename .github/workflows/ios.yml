@@ -134,6 +134,10 @@ jobs:
           shoot 13-settings-plum -demoTheme dark -demoPalette plum -demoScreen settings
           shoot 14-home-wallpaper -demoTheme dark -demoPalette cobalt -demoAccents -demoWallpaper tide
           shoot 15-light-effects -demoTheme dark -demoLightEffects -demoScreen nowplaying
+          shoot 16-home-blossom -demoTheme dark -demoPalette blossom
+          shoot 17-now-playing-lilac -demoTheme dark -demoPalette lilac -demoScreen nowplaying
+          shoot 18-stats-peach -demoTheme dark -demoPalette peach -demoScreen stats
+          shoot 19-settings-mint -demoTheme dark -demoPalette mint -demoScreen settings
           xcrun simctl spawn "$DEV" log show --last 3m --predicate 'process == "Listen"' --style compact > shots/app-log.txt 2>&1 || true
           ls -la shots
 

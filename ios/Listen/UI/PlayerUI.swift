@@ -44,7 +44,8 @@ final class VisualizerLevels {
 
 // MARK: - Seek bar
 
-/// Played part as a line (waving while music plays), a thumb, then a thin track with the buffered part dotted.
+/// Played part as a line (waving while music plays), a thumb, then a thin track. With dither accents on, the
+/// buffered stretch is dotted and its end dissolves into the track, and the thumb's rim breaks up into dots.
 struct SeekBar: View {
     var fraction: Double
     var buffered: Double = 0
@@ -65,6 +66,8 @@ struct SeekBar: View {
             let x = inset + w * f
             let mid = geo.size.height / 2
             let b = CGFloat(min(1, max(0, buffered)))
+            let accents = theme.ditherAccents
+            let held = scrub != nil
             ZStack(alignment: .topLeading) {
                 // Remaining track.
                 Capsule().fill(c.hairlineStrong)
@@ -72,22 +75,26 @@ struct SeekBar: View {
                     .position(x: (x + 8 + inset + w) / 2, y: mid)
                     .opacity(f < 0.995 ? 1 : 0)
                 if b > f + 0.01 {
-                    DitherImage(image: DitherCache.image("buffered", cols: 200, rows: 2, cell: 2, color: c.textTertiaryRGB) { _, _ in 0.5 })
-                        .frame(width: max(0, min(inset + w * b, inset + w) - x - 8), height: 4)
-                        .clipShape(Capsule())
-                        .position(x: (x + 8 + min(inset + w * b, inset + w)) / 2, y: mid)
+                    bufferedStretch(from: x + 8, to: min(inset + w * b, inset + w), inset: inset, mid: mid)
                 }
                 Circle().fill(c.textTertiary).frame(width: 6, height: 6).position(x: inset + w, y: mid)
                 // Played.
                 WaveLine(phase: phase, amplitude: amplitude * 4, wavelength: 22)
-                    .stroke(c.accent, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                    .stroke(enabled ? c.accent : c.textTertiary, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
                     .frame(width: max(0, x - inset - 7), height: 16)
                     .position(x: (inset + x - 7) / 2, y: mid)
-                // Thumb.
-                RoundedRectangle(cornerRadius: 2).fill(c.accent)
-                    .frame(width: scrub != nil ? 6 : 4, height: scrub != nil ? 30 : 24)
+                // Thumb, its rim dissolving into dots when dither accents are on.
+                if accents > 0 && enabled {
+                    DitherImage(image: SeekBar.rim(width: held ? 6 : 4, height: held ? 30 : 24, color: c.accentRGB))
+                        .frame(width: (held ? 6 : 4) + SeekBar.rimCells * 2, height: (held ? 30 : 24) + SeekBar.rimCells * 2)
+                        .opacity(0.5 + 0.5 * accents)
+                        .position(x: x, y: mid)
+                        .allowsHitTesting(false)
+                }
+                RoundedRectangle(cornerRadius: 2).fill(enabled ? c.accent : c.textTertiary)
+                    .frame(width: held ? 6 : 4, height: held ? 30 : 24)
                     .position(x: x, y: mid)
-                    .animation(Motion.snappy, value: scrub != nil)
+                    .animation(Motion.snappy, value: held)
             }
             .contentShape(Rectangle())
             .gesture(
@@ -120,11 +127,59 @@ struct SeekBar: View {
             }
         }
     }
+
+    /// The loaded stretch ahead of the thumb. With dither accents, dots anchored to the bar's start (so they never
+    /// crawl as the thumb moves) that thin out to nothing over the last few points; otherwise a quiet solid line.
+    @ViewBuilder
+    private func bufferedStretch(from start: CGFloat, to end: CGFloat, inset: CGFloat, mid: CGFloat) -> some View {
+        let c = theme.colors
+        let accents = theme.ditherAccents
+        if end > start {
+            if accents > 0 {
+                // Whole cells from the bar's start, in steps of two so the image isn't remade on every tick.
+                let cols = max(2, Int((end - inset) / 2) * 2)
+                let width = CGFloat(cols)
+                let hidden = min(width, max(0, start - inset))
+                let tail = Double(SeekBar.tailCells)
+                DitherImage(image: DitherCache.image("buffered", cols: cols, rows: 4, cell: 1, color: c.accentRGB) { x, _ in
+                    0.5 * min(1, Double(cols - x) / tail)
+                })
+                .frame(width: width, height: 4)
+                .mask(HStack(spacing: 0) {
+                    Color.clear.frame(width: hidden)
+                    Color.black
+                })
+                .opacity(0.54 * (0.5 + 0.5 * accents))
+                .position(x: inset + width / 2, y: mid)
+            } else {
+                Capsule().fill(c.textTertiary.opacity(0.55))
+                    .frame(width: end - start, height: 4)
+                    .position(x: (start + end) / 2, y: mid)
+            }
+        }
+    }
+
+    private static let tailCells = 16
+    private static let rimCells: CGFloat = 4
+
+    /// Dots around a [width] × [height] thumb that thin out to nothing a few points away from it.
+    private static func rim(width: CGFloat, height: CGFloat, color: UInt32) -> UIImage? {
+        let pad = Int(rimCells)
+        let cols = Int(width) + pad * 2, rows = Int(height) + pad * 2
+        return DitherCache.image("thumbRim", cols: cols, rows: rows, cell: 1, color: color) { x, y in
+            let dx = max(0, max(pad - x, x - (cols - pad - 1)))
+            let dy = max(0, max(pad - y, y - (rows - pad - 1)))
+            let d = max(dx, dy)
+            if d == 0 { return 0 }
+            return 0.7 * (1 - Double(d - 1) / Double(pad))
+        }
+    }
 }
 
 // MARK: - Mini player
 
-/// The floating card above the nav: artwork, title, a play button ringed with progress, and next. Swipe to skip.
+/// The floating card above the nav: artwork, title and artist over a short progress line, a play glyph and next.
+/// Swipe to skip.
 struct MiniPlayer: View {
     let track: Track
     @EnvironmentObject var player: PlayerEngine
@@ -141,23 +196,23 @@ struct MiniPlayer: View {
                 .clipShape(StarShape(going ? .cookie9 : StarSpec(points: 9, inner: 0.995, round: 0.5)))
                 .animation(Motion.springy, value: going)
                 .padding(.leading, 10)
-            VStack(alignment: .leading, spacing: 1) {
+            // Title, artist and progress stack to the artwork's height.
+            VStack(alignment: .leading, spacing: 0) {
                 Text(track.title).style(.bodyStrong).foregroundColor(c.text).lineLimit(1)
                 Text(player.isBuffering ? "Buffering\u{2026}" : track.channelName).style(.small).foregroundColor(c.textSecondary).lineLimit(1)
+                MiniProgress()
+                    .padding(.top, 6)
+                    .padding(.trailing, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 12)
             .offset(x: offset * 0.6)
             .opacity(1 - min(0.8, Double(abs(offset)) / 200))
-            ZStack {
-                MiniProgressRing(buffering: player.isBuffering)
-                    .frame(width: 46, height: 46)
-                CircleButton(label: going ? "Pause" : "Play", size: 36, style: .filled, haptic: false, action: {
-                    Haptics.tap()
-                    player.playPause()
-                }) { tint in PlayPauseIcon(playing: going, color: tint, size: 22) }
-            }
-            .padding(.leading, 6)
+            CircleButton(label: going ? "Pause" : "Play", size: 44, style: .ghost, haptic: false, action: {
+                Haptics.tap()
+                player.playPause()
+            }) { tint in PlayPauseIcon(playing: going, color: tint, size: 26) }
+                .padding(.leading, 4)
             CircleButton(.next, "Next track", size: .s, iconSize: 24) { player.next() }
                 .padding(.trailing, 6)
         }
@@ -182,20 +237,49 @@ struct MiniPlayer: View {
     }
 }
 
-/// Progress round the mini play button; the clock ticks slowly while only this is showing.
-private struct MiniProgressRing: View {
-    let buffering: Bool
+/// A short rounded track under the title and artist. The played part has a rounded head; with dither accents on,
+/// that head dissolves into the track over about 16 points instead. The clock ticks slowly while only this shows.
+private struct MiniProgress: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var theme: Theme
-    var body: some View { Ring(clock: player.clock, buffering: buffering, theme: theme) }
+    var body: some View { Bar(clock: player.clock, colors: theme.colors, dither: theme.ditherAccents > 0) }
 
-    private struct Ring: View {
+    private struct Bar: View {
         @ObservedObject var clock: PlaybackClock
-        let buffering: Bool
-        let theme: Theme
+        let colors: SlateColors
+        let dither: Bool
+        private let head: CGFloat = 16
+
         var body: some View {
-            RingProgress(progress: clock.fraction, lineWidth: 2.5, track: theme.colors.hairlineStrong, fill: theme.colors.accent,
-                         spinning: buffering && theme.richMotion)
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                let end = w * CGFloat(clock.fraction)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(colors.hairlineStrong)
+                    if end > 0 {
+                        if dither {
+                            // Whole points, so the solid part and the dissolve meet without a seam.
+                            let start = (end - min(head, end)).rounded()
+                            HStack(spacing: 0) {
+                                Rectangle().fill(colors.accent).frame(width: start)
+                                DitherImage(image: DitherCache.image("miniHead", cols: Int(head), rows: 3, cell: 1, color: colors.accentRGB) { x, _ in
+                                    1 - (Double(x) + 0.5) / 16
+                                })
+                                .frame(width: head, height: h)
+                                .frame(width: max(0, end - start), height: h, alignment: .leading)
+                                .clipped()
+                            }
+                            .frame(width: w, height: h, alignment: .leading)
+                            .clipShape(Capsule())
+                        } else {
+                            Capsule().fill(colors.accent).frame(width: max(h, end), height: h)
+                        }
+                    }
+                }
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
         }
     }
 }
@@ -213,10 +297,11 @@ struct NowPlayingScreen: View {
     @State var levels = VisualizerLevels()
     @State var backdrop: UIImage?
     @State var palette: [ImageLoader.RGB] = []
+    @State var showLyrics = false
 
     /// The visualizer and moving parts run only while they can be seen and the music plays.
     private var animating: Bool {
-        scenePhase == .active && router.playerExpanded && router.sheet == nil && router.modal == nil
+        scenePhase == .active && router.playerExpanded && router.sheet == nil && router.modal == nil && !showLyrics
             && player.isPlaying && !player.isBuffering && theme.richMotion && theme.visualizer
     }
 
@@ -253,6 +338,8 @@ struct NowPlayingScreen: View {
                     }
                 }
         )
+        // Outside the collapse gesture, so the lyrics scroll freely.
+        .overlay(lyricsLayer)
         .onAppear { updateAnalysis() }
         .onDisappear { player.spectrum.analyze = false }
         .onChange(of: animating) { _ in updateAnalysis() }
@@ -293,51 +380,86 @@ struct NowPlayingScreen: View {
 
     @ViewBuilder
     private func content(_ t: Track, compact: Bool, size: CGSize) -> some View {
+        let moving = animating && !theme.lightEffects
         VStack(spacing: 0) {
             topBar
-            ArtSlot(track: t, levels: levels, animating: animating && !theme.lightEffects, palette: palette)
+            // The artwork shares the 24 point margin of the title and the seek bar, and sits on its slot's floor so
+            // the spectrum and title keep the same distance from it whatever its size.
+            ArtSlot(track: t, levels: levels, animating: moving, palette: palette)
                 .padding(.horizontal, 24)
-                .padding(.vertical, compact ? 8 : 18)
+                .padding(.top, compact ? 6 : 12)
+                .padding(.bottom, compact ? 6 : 12)
                 .frame(maxHeight: .infinity)
             if theme.visualizer {
                 SpectrumTrace(levels: levels, live: animating)
                     .frame(height: compact ? 38 : 54)
                     .accessibilityHidden(true)
+            } else {
+                Spacer().frame(height: compact ? 6 : 12)
             }
             TitleBlock(track: library.track(t.id) ?? t)
+            Spacer().frame(height: compact ? 2 : 12)
+            SeekSection(clock: player.clock, levels: levels, animating: moving)
+            Spacer().frame(height: compact ? 0 : 6)
+            Transport(compact: compact)
             Spacer().frame(height: compact ? 4 : 14)
-            SeekSection(clock: player.clock, levels: levels, animating: animating && !theme.lightEffects)
-            Spacer().frame(height: compact ? 2 : 10)
-            Transport(compact: compact, levels: levels, animating: animating && !theme.lightEffects)
-            Spacer().frame(height: compact ? 4 : 16)
-            BottomActions(compact: compact)
-            Spacer().frame(height: 8)
+            BottomActions(compact: compact, lyricsOpen: showLyrics) {
+                withAnimation(Motion.sheet) { showLyrics = true }
+            }
+            Spacer().frame(height: compact ? 4 : 10)
         }
     }
 
     private var topBar: some View {
         let c = theme.colors
         return HStack {
-            CircleButton(.chevronDown, "Collapse player", style: .tonal, iconSize: 26) {
+            CircleButton(.chevronDown, "Collapse player", style: .ghost, iconSize: 26) {
                 withAnimation(Motion.sheet) { router.playerExpanded = false }
             }
-            VStack(spacing: 2) {
-                Overline("Now playing", color: c.textSecondary)
+            VStack(spacing: 1) {
+                Text("Now playing").style(.button).foregroundColor(c.text).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
                 if player.queue.count > 1 && player.index >= 0 {
                     Text("\(player.index + 1) / \(player.queue.count)").style(.monoSmall).foregroundColor(c.textTertiary)
+                        .accessibilityLabel("Track \(player.index + 1) of \(player.queue.count)")
                 }
             }
             .frame(maxWidth: .infinity)
-            CircleButton(.more, "Track options", style: .tonal) {
+            CircleButton(.more, "Track options", style: .ghost) {
                 if let t = player.current { router.present(.trackActions(t, playlistId: nil, showQueue: false)) }
             }
         }
         .padding(.horizontal, 16)
         .frame(height: 60)
     }
+
+    /// Lyrics open in the app's own sheet card over the player, rather than the system sheet.
+    private var lyricsLayer: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottom) {
+                if showLyrics {
+                    Color.black.opacity(0.52)
+                        .ignoresSafeArea()
+                        .onTapGesture { closeLyrics() }
+                        .transition(.opacity)
+                        .accessibilityLabel("Close lyrics")
+                        .accessibilityAddTraits(.isButton)
+                    LyricsView(player: player, clock: player.clock, onClose: closeLyrics)
+                        .frame(height: geo.size.height * 0.88)
+                        .frame(maxWidth: 560)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+        }
+        .allowsHitTesting(showLyrics)
+    }
+
+    private func closeLyrics() { withAnimation(Motion.sheet) { showLyrics = false } }
 }
 
-/// The artwork, ringed by a dithered contour that follows the spectrum. Swipe to skip, double-tap a side to seek.
+/// The artwork, ringed by a dithered contour that follows the spectrum. Swipe to skip, double-tap a side to seek;
+/// small words in the margins beside it say so.
 private struct ArtSlot: View {
     let track: Track
     let levels: VisualizerLevels
@@ -349,9 +471,12 @@ private struct ArtSlot: View {
     @State var flash: Int = 0
     @State var flashShown = false
 
+    /// The narrowest margin beside the artwork, which the double-tap hints sit in.
+    private let gutter: CGFloat = 24
+
     var body: some View {
         GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
+            let side = max(1, min(geo.size.width, geo.size.height))
             ZStack {
                 if theme.ditherAccents > 0 {
                     halo(side: side)
@@ -365,7 +490,7 @@ private struct ArtSlot: View {
                         HStack(spacing: 0) {
                             if flash > 0 { Spacer() }
                             ZStack {
-                                DitherImage(image: DitherCache.image("flash", cols: 60, rows: 120, cell: 3, color: theme.colors.bgRGB) { _, _ in 0.72 })
+                                flashShade
                                 Text(flash < 0 ? "\u{2212}10s" : "+10s").style(.mono).foregroundColor(theme.colors.text)
                                     .padding(.horizontal, 10).padding(.vertical, 6)
                                     .background(RoundedRectangle(cornerRadius: Radius.s).fill(theme.colors.bg))
@@ -385,13 +510,55 @@ private struct ArtSlot: View {
                     Color.clear.contentShape(Rectangle()).onTapGesture(count: 2) { jump(1) }
                 })
                 .gesture(swipeGesture(side: side))
+                hint(-1, side: side)
+                hint(1, side: side)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
+            .frame(width: geo.size.width, height: side)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
         }
         .accessibilityElement()
-        .accessibilityLabel("Artwork for \(track.title)")
+        .accessibilityLabel("Artwork for \(track.title). Swipe to change track, double tap a side to seek.")
         .accessibilityAction(named: "Next track") { player.next() }
         .accessibilityAction(named: "Previous track") { player.previous() }
+        .accessibilityAction(named: "Forward 10 seconds") { jump(1) }
+        .accessibilityAction(named: "Back 10 seconds") { jump(-1) }
+    }
+
+    /// Darkest at the edge that was tapped, thinning out towards the middle.
+    @ViewBuilder
+    private var flashShade: some View {
+        let c = theme.colors
+        if theme.dither > 0 {
+            let left = flash < 0
+            DitherImage(image: DitherCache.image(left ? "flashLeft" : "flashRight", cols: 60, rows: 120, cell: 3, color: c.bgRGB) { x, _ in
+                let t = (Double(x) + 0.5) / 60
+                return 0.85 * (left ? 1 - t : t)
+            })
+        } else {
+            LinearGradient(colors: [c.bg.opacity(0.7), c.bg.opacity(0)],
+                           startPoint: flash < 0 ? .leading : .trailing, endPoint: flash < 0 ? .trailing : .leading)
+        }
+    }
+
+    /// Small words running up (back) or down (forward) the margin beside the artwork. Double tapping them seeks
+    /// too. They clear out of the way while the artwork is swiped.
+    private func hint(_ direction: Int, side: CGFloat) -> some View {
+        // The full sentence doesn't fit beside small artwork.
+        let roomy = side >= 240
+        let words: String
+        if roomy { words = direction < 0 ? "Double tap to go back 10 seconds" : "Double tap to go forward 10 seconds" }
+        else { words = direction < 0 ? "Double tap \u{2212}10s" : "Double tap +10s" }
+        return Text(words).style(.monoSmall).foregroundColor(theme.colors.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(width: side, height: 20)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { jump(direction) }
+            .rotationEffect(.degrees(direction < 0 ? -90 : 90))
+            .offset(x: CGFloat(direction) * (side + gutter) / 2)
+            .opacity(1 - min(1, Double(abs(swipe) / gutter)))
+            // The artwork already describes the gesture and offers it as an accessibility action.
+            .accessibilityHidden(true)
     }
 
     private func jump(_ dir: Int) {
@@ -444,8 +611,9 @@ private struct ArtSlot: View {
     }
 }
 
-/// Six delayed traces follow the 16 measured frequency bands. Only the canvas ticks, with a
-/// reduced frame rate and fewer paths on phones using Light effects.
+/// Six delayed traces follow the 16 measured frequency bands, edge to edge. Their foot fades into the backdrop,
+/// so there is no hard floor line above the title. Only the canvas ticks, with a reduced frame rate and fewer
+/// paths on phones using Light effects.
 private struct SpectrumTrace: View {
     let levels: VisualizerLevels
     let live: Bool
@@ -453,13 +621,20 @@ private struct SpectrumTrace: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var app: AppModel
 
+    /// Where the quietest trace rests, as a fraction of the height.
+    private static let rest: Double = 0.68
+
     var body: some View {
         let tint = theme.colors.accent
         let light = theme.lightEffects
         let accents = theme.ditherAccents
         let bus = player.spectrum
-        let dots = accents > 0 ? DitherCache.image("spectrum", cols: 240, rows: 32, cell: 2,
-                                                  color: theme.colors.accentRGB) { _, _ in 0.25 } : nil
+        // The dots under the main trace thin out to nothing towards its resting line.
+        let dots = accents > 0 ? DitherCache.image("spectrumFoot", cols: 240, rows: 32, cell: 2,
+                                                  color: theme.colors.accentRGB) { _, y in
+            let f = (Double(y) + 0.5) / 32
+            return 0.3 * min(1, max(0, (SpectrumTrace.rest - f) / 0.36))
+        } : nil
         if live {
             TimelineView(.animation(minimumInterval: light ? 1.0 / 20 : 1.0 / 30, paused: false)) { time in
                 // Sample on the UI thread. A deferred Canvas draw must never mutate the shared levels.
@@ -474,7 +649,7 @@ private struct SpectrumTrace: View {
                         let values = line == 0 ? bands : trails[line - 1]
                         let presence = min(1, Double(values.max() ?? 0) * 4)
                         if presence < 0.005 { continue }
-                        let base = size.height * (0.68 + CGFloat(line) * 0.032)
+                        let base = size.height * (CGFloat(SpectrumTrace.rest) + CGFloat(line) * 0.032)
                         let gain = size.height * 0.61 * (1 - CGFloat(line) * 0.07)
                         var path = Path()
                         var y = base - CGFloat(values[0]) * gain
@@ -498,6 +673,13 @@ private struct SpectrumTrace: View {
                         }
                     }
                 }
+                // Peaks stay bright; the resting traces at the foot fade out instead of drawing a floor.
+                .mask(LinearGradient(stops: [
+                    Gradient.Stop(color: .black, location: 0),
+                    Gradient.Stop(color: .black, location: 0.4),
+                    Gradient.Stop(color: Color.black.opacity(0.3), location: 0.66),
+                    Gradient.Stop(color: .clear, location: 0.96),
+                ], startPoint: .top, endPoint: .bottom))
             }
         }
     }
@@ -509,48 +691,80 @@ private struct TitleBlock: View {
     @EnvironmentObject var router: Router
     @EnvironmentObject var library: LibraryStore
     @EnvironmentObject var theme: Theme
-    @State var pop: CGFloat = 1
 
     var body: some View {
         let c = theme.colors
         let saved = app.isSaved(track.id)
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 0) {
-                if !track.isDownloaded {
-                    Overline(saved ? "Streaming \u{00B7} \(Fmt.downloadStatus(track))" : "Streaming", color: c.accent).padding(.bottom, 4)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            if !track.isDownloaded {
+                Text(saved ? "Streaming \u{00B7} \(Fmt.downloadStatus(track))" : "Streaming").style(.small).foregroundColor(c.accent)
+                    .lineLimit(1).padding(.bottom, 2)
+            }
+            HStack(alignment: .top, spacing: 8) {
                 Text(track.title).style(.headline).foregroundColor(c.text).lineLimit(2).minimumScaleFactor(0.9)
-                Button {
-                    guard let cid = track.channelId else { return }
-                    withAnimation(Motion.sheet) { router.playerExpanded = false }
-                    router.push(.channel(cid, nil))
-                } label: {
-                    Text(track.channelName).style(.body).foregroundColor(c.textSecondary).lineLimit(1).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // Centred on the title's first line without making the row any taller.
+                Group {
+                    if saved {
+                        FavouriteToggle(favourite: track.favorite) {
+                            library.setFavorite(track.id, !track.favorite)
+                        }
+                    } else {
+                        AddButton(added: false) { app.add(track.asVideo) }.padding(2)
+                    }
                 }
-                .buttonStyle(PressStyle(scale: 0.97))
-                .disabled(track.channelId == nil)
+                .frame(height: 30)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if saved {
-                Button {
-                    Haptics.toggle()
-                    library.setFavorite(track.id, !track.favorite)
-                    pop = 0.7
-                    withAnimation(Motion.bouncy) { pop = 1 }
-                } label: {
-                    Glyph(track.favorite ? .heartFill : .heart, size: 23, color: track.favorite ? c.accent : c.text)
-                        .frame(width: 52, height: 52)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(c.raised))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(track.favorite ? c.accent.opacity(0.45) : c.hairlineStrong, lineWidth: 1))
-                        .scaleEffect(pop)
-                }
-                .buttonStyle(PressStyle(scale: 0.9))
-                .accessibilityLabel(track.favorite ? "Remove from favourites" : "Add to favourites")
-            } else {
-                AddButton(added: false) { app.add(track.asVideo) }
+            Button {
+                guard let cid = track.channelId else { return }
+                withAnimation(Motion.sheet) { router.playerExpanded = false }
+                router.push(.channel(cid, nil))
+            } label: {
+                Text(track.channelName).style(.body).foregroundColor(c.textSecondary).lineLimit(1).padding(.vertical, 3)
             }
+            .buttonStyle(PressStyle(scale: 0.97))
+            .disabled(track.channelId == nil)
+            .padding(.trailing, 48)
         }
-        .padding(.leading, 24).padding(.trailing, 14)
+        .padding(.leading, 24).padding(.trailing, 12)
+    }
+}
+
+/// The favourite heart. Off, it is just the outline glyph; on, a soft cookie blooms out of a circle behind it and
+/// turns a little as it settles, so the state reads without a box around it.
+private struct FavouriteToggle: View {
+    let favourite: Bool
+    let onToggle: () -> Void
+    @EnvironmentObject var theme: Theme
+    @State var pop: CGFloat = 1
+
+    var body: some View {
+        let c = theme.colors
+        let still = theme.reduceMotion
+        Button {
+            Haptics.toggle()
+            let turningOn = !favourite
+            onToggle()
+            if turningOn && !still {
+                pop = 0.72
+                withAnimation(Motion.bouncy) { pop = 1 }
+            }
+        } label: {
+            ZStack {
+                StarShape(favourite ? .cookie9 : StarSpec(points: 9, inner: 0.995, round: 0.5), spin: favourite ? 36 : 0)
+                    .fill(c.accent.opacity(0.2))
+                    .scaleEffect(favourite ? 1 : 0.5)
+                    .opacity(favourite ? 1 : 0)
+                Glyph(favourite ? .heartFill : .heart, size: 24, color: favourite ? c.accent : c.textSecondary)
+            }
+            .frame(width: 44, height: 44)
+            .scaleEffect(pop)
+            .animation(still ? nil : Motion.springy, value: favourite)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 0.86))
+        .accessibilityLabel(favourite ? "Remove from favourites" : "Add to favourites")
+        .accessibilityValue(favourite ? "On" : "Off")
     }
 }
 
@@ -579,12 +793,14 @@ private struct SeekSection: View {
                 }
             }
             .padding(.horizontal, 14)
+            // The times tuck up under the track rather than sitting a full touch target below it.
             HStack {
                 Text(Fmt.ms(shownMs)).style(.mono).foregroundColor(scrub != nil ? c.accent : c.textSecondary)
                 Spacer()
-                Text(clock.durationMs <= 0 ? "\u{2013}:\u{2013}\u{2013}" : "\u{2212}" + Fmt.ms(clock.durationMs - shownMs)).style(.mono).foregroundColor(c.textSecondary)
+                Text(clock.durationMs <= 0 ? "\u{2013}:\u{2013}\u{2013}" : "\u{2212}" + Fmt.ms(clock.durationMs - shownMs)).style(.mono).foregroundColor(c.textTertiary)
             }
             .padding(.horizontal, 24)
+            .padding(.top, -8)
         }
         .onAppear { calm = player.isPlaying ? 1 : 0 }
         .onChange(of: player.isPlaying) { p in withAnimation(Motion.gentle) { calm = p ? 1 : 0 } }
@@ -600,53 +816,99 @@ private struct SeekSection: View {
     }
 }
 
-private struct Transport: View {
+private func playSize(_ compact: Bool) -> CGFloat { compact ? 64 : 80 }
+
+/// The transport's five columns. The actions row beneath uses the same columns, so its outer pair sits under
+/// shuffle and repeat, the inner pair under the skips, and the play button has the space below it to itself.
+private struct TransportGrid<Slot: View>: View {
     let compact: Bool
-    let levels: VisualizerLevels
-    let animating: Bool
-    @EnvironmentObject var player: PlayerEngine
-    @EnvironmentObject var theme: Theme
+    let slot: (Int) -> Slot
+
+    init(compact: Bool, @ViewBuilder slot: @escaping (Int) -> Slot) {
+        self.compact = compact
+        self.slot = slot
+    }
 
     var body: some View {
-        HStack {
-            ModeToggle(sym: .shuffle, label: "Shuffle", active: player.shuffle) {
-                Haptics.toggle()
-                player.setShuffle(!player.shuffle)
-            }
-            Spacer(minLength: 0)
-            SkipButton(sym: .previous, label: "Previous", direction: -1) { player.previous() }
-            Spacer(minLength: 0)
-            PlayButton(size: compact ? 70 : 84, levels: levels, animating: animating)
-            Spacer(minLength: 0)
-            SkipButton(sym: .next, label: "Next", direction: 1) { player.next() }
-            Spacer(minLength: 0)
-            ModeToggle(sym: player.repeatMode == .one ? .repeatOne : .repeatAll, label: "Repeat", active: player.repeatMode != .off) {
-                Haptics.tick()
-                player.cycleRepeat()
+        let skip = CircleSize.l.diameter
+        let widths: [CGFloat] = [44, skip, playSize(compact), skip, 44]
+        HStack(spacing: 0) {
+            ForEach(0..<5, id: \.self) { i in
+                if i > 0 { Spacer(minLength: 0) }
+                slot(i).frame(width: widths[i])
             }
         }
         .padding(.horizontal, 12)
     }
 }
 
+private struct Transport: View {
+    let compact: Bool
+    @EnvironmentObject var player: PlayerEngine
+
+    var body: some View {
+        let repeatValue = player.repeatMode == .off ? "Off" : player.repeatMode == .one ? "One" : "All"
+        TransportGrid(compact: compact) { i in
+            switch i {
+            case 0:
+                ModeToggle(sym: .shuffle, label: "Shuffle", value: player.shuffle ? "On" : "Off", active: player.shuffle) {
+                    Haptics.toggle()
+                    player.setShuffle(!player.shuffle)
+                }
+            case 1:
+                SkipButton(sym: .previous, label: "Previous", direction: -1) { player.previous() }
+            case 2:
+                PlayButton(size: playSize(compact))
+            case 3:
+                SkipButton(sym: .next, label: "Next", direction: 1) { player.next() }
+            default:
+                ModeToggle(sym: player.repeatMode == .one ? .repeatOne : .repeatAll, label: "Repeat", value: repeatValue,
+                           active: player.repeatMode != .off) {
+                    Haptics.tick()
+                    player.cycleRepeat()
+                }
+            }
+        }
+    }
+}
+
+/// The squircle every secondary player control shares: just a glyph at rest, an accent glyph on an accent-wash
+/// squircle while switched on, and squeezed under the finger.
+private struct WashStyle: ButtonStyle {
+    let active: Bool
+    var size: CGFloat = 44
+    let wash: Color
+    let still: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && !still
+        let corner: CGFloat = pressed ? 0.26 : active ? 0.34 : 0.5
+        return configuration.label
+            .frame(width: size, height: size)
+            .background(SoftSquare(corner: corner).fill(active ? wash : wash.opacity(0)))
+            .scaleEffect(pressed ? 0.9 : 1)
+            .contentShape(Rectangle())
+            .animation(still ? nil : (pressed ? Motion.press : Motion.snappy), value: corner)
+    }
+}
+
 private struct ModeToggle: View {
     let sym: Sym
     let label: String
+    let value: String
     let active: Bool
     let action: () -> Void
     @EnvironmentObject var theme: Theme
+
     var body: some View {
         let c = theme.colors
         Button(action: action) {
-            Glyph(sym, size: 21, color: active ? c.accent : c.text)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(active ? c.accentWash : c.raised))
-                .overlay(Circle().strokeBorder(active ? c.accent.opacity(0.45) : c.hairline, lineWidth: 1))
-                .animation(Motion.snappy, value: active)
+            Glyph(sym, size: 22, color: active ? c.accent : c.textSecondary)
         }
-        .buttonStyle(PressStyle(scale: 0.86))
+        .buttonStyle(WashStyle(active: active, size: 44, wash: c.accentWash, still: theme.reduceMotion))
+        .frame(width: 44, height: 44)
         .accessibilityLabel(label)
-        .accessibilityValue(active ? "On" : "Off")
+        .accessibilityValue(value)
     }
 }
 
@@ -660,7 +922,7 @@ private struct SkipButton: View {
     @State var nudge: CGFloat = 0
 
     var body: some View {
-        CircleButton(label: label, size: CircleSize.l.diameter, style: .tonal, action: {
+        CircleButton(label: label, size: CircleSize.l.diameter, style: .ghost, action: {
             action()
             guard theme.richMotion else { return }
             withAnimation(.easeOut(duration: 0.09)) { nudge = 1 }
@@ -671,147 +933,187 @@ private struct SkipButton: View {
     }
 }
 
-/// A disc while stopped that blooms into a scalloped cookie, turning slowly and kicking with the beat, while music plays.
+/// The face of the one filled control: round while paused and a soft squircle while playing, so the shape itself
+/// says which state it's in. Pressing squeezes it tighter and it springs back.
+private struct PlayFaceStyle: ButtonStyle {
+    let going: Bool
+    let size: CGFloat
+    let fill: Color
+    let still: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = configuration.isPressed && !still
+        let corner: CGFloat = pressed ? 0.22 : going ? 0.3 : 0.5
+        return ZStack {
+            SoftSquare(corner: corner).fill(fill)
+            configuration.label
+        }
+        .frame(width: size, height: size)
+        .scaleEffect(pressed ? 0.92 : 1)
+        .contentShape(Rectangle())
+        .animation(still ? nil : (pressed ? Motion.press : Motion.springy), value: corner)
+    }
+}
+
+/// Play and pause, filled with the accent. While audio loads, the glyph gives way to the shape-shifting loader.
 private struct PlayButton: View {
     let size: CGFloat
-    let levels: VisualizerLevels
-    let animating: Bool
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var theme: Theme
-    @State var base = Date()
 
     var body: some View {
+        let c = theme.colors
         let going = player.isPlaying || player.isBuffering
-        let spinning = going && animating
+        let loading = player.isBuffering && theme.richMotion
         Button {
             Haptics.tap()
             player.playPause()
         } label: {
             Group {
-                if spinning {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: false)) { ctx in
-                        let speed = player.isBuffering ? 150.0 : 26.0
-                        let angle = (ctx.date.timeIntervalSince(base) * speed).truncatingRemainder(dividingBy: 360)
-                        face(going: going, angle: angle, kick: kick(ctx.date.timeIntervalSinceReferenceDate))
-                    }
+                if loading {
+                    LoadingIndicator(size: size * 0.42, color: c.onAccent)
                 } else {
-                    face(going: going, angle: 0, kick: 1)
+                    PlayPauseIcon(playing: going, color: c.onAccent, size: size * 0.47)
                 }
             }
         }
-        .buttonStyle(PressStyle(scale: 0.88))
+        .buttonStyle(PlayFaceStyle(going: going, size: size, fill: c.accent, still: theme.reduceMotion))
+        .frame(width: max(size, 44), height: max(size, 44))
         .accessibilityLabel(going ? "Pause" : "Play")
-    }
-
-    private func kick(_ now: Double) -> CGFloat {
-        guard animating else { return 1 }
-        levels.update(player.spectrum, live: true, now: now)
-        return 1 + CGFloat(levels.pulse) * 0.07
-    }
-
-    private func face(going: Bool, angle: Double, kick: CGFloat) -> some View {
-        let c = theme.colors
-        return ZStack {
-            StarShape(.sunny, spin: -angle * 0.7)
-                .stroke(player.isBuffering ? c.accent : c.hairlineStrong, lineWidth: 1.5)
-                .opacity(going ? 1 : 0.4)
-                .frame(width: size + 22, height: size + 22)
-            StarShape(going ? .cookie12 : .circle, spin: going ? angle : 0)
-                .fill(c.accent)
-                .frame(width: size, height: size)
-                .scaleEffect(kick)
-                .animation(Motion.springy, value: going)
-            PlayPauseIcon(playing: going, color: c.onAccent, size: 38)
-        }
-        .frame(width: size + 22, height: size + 22)
+        .accessibilityValue(player.isBuffering ? "Loading" : "")
     }
 }
 
+/// Speed and sleep under the left pair of transport columns, lyrics and queue under the right pair.
 private struct BottomActions: View {
-    @State private var showLyrics = false
     let compact: Bool
+    let lyricsOpen: Bool
+    let onLyrics: () -> Void
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var router: Router
-    @EnvironmentObject var theme: Theme
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            let speed = Fmt.speed(player.speed)
-            Spacer()
-            action(label: "Playback speed", caption: "Speed", active: player.speed != 1) {
-                router.present(.speed)
-            } content: { tint in Text(speed).style(.mono).foregroundColor(tint).lineLimit(1) }
-            Spacer()
-            SleepCaption(compact: compact)
-            Spacer()
-            action(label: "Lyrics", caption: "Lyrics", active: false) { showLyrics = true } content: { tint in
-                Image(systemName: "quote.bubble").foregroundColor(tint)
-            }.sheet(isPresented: $showLyrics) { LyricsView(player: player, clock: player.clock) }
-            Spacer()
-            action(label: "Queue", caption: "Queue", active: false) {
-                router.present(.queue)
-            } content: { tint in Glyph(.queue, size: 22, color: tint) }
-            Spacer()
+        let speed = Fmt.speed(player.speed)
+        let fast = player.speed != 1
+        TransportGrid(compact: compact) { i in
+            switch i {
+            case 0:
+                PlayerAction(icon: "speedometer", label: "Playback speed", caption: fast ? speed : "Speed", value: speed,
+                             active: fast, mono: fast) { router.present(.speed) }
+            case 1:
+                SleepAction()
+            case 3:
+                PlayerAction(icon: "quote.bubble", label: "Lyrics", caption: "Lyrics", active: lyricsOpen) { onLyrics() }
+            case 4:
+                PlayerAction(icon: Sym.queue.rawValue, label: "Queue", caption: "Queue", value: plural(player.queue.count, "track"),
+                             active: false) { router.present(.queue) }
+            default:
+                EmptyView()
+            }
         }
-        .padding(.horizontal, 24)
-    }
-
-    private func action<C: View>(label: String, caption: String, active: Bool, onTap: @escaping () -> Void, @ViewBuilder content: @escaping (Color) -> C) -> some View {
-        PlayerAction(label: label, caption: caption, active: active, compact: compact, onTap: onTap, content: content)
     }
 }
 
-private struct SleepCaption: View {
-    let compact: Bool
+private struct SleepAction: View {
     @EnvironmentObject var player: PlayerEngine
     @EnvironmentObject var router: Router
 
     var body: some View {
         if let ends = player.sleepEndsAt {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                PlayerAction(label: "Sleep timer", caption: Fmt.ms(Int64(max(0, ends.timeIntervalSince(ctx.date)) * 1000) + 999), active: true, compact: compact,
-                             onTap: { router.present(.sleep) }) { tint in Glyph(.moon, size: 20, color: tint) }
+                let left = Fmt.ms(Int64(max(0, ends.timeIntervalSince(ctx.date)) * 1000) + 999)
+                PlayerAction(icon: Sym.moon.rawValue, label: "Sleep timer", caption: left, value: left, active: true, mono: true) {
+                    router.present(.sleep)
+                }
             }
         } else {
-            PlayerAction(label: "Sleep timer", caption: player.sleepAtEndOfTrack ? "End of track" : "Sleep", active: player.sleepAtEndOfTrack, compact: compact,
-                         onTap: { router.present(.sleep) }) { tint in Glyph(.moon, size: 20, color: tint) }
+            let end = player.sleepAtEndOfTrack
+            PlayerAction(icon: Sym.moon.rawValue, label: "Sleep timer", caption: end ? "End of track" : "Sleep", value: end ? "End of track" : "Off",
+                         active: end) { router.present(.sleep) }
         }
     }
 }
 
-/// A round control with its name, or its current value, set small beneath.
-private struct PlayerAction<C: View>: View {
+/// A secondary control: its glyph, with its name or current value set small beneath. Values that are numbers
+/// (a speed, a countdown) are set in mono.
+private struct PlayerAction: View {
+    let icon: String
     let label: String
     let caption: String
+    var value: String? = nil
     let active: Bool
-    let compact: Bool
+    var mono = false
     let onTap: () -> Void
-    @ViewBuilder let content: (Color) -> C
     @EnvironmentObject var theme: Theme
 
     var body: some View {
         let c = theme.colors
-        VStack(spacing: 6) {
-            Button {
-                Haptics.tick()
-                onTap()
-            } label: {
-                content(active ? c.accent : c.text)
-                    .frame(width: compact ? 44 : 52, height: compact ? 44 : 52)
-                    .background(Circle().fill(active ? c.accentWash : c.raised))
-                    .overlay(Circle().strokeBorder(active ? c.accent.opacity(0.45) : c.hairline, lineWidth: 1))
+        Button {
+            Haptics.tick()
+            onTap()
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: icon)
+                    .font(.system(size: 21 * 0.8, weight: .semibold))
+                    .foregroundColor(active ? c.accent : c.textSecondary)
+                    .frame(width: 40, height: 40)
+                    .background(SoftSquare(corner: active ? 0.34 : 0.5).fill(active ? c.accentWash : c.accentWash.opacity(0)))
+                Text(caption)
+                    .font(mono ? TypeStyle.mono.font : Fonts.sans(12, 400))
+                    .foregroundColor(active ? c.accent : c.textTertiary)
+                    .lineLimit(1)
             }
-            .buttonStyle(PressStyle(scale: 0.88))
-            .accessibilityLabel(label)
-            if !compact {
-                Text(caption.uppercased()).style(.monoSmall).foregroundColor(active ? c.accent : c.textTertiary).lineLimit(1)
-            }
+            .frame(width: 72)
+            .contentShape(Rectangle())
+            .animation(theme.reduceMotion ? nil : Motion.snappy, value: active)
         }
-        .frame(width: 96)
+        .buttonStyle(PressStyle(scale: 0.9))
+        .accessibilityLabel(label)
+        .accessibilityValue(value ?? "")
     }
 }
 
 // MARK: - Queue, speed and sleep sheets
+
+/// The player sheets' header: a title with a quiet line of detail beneath it, and an optional action on the right.
+/// Sentence case and plain text, so the sheet's content leads rather than a badge.
+private struct PlayerSheetHeader<Action: View>: View {
+    let title: String
+    let detail: String?
+    let action: Action
+    @EnvironmentObject var theme: Theme
+
+    init(title: String, detail: String?, @ViewBuilder action: () -> Action) {
+        self.title = title
+        self.detail = detail
+        self.action = action()
+    }
+
+    var body: some View {
+        let c = theme.colors
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).style(.title).foregroundColor(c.text).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                if let d = detail, !d.isEmpty {
+                    Text(d).style(.small).foregroundColor(c.textSecondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            action
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .frame(minHeight: 56)
+        .padding(.bottom, 6)
+    }
+}
+
+extension PlayerSheetHeader where Action == EmptyView {
+    init(title: String, detail: String?) {
+        self.init(title: title, detail: detail) { EmptyView() }
+    }
+}
 
 struct QueueSheet: View {
     let maxHeight: CGFloat
@@ -819,24 +1121,32 @@ struct QueueSheet: View {
     @EnvironmentObject var router: Router
     @EnvironmentObject var theme: Theme
 
+    private let rowHeight: CGFloat = 60
+
     var body: some View {
         let c = theme.colors
-        let ahead = player.queue.indices.filter { $0 > player.index }.reduce(Int64(0)) { $0 + max(0, player.queue[$1].durationSec) }
+        let from = max(0, player.index)
+        let ahead = player.queue.indices.filter { $0 >= from }.reduce(Int64(0)) { $0 + max(0, player.queue[$1].durationSec) }
         VStack(spacing: 0) {
-            SectionHeader(title: "Queue", note: plural(player.queue.count, "track") + (ahead > 0 ? " \u{00B7} \(Fmt.total(ahead)) ahead" : ""))
+            PlayerSheetHeader(title: "Queue", detail: plural(player.queue.count, "track") + (ahead > 0 ? " \u{00B7} \(Fmt.total(ahead)) ahead" : ""))
             ScrollViewReader { proxy in
                 List {
                     ForEach(Array(player.queue.enumerated()), id: \.offset) { i, t in
                         row(i, t).id(i)
                             .listRowInsets(EdgeInsets())
-                            .listRowBackground(i == player.index ? c.accentWash : Color.clear)
+                            // The playing track sits on an inset, rounded wash that also covers its drag handle.
+                            .listRowBackground(
+                                RoundedRectangle(cornerRadius: Radius.m, style: .continuous)
+                                    .fill(i == player.index ? c.accentWash : Color.clear)
+                                    .padding(.horizontal, 8)
+                            )
                             .listRowSeparator(.hidden)
                     }
                     .onMove { from, to in player.moveInQueue(from: from, to: to) }
                 }
                 .listStyle(.plain)
                 .environment(\.editMode, .constant(.active))
-                .frame(height: min(CGFloat(player.queue.count) * 68 + 8, maxHeight - 60))
+                .frame(height: min(CGFloat(player.queue.count) * rowHeight + 10, maxHeight - 72))
                 .onAppear { if player.index > 1 { proxy.scrollTo(player.index - 1, anchor: .top) } }
             }
         }
@@ -846,29 +1156,38 @@ struct QueueSheet: View {
     private func row(_ i: Int, _ t: Track) -> some View {
         let c = theme.colors
         let current = i == player.index
-        return HStack(spacing: 12) {
-            ZStack {
-                Color.clear.overlay(RemoteImage(url: t.thumbnailUrl, trackId: t.id, pixels: 120))
-                if current { c.bg.opacity(0.66); Equalizer(playing: player.isPlaying, size: 16) }
+        // Tracks already played step back, so the eye lands on what's playing and what's next.
+        let played = !current && player.index >= 0 && i < player.index
+        return HStack(spacing: 0) {
+            HStack(spacing: 14) {
+                ZStack {
+                    Color.clear.overlay(RemoteImage(url: t.thumbnailUrl, trackId: t.id, pixels: 120))
+                    if current { c.bg.opacity(0.72); Equalizer(playing: player.isPlaying, size: 16) }
+                }
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(t.title).style(.bodyStrong).foregroundColor(current ? c.accent : c.text).lineLimit(1)
+                    Text(t.channelName).style(.small).foregroundColor(c.textSecondary).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(Fmt.duration(t.durationSec)).style(.mono).foregroundColor(current ? c.accent : c.textTertiary).lineLimit(1)
             }
-            .frame(width: 44, height: 44)
-            .clipShape(current ? ErasedShape(StarShape(.cookie9)) : ErasedShape(RoundedRectangle(cornerRadius: 10, style: .continuous)))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t.title).style(.bodyStrong).foregroundColor(current ? c.accent : c.text).lineLimit(1)
-                Text("\(t.channelName)  \u{00B7}  \(Fmt.duration(t.durationSec))").style(.small).foregroundColor(c.textSecondary).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !current {
+            .opacity(played ? 0.5 : 1)
+            if current {
+                Color.clear.frame(width: 36, height: 36)
+            } else {
                 Button { Haptics.tick(); player.removeFromQueue(i) } label: {
-                    Glyph(.close, size: 14, color: c.textTertiary).frame(width: 36, height: 36).contentShape(Rectangle())
+                    Glyph(.close, size: 13, color: c.textTertiary).frame(width: 36, height: 36).contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle(scale: 0.85))
                 .accessibilityLabel("Remove from queue")
             }
         }
-        .padding(.leading, 20).padding(.vertical, 12)
+        .padding(.leading, 20).padding(.vertical, 8)
         .contentShape(Rectangle())
         .onTapGesture { Haptics.tick(); player.skipTo(i) }
+        .accessibilityAddTraits(current ? .isSelected : [])
     }
 }
 
@@ -882,16 +1201,22 @@ struct SpeedSheet: View {
     private func toSpeed(_ f: Double) -> Float { (((lo + Float(f) * (hi - lo)) * 20).rounded()) / 20 }
 
     var body: some View {
+        let c = theme.colors
         let shown = scrub.map(toSpeed) ?? player.speed
         VStack(spacing: 0) {
-            SectionHeader(title: "Playback speed")
-            Text(Fmt.speed(shown)).style(.monoLarge).foregroundColor(theme.colors.text).padding(.vertical, 8)
+            PlayerSheetHeader(title: "Playback speed", detail: nil)
+            Text(Fmt.speed(shown)).style(.monoLarge).foregroundColor(c.text).padding(.vertical, 8)
             SeekBar(fraction: Double((player.speed - lo) / (hi - lo)), onScrub: { s in
                 if let s = s, let old = scrub, toSpeed(s) != toSpeed(old) { Haptics.tick() }
                 scrub = s
             }) { f in player.setSpeed(toSpeed(f)) }
             .padding(.horizontal, 14)
-            HStack { Overline(Fmt.speed(lo)); Spacer(); Overline(Fmt.speed(hi)) }.padding(.horizontal, 24)
+            HStack {
+                Text(Fmt.speed(lo)).style(.mono).foregroundColor(c.textTertiary)
+                Spacer()
+                Text(Fmt.speed(hi)).style(.mono).foregroundColor(c.textTertiary)
+            }
+            .padding(.horizontal, 24)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(speeds, id: \.self) { s in
@@ -924,7 +1249,7 @@ struct SleepSheet: View {
         let c = theme.colors
         let active = player.sleepEndsAt != nil || player.sleepAtEndOfTrack
         VStack(spacing: 0) {
-            SectionHeader(title: "Sleep timer", note: active ? "On" : nil)
+            PlayerSheetHeader(title: "Sleep timer", detail: nil)
             if active {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -932,10 +1257,10 @@ struct SleepSheet: View {
                             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                                 Text(Fmt.ms(Int64(max(0, ends.timeIntervalSince(ctx.date)) * 1000) + 999)).style(.monoLarge).foregroundColor(c.accent)
                             }
-                            Overline("until playback pauses")
+                            Text("Until playback pauses").style(.small).foregroundColor(c.textSecondary)
                         } else {
                             Text("End of track").style(.headline).foregroundColor(c.accent)
-                            Overline("playback pauses when this finishes")
+                            Text("Playback pauses when this finishes").style(.small).foregroundColor(c.textSecondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -967,55 +1292,156 @@ struct SleepSheet: View {
     }
 }
 
+// MARK: - Lyrics
+
+/// Lyrics in the app's own sheet card. The sung line is full size in accent; the rest step back, lines already
+/// sung a little further. Tap a timed line to seek.
 private struct LyricsView: View {
     @ObservedObject var player: PlayerEngine
     @ObservedObject var clock: PlaybackClock
-    @Environment(\.dismiss) private var dismiss
+    let onClose: () -> Void
+    @EnvironmentObject var theme: Theme
     @State private var lines = [Lyric]()
-    @State private var status = "Looking up lyrics…"
+    @State private var status = "Looking up lyrics\u{2026}"
+    @State private var loading = true
+    @State private var drag: CGFloat = 0
 
     private var active: Int? {
         lines.lastIndex { line in line.time.map { $0 <= clock.positionMs } ?? false }
     }
 
+    private var timed: Bool { lines.contains { $0.time != nil } }
+
     var body: some View {
-        VStack {
-            HStack {
-                Text(player.current?.title ?? "Lyrics").font(.headline).lineLimit(2)
-                Spacer()
-                Button("Done") { dismiss() }
-            }.padding()
-            if lines.isEmpty { Text(status).foregroundColor(.secondary).padding() }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        ForEach(lines.indices, id: \.self) { i in
-                            let line = lines[i]
-                            Text(line.text).font(.title2.bold())
-                                .foregroundColor(active == i ? .accentColor : .primary)
-                                .onTapGesture { if let time = line.time { player.seek(toMs: time) } }
-                                .id(i)
-                        }
-                    }.padding()
-                }.onChange(of: active) { i in
-                    if let i = i { withAnimation { proxy.scrollTo(i, anchor: .center) } }
+        let c = theme.colors
+        let source = player.current.map { NavidromeId.isSong($0.id) ? "Navidrome" : "LRCLIB" } ?? "LRCLIB"
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                ZStack { Capsule().fill(c.hairlineStrong).frame(width: 40, height: 5) }
+                    .frame(maxWidth: .infinity, minHeight: 24)
+                PlayerSheetHeader(title: "Lyrics", detail: "From \(source)") {
+                    PillButton("Done", style: .ghost, compact: true) { onClose() }
                 }
             }
+            .contentShape(Rectangle())
+            .gesture(dragGesture)
             if let t = player.current {
-                Text(NavidromeId.isSong(t.id) ? "Navidrome" : "Lyrics from LRCLIB").font(.caption)
+                HStack(spacing: 14) {
+                    Artwork(url: t.thumbnailUrl, trackId: t.id, radius: 10, pixels: 120).frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t.title).style(.bodyStrong).foregroundColor(c.text).lineLimit(1)
+                        Text(t.channelName).style(.small).foregroundColor(c.textSecondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    PlayButton(size: 44)
+                }
+                .padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 8)
             }
-        }.task(id: player.current?.id) {
+            ZStack {
+                if lines.isEmpty {
+                    if loading {
+                        LoadingIndicator(size: 32)
+                    } else {
+                        Text(status).style(.body).foregroundColor(c.textSecondary).padding(20)
+                    }
+                } else {
+                    list
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(c.surface))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(c.hairlineStrong, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .padding(.horizontal, 8)
+        .padding(.bottom, 8)
+        .offset(y: max(0, drag))
+        .task(id: player.current?.id) {
             lines = []
-            status = "Looking up lyrics…"
-            guard let t = player.current else { status = "Nothing playing"; return }
+            loading = true
+            status = "Looking up lyrics\u{2026}"
+            guard let t = player.current else { loading = false; status = "Nothing playing"; return }
             do {
                 let result = try await Lyric.load(t)
                 guard !Task.isCancelled else { return }
                 lines = result
                 status = "No lyrics found"
             } catch {
-                if !Task.isCancelled { status = "Couldn’t load lyrics" }
+                if !Task.isCancelled { status = "Couldn\u{2019}t load lyrics" }
+            }
+            if !Task.isCancelled { loading = false }
+        }
+    }
+
+    private var list: some View {
+        let c = theme.colors
+        let still = theme.reduceMotion
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines.indices, id: \.self) { i in
+                        line(i).id(i)
+                    }
+                }
+                .padding(.top, 12)
+                .padding(.bottom, timed ? 240 : 24)
+            }
+            // The list dissolves into the card at its top and bottom edges.
+            .overlay(VStack(spacing: 0) {
+                DitherFade(color: c.raw[1], solidEdge: .top, cell: 2).frame(height: 24)
+                Spacer(minLength: 0)
+                DitherFade(color: c.raw[1], solidEdge: .bottom, cell: 2).frame(height: 28)
+            }
+            .allowsHitTesting(false))
+            .onAppear { if let i = active { proxy.scrollTo(i, anchor: .center) } }
+            .onChange(of: active) { i in
+                if let i = i { withAnimation(still ? nil : Motion.gentle) { proxy.scrollTo(i, anchor: .center) } }
             }
         }
+    }
+
+    @ViewBuilder
+    private func line(_ i: Int) -> some View {
+        let c = theme.colors
+        let entry = lines[i]
+        if timed {
+            let now = active
+            let current = i == now
+            let past = now.map { i < $0 } ?? false
+            Text(entry.text.isEmpty ? "\u{266A}" : entry.text).style(.headline)
+                .foregroundColor(current ? c.accent : past ? c.textTertiary.opacity(0.7) : c.textTertiary)
+                .scaleEffect(current ? 1 : 0.93, anchor: .leading)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .padding(.horizontal, 20).padding(.vertical, 8)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    guard let time = entry.time else { return }
+                    Haptics.tick()
+                    player.seek(toMs: clock.durationMs > 0 ? min(time, clock.durationMs) : time)
+                }
+                .animation(theme.reduceMotion ? nil : Motion.gentle, value: current)
+                .accessibilityAddTraits(current ? .isSelected : [])
+                .accessibilityHint(entry.time != nil ? "Seeks to this line" : "")
+        } else {
+            Text(entry.text).style(.title).foregroundColor(c.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.vertical, 3)
+        }
+    }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { v in
+                guard v.translation.height > abs(v.translation.width) else { return }
+                drag = v.translation.height
+            }
+            .onEnded { v in
+                if v.translation.height > 110 || v.predictedEndTranslation.height > 320 {
+                    onClose()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { drag = 0 }
+                } else {
+                    withAnimation(Motion.snappy) { drag = 0 }
+                }
+            }
     }
 }

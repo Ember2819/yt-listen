@@ -165,7 +165,7 @@ struct NavidromeAlbumTile: View {
                     .overlay(RoundedRectangle(cornerRadius: Radius.l, style: .continuous).strokeBorder(c.hairline, lineWidth: 1))
                 Text(album.name).style(.bodyStrong).foregroundColor(c.text).lineLimit(1).padding(.top, 8)
                 let detail = showArtist ? album.artist : (album.year.map(String.init) ?? plural(album.songCount, "song"))
-                if !detail.isEmpty { Overline(detail).padding(.top, 2) }
+                if !detail.isEmpty { Text(detail).style(.small).foregroundColor(c.textSecondary).lineLimit(1).padding(.top, 2) }
             }
             .contentShape(Rectangle())
         }
@@ -207,8 +207,8 @@ struct NavidromePlaylistRow: View {
                 Artwork(url: playlist.coverUrl, radius: Radius.s, pixels: 156).frame(width: 52, height: 52)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(playlist.name).style(.bodyStrong).foregroundColor(c.text).lineLimit(1)
-                    let length = playlist.durationSec > 0 ? "  \u{00B7}  " + Fmt.total(playlist.durationSec) : ""
-                    Text(plural(playlist.songCount, "song") + length).style(.monoSmall).foregroundColor(c.textTertiary).lineLimit(1)
+                    let length = playlist.durationSec > 0 ? " \u{00B7} " + Fmt.total(playlist.durationSec) : ""
+                    Text(plural(playlist.songCount, "song") + length).style(.small).foregroundColor(c.textSecondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
