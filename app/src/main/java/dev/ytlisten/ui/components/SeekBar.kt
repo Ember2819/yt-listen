@@ -17,11 +17,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -39,11 +43,15 @@ import dev.ytlisten.ui.dither.rememberProgressDots
 import dev.ytlisten.ui.dither.tileBrush
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /** How far the end of the buffered stretch takes to dissolve into the track. */
 private val BUFFER_TAIL = 28.dp
+
+/** How far the end of the played stretch takes to dissolve on its way to the thumb, at full dither. */
+private val PLAYED_TAIL = 36.dp
 
 /** Read playback ticks in draw only. The thumb grows under the finger during a scrub. */
 @Composable
@@ -131,6 +139,17 @@ fun SeekBar(
                         tileBrush(DitherTiles.ramp(accent.toArgb(), cell, tailCells, DitherEdge.Left, peak = 0.5f, phase = phase), x = TileMode.Clamp)
                     }
                 } else null
+                // The played stretch breaks up the same way as it reaches the thumb.
+                val playedCells = max(2, (PLAYED_TAIL.toPx() * (0.5f + 0.5f * dither) / cell).roundToInt())
+                val playedTails = if (dots != null) {
+                    Array(8) { phase ->
+                        tileBrush(DitherTiles.ramp(accent.toArgb(), cell, playedCells, DitherEdge.Left, phase = phase), x = TileMode.Clamp)
+                    }
+                } else null
+                val cap = 2.dp.toPx()
+                val bar = Path().apply {
+                    addRoundRect(RoundRect(insetPx - cap, size.height / 2 - cap, size.width - insetPx + cap, size.height / 2 + cap, CornerRadius(cap)))
+                }
                 onDrawBehind {
                     val pad = inset.toPx()
                     val span = size.width - pad * 2
@@ -158,7 +177,23 @@ fun SeekBar(
                             }
                         }
                     }
-                    if (value > 0f) drawLine(played, Offset(pad, mid), Offset(x, mid), thickness, StrokeCap.Round)
+                    if (value > 0f) {
+                        if (playedTails == null || !enabled) {
+                            drawLine(played, Offset(pad, mid), Offset(x, mid), thickness, StrokeCap.Round)
+                        } else {
+                            val top = mid - thickness / 2
+                            val left = pad - cap
+                            // On the same cell grid as the dots, so the pattern holds still while the end moves over it.
+                            val first = floor(x / cell).toInt() - playedCells
+                            val tailStart = (first * cell).toFloat()
+                            clipPath(bar) {
+                                if (tailStart > left) drawRect(played, Offset(left, top), Size(tailStart - left, thickness))
+                                translate(left = tailStart) {
+                                    drawRect(playedTails[first and 7], Offset(0f, top), Size(x - tailStart, thickness))
+                                }
+                            }
+                        }
+                    }
                     if (enabled) {
                         val center = Offset(x, mid)
                         if (dots == null) {
