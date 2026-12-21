@@ -33,7 +33,7 @@
 - Home shortcuts for recent listening and playlists, with filters for favourites, playlists and offline tracks
 - A live frequency spectrum in Now playing, drawn from playback audio without microphone access
 - Turn on **Settings → Playback → Haptic bass** to feel kick drums and bass lines as vibrations, at your media vibration strength
-- Turn on **Settings → Appearance → Dither accents** for spectrum bars that dissolve into pixels, textured playback bars with a dithered playhead, and dithered fades on Home and above the bottom bar. Adjust the strength with **Dither intensity**
+- Turn on **Settings → Appearance → Dither accents** for spectrum bars that dissolve into pixels, textured playback bars that dissolve into a dithered playhead, and dithered fades on Home and above the bottom bar. Adjust the strength with **Dither intensity**
 - Nine colour palettes in System, Light, Dark or Black mode. In **Settings → Appearance**, choose your own photo or a built-in wallpaper and adjust blur from 0 to 100%
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer
