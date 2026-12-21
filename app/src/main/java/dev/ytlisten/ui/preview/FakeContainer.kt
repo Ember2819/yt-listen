@@ -10,6 +10,8 @@ import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
 import dev.ytlisten.core.LyricLine
+import dev.ytlisten.core.Chapter
+import dev.ytlisten.core.ChaptersRepository
 import dev.ytlisten.core.Lyrics
 import dev.ytlisten.core.LyricsRepository
 import dev.ytlisten.core.ListenRecord
@@ -43,6 +45,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -78,6 +81,11 @@ object FakeContainer {
                     "There’s a light on the water", "And it’s almost gone",
                 )
                 Lyrics(synced = words.mapIndexed { i, line -> LyricLine(1_610_000L + i * 5_000L, line) }, source = "Sample")
+            },
+            chapters = ChaptersRepository { track ->
+                val names = listOf("Opening", "Harbour lights", "Slow ferry", "The long way round", "Low tide (reprise)", "Last window open", "Home")
+                val part = track.durationSec * 1000 / names.size
+                flowOf(if (track.durationSec < 600) emptyList() else names.mapIndexed { i, name -> Chapter(i * part, name) })
             },
         )
     }
@@ -268,8 +276,11 @@ class FakeLibraryRepository(
     private fun editPlaylist(id: Long, change: (Playlist) -> Playlist) =
         playlistState.update { list -> list.map { if (it.id == id) change(it) else it } }
     override suspend fun renamePlaylist(id: Long, name: String) = editPlaylist(id) { it.copy(name = name) }
-    override suspend fun addToPlaylist(playlistId: Long, trackId: String) =
-        editPlaylist(playlistId) { it.copy(trackIds = (it.trackIds - trackId) + trackId) }
+    override suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int?) = editPlaylist(playlistId) {
+        val others = it.trackIds - trackId
+        val at = (index ?: others.size).coerceIn(0, others.size)
+        it.copy(trackIds = others.take(at) + trackId + others.drop(at))
+    }
     override suspend fun removeFromPlaylist(playlistId: Long, trackId: String) =
         editPlaylist(playlistId) { it.copy(trackIds = it.trackIds - trackId) }
 

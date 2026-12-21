@@ -15,6 +15,7 @@ class AppContainer(context: Context) {
     val library: LibraryRepository by lazy { EngineFactory.library(app, settings) }
     val player: PlayerController by lazy { EngineFactory.player(app, library, settings) }
     val lyrics: LyricsRepository by lazy { EngineFactory.lyrics(app) }
+    val chapters: ChaptersRepository by lazy { EngineFactory.chapters(app) }
     val updates: UpdateManager by lazy { EngineFactory.updates(app, settings) }
     val navidrome: NavidromeRepository by lazy { EngineFactory.navidrome(app) }
 }

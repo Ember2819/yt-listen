@@ -19,12 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toArgb
@@ -53,6 +56,22 @@ private val BUFFER_TAIL = 28.dp
 /** How far the end of the played stretch takes to dissolve on its way to the thumb, at full dither. */
 private val PLAYED_TAIL = 36.dp
 
+/** The gap that parts two chapters, and the least there has to be between two gaps. */
+private val GAP = 2.5.dp
+private val MIN_PART = 6.dp
+
+private fun marksPath(marks: List<Float>, left: Float, span: Float, height: Float, gap: Float, minPart: Float): Path? {
+    val path = Path()
+    var last = left
+    for (mark in marks) {
+        val x = left + span * mark
+        if (x - last < minPart || left + span - x < minPart) continue
+        path.addRect(Rect(x - gap / 2, 0f, x + gap / 2, height))
+        last = x
+    }
+    return path.takeUnless { it.isEmpty }
+}
+
 /** Read playback ticks in draw only. The thumb grows under the finger during a scrub. */
 @Composable
 fun SeekBar(
@@ -65,6 +84,8 @@ fun SeekBar(
     enabled: Boolean = true,
     accent: Color = Slate.colors.accent,
     dither: Float = 0f,
+    /** Where to part the bar, as fractions of it: the starts of a track's chapters. */
+    marks: List<Float> = emptyList(),
 ) {
     val colors = Slate.colors
     val dots = if (dither > 0f) rememberProgressDots(accent) else null
@@ -150,6 +171,7 @@ fun SeekBar(
                 val bar = Path().apply {
                     addRoundRect(RoundRect(insetPx - cap, size.height / 2 - cap, size.width - insetPx + cap, size.height / 2 + cap, CornerRadius(cap)))
                 }
+                val gaps = marksPath(marks, insetPx, size.width - insetPx * 2, size.height, GAP.toPx(), MIN_PART.toPx())
                 onDrawBehind {
                     val pad = inset.toPx()
                     val span = size.width - pad * 2
@@ -159,41 +181,44 @@ fun SeekBar(
                     val x = pad + span * value
                     val played = if (enabled) accent else colors.textTertiary
                     val radius = (5.5.dp + 3.dp * grow.value).toPx()
-                    drawLine(colors.hairlineStrong, Offset(pad, mid), Offset(pad + span, mid), thickness, StrokeCap.Round)
-                    val loaded = buffered().coerceIn(0f, 1f)
-                    if (loaded > value) {
-                        val end = pad + loaded * span
-                        if (dots == null || tails == null) {
-                            drawLine(colors.textTertiary, Offset(x, mid), Offset(end, mid), thickness, StrokeCap.Round, alpha = 0.55f)
-                        } else {
-                            val alpha = 0.54f * (0.5f + 0.5f * dither)
-                            val top = mid - thickness / 2
-                            // Whole cells from the start of the bar, so the ramp's pattern continues the dots'.
-                            val first = ((end - tailCells * cell) / cell).toInt().coerceAtLeast(0)
-                            val tailStart = (first * cell).toFloat()
-                            if (tailStart > x) drawRect(dots, Offset(x, top), Size(tailStart - x, thickness), alpha = alpha)
-                            translate(left = tailStart) {
-                                drawRect(tails[first and 7], Offset(0f, top), Size(end - tailStart, thickness), alpha = alpha)
+                    val line: DrawScope.() -> Unit = {
+                        drawLine(colors.hairlineStrong, Offset(pad, mid), Offset(pad + span, mid), thickness, StrokeCap.Round)
+                        val loaded = buffered().coerceIn(0f, 1f)
+                        if (loaded > value) {
+                            val end = pad + loaded * span
+                            if (dots == null || tails == null) {
+                                drawLine(colors.textTertiary, Offset(x, mid), Offset(end, mid), thickness, StrokeCap.Round, alpha = 0.55f)
+                            } else {
+                                val alpha = 0.54f * (0.5f + 0.5f * dither)
+                                val top = mid - thickness / 2
+                                // Whole cells from the start of the bar, so the ramp's pattern continues the dots'.
+                                val first = ((end - tailCells * cell) / cell).toInt().coerceAtLeast(0)
+                                val tailStart = (first * cell).toFloat()
+                                if (tailStart > x) drawRect(dots, Offset(x, top), Size(tailStart - x, thickness), alpha = alpha)
+                                translate(left = tailStart) {
+                                    drawRect(tails[first and 7], Offset(0f, top), Size(end - tailStart, thickness), alpha = alpha)
+                                }
                             }
                         }
-                    }
-                    if (value > 0f) {
-                        if (playedTails == null || !enabled) {
-                            drawLine(played, Offset(pad, mid), Offset(x, mid), thickness, StrokeCap.Round)
-                        } else {
-                            val top = mid - thickness / 2
-                            val left = pad - cap
-                            // On the same cell grid as the dots, so the pattern holds still while the end moves over it.
-                            val first = floor(x / cell).toInt() - playedCells
-                            val tailStart = (first * cell).toFloat()
-                            clipPath(bar) {
-                                if (tailStart > left) drawRect(played, Offset(left, top), Size(tailStart - left, thickness))
-                                translate(left = tailStart) {
-                                    drawRect(playedTails[first and 7], Offset(0f, top), Size(x - tailStart, thickness))
+                        if (value > 0f) {
+                            if (playedTails == null || !enabled) {
+                                drawLine(played, Offset(pad, mid), Offset(x, mid), thickness, StrokeCap.Round)
+                            } else {
+                                val top = mid - thickness / 2
+                                val left = pad - cap
+                                // On the same cell grid as the dots, so the pattern holds still while the end moves over it.
+                                val first = floor(x / cell).toInt() - playedCells
+                                val tailStart = (first * cell).toFloat()
+                                clipPath(bar) {
+                                    if (tailStart > left) drawRect(played, Offset(left, top), Size(tailStart - left, thickness))
+                                    translate(left = tailStart) {
+                                        drawRect(playedTails[first and 7], Offset(0f, top), Size(x - tailStart, thickness))
+                                    }
                                 }
                             }
                         }
                     }
+                    if (gaps == null) line() else clipPath(gaps, ClipOp.Difference) { line() }
                     if (enabled) {
                         val center = Offset(x, mid)
                         if (dots == null) {

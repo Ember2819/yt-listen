@@ -55,14 +55,16 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                     coroutineContext.ensureActive()
                     val end = if (total > 0) minOf(offset + chunkSize, total) - 1 else offset + chunkSize - 1
                     val (written, learnedTotal, eof) = retrying {
-                        fetchRange(stream, googlevideo && total > 0, offset, end, raf) { p ->
-                            if (total > 0) onProgress(((offset + p).toFloat() / total).coerceIn(0f, 1f))
+                        fetchRange(stream, googlevideo && total > 0, offset, end, raf) { p, serverTotal ->
+                            val size = if (total > 0) total else serverTotal
+                            if (size > 0) onProgress(((offset + p).toFloat() / size).coerceIn(0f, 1f))
                         }
                     }
                     if (learnedTotal > 0 && total <= 0) total = learnedTotal
                     offset += written
                     onProgress(if (total > 0) (offset.toFloat() / total).coerceIn(0f, 1f) else 0f)
-                    if (eof || written == 0L) break
+                    // A short chunk only marks the end when the size isn't known; otherwise ask for the rest.
+                    if (written == 0L || (eof && total <= 0)) break
                 }
                 if (total > 0 && offset < total) throw IOException("Download incomplete ($offset of $total bytes)")
                 offset
@@ -71,14 +73,17 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
 
     private data class ChunkResult(val written: Long, val totalFromServer: Long, val eof: Boolean)
 
-    /** Fetches bytes [start, end] and appends them at the current position of [raf]. */
+    /**
+     * Fetches bytes [start, end] and writes them at [start] in [raf]. A server that ignores ranges (a live transcode,
+     * for one) sends the whole file instead, which is then kept to its end rather than fetched again for every chunk.
+     */
     private suspend fun fetchRange(
         stream: ResolvedStream,
         useRangeParam: Boolean,
         start: Long,
         end: Long,
         raf: RandomAccessFile,
-        onChunkProgress: suspend (Long) -> Unit,
+        onChunkProgress: suspend (written: Long, totalFromServer: Long) -> Unit,
     ): ChunkResult {
         val url = if (useRangeParam) stream.url + (if ('?' in stream.url) "&" else "?") + "range=$start-$end" else stream.url
         val builder = Request.Builder().url(url)
@@ -94,13 +99,16 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
             if (!r.isSuccessful) throw HttpStatusException(r.code, stream.url)
             val body = r.body ?: throw IOException("Empty response body")
             // Server ignored our Range header and is sending the whole file: skip what we already have.
-            val skip = if (!useRangeParam && r.code == 200) start else 0L
+            val whole = !useRangeParam && r.code == 200
+            val skip = if (whole) start else 0L
             val totalFromServer = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-                ?: if (r.code == 200 && !useRangeParam) body.contentLength() else -1L
-            val expected = end - start + 1
+                ?: if (whole) body.contentLength() else -1L
+            val expected = if (whole) Long.MAX_VALUE else end - start + 1
             var written = 0L
             val buf = ByteArray(64 * 1024)
-            raf.seek(start) // a retried chunk overwrites any partial bytes from the failed attempt
+            // A retried chunk replaces any partial bytes from the failed attempt.
+            raf.setLength(start)
+            raf.seek(start)
             body.byteStream().use { input ->
                 var toSkip = skip
                 while (toSkip > 0) {
@@ -116,7 +124,7 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                     if (n < 0) break
                     raf.write(buf, 0, n)
                     written += n
-                    if (written - lastReport > 256 * 1024) { lastReport = written; onChunkProgress(written) }
+                    if (written - lastReport > 256 * 1024) { lastReport = written; onChunkProgress(written, totalFromServer) }
                 }
             }
             if (written == 0L && expected > 0) throw IOException("Server returned no data")

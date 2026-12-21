@@ -67,6 +67,21 @@ capture 07-channel 9 --es screen channel
 capture 08-playlist 8 --es screen playlist
 capture 09-empty 5 --es screen empty
 
+# The chapter list, opened by its name under the seek bar. A dump needs a quiet moment, so give it a few tries.
+open_screen --es screen player
+sleep 8
+for _ in 1 2 3 4 5 6; do
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+  at="$(adb shell cat /sdcard/ui.xml 2>/dev/null | grep -oE 'content-desc="Chapter[^"]*"[^>]*bounds="[^"]*"' | grep -oE '[0-9]+' | tail -4 | tr '\n' ' ')"
+  read -r x1 y1 x2 y2 <<<"$at"
+  if [[ -n "${y2:-}" ]]; then
+    adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+    sleep 2
+    break
+  fi
+done
+shot 17-chapters
+
 # Search: the field takes focus on open; type a query and submit.
 open_screen --es screen search
 sleep 3

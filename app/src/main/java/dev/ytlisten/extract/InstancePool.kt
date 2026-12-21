@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
@@ -93,6 +95,7 @@ class InstancePool(
                 return r to base
             } catch (e: kotlinx.coroutines.CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                currentCoroutineContext().ensureActive() // the caller ran out of time, which says nothing about this instance
                 reportFailure(base); last = e; errors += "${host(base)}: timeout"
             } catch (e: Throwable) {
                 reportFailure(base); last = e; errors += "${host(base)}: ${ErrorText.short(e)}"

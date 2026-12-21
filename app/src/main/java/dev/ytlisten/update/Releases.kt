@@ -112,6 +112,7 @@ data class GitHubRelease(
     val assets: List<ReleaseAsset>,
 ) {
     val version: SemVer? get() = SemVer.parse(tag)
+    val hasApk: Boolean get() = assets.any { it.name.endsWith(".apk", ignoreCase = true) }
 }
 
 object ReleaseJson {
@@ -142,6 +143,9 @@ object ReleaseJson {
 
     fun releases(e: JsonElement?): List<GitHubRelease> = e.arr().orEmpty().mapNotNull { release(it) }
 }
+
+/** The releases meant for Android. A repo may also publish for other platforms; those only count when nothing has an APK. */
+fun androidReleases(releases: List<GitHubRelease>): List<GitHubRelease> = releases.filter { it.hasApk }.ifEmpty { releases }
 
 /**
  * The newest usable release: no drafts, pre-releases only when asked, and only tags that parse as versions.

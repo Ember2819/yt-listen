@@ -100,8 +100,10 @@ class GitHubUpdateManager(
             Log.w(TAG, "Update check failed: $e", e)
             UpdateState.Failed(networkMessage(e))
         }
-        // A background check shouldn't leave an error on screen the user never asked for.
-        if (!userInitiated && _state.value is UpdateState.Failed) _state.value = if (before is UpdateState.Failed) before else UpdateState.Idle
+        // A background check shouldn't leave an error on screen the user never asked for, nor hide an update already found.
+        if (!userInitiated && _state.value is UpdateState.Failed) {
+            _state.value = if (before is UpdateState.Failed || before is UpdateState.Available) before else UpdateState.Idle
+        }
     }
 
     private fun resultFor(repo: String, release: GitHubRelease?): UpdateState {
@@ -128,10 +130,13 @@ class GitHubUpdateManager(
     private suspend fun fetchNewest(repo: String, includePrereleases: Boolean): GitHubRelease? {
         val base = "https://api.github.com/repos/$repo"
         return if (includePrereleases) {
-            newestRelease(ReleaseJson.releases(getJson("$base/releases?per_page=30", repo)), includePrereleases = true)
+            newestRelease(androidReleases(ReleaseJson.releases(getJson("$base/releases?per_page=30", repo))), includePrereleases = true)
         } else {
             // /releases/latest skips drafts and pre-releases; a 404 here means "no full release".
-            ReleaseJson.release(getJson("$base/releases/latest", repo))
+            val latest = ReleaseJson.release(getJson("$base/releases/latest", repo)) ?: return null
+            // The repo may also publish for other platforms: if one of those is the latest, look further back.
+            if (latest.hasApk) latest
+            else newestRelease(androidReleases(ReleaseJson.releases(getJson("$base/releases?per_page=30", repo))), includePrereleases = false) ?: latest
         }
     }
 

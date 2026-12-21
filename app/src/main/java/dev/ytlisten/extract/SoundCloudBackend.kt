@@ -1,5 +1,6 @@
 package dev.ytlisten.extract
 
+import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.SoundCloudId
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,8 @@ class SoundCloudBackend : StreamBackend {
                 title = track.name,
                 channelName = track.uploaderName,
                 durationSec = track.length,
+                // DJ sets often have their tracklist in the description.
+                chapters = Chapters.of(emptyList(), runCatching { track.description?.content }.getOrNull(), track.length),
                 thumbnailUrl = runCatching { NewPipeBackend.bestImage(track.thumbnails) }.getOrNull(), // some have no artwork
                 isHls = best.extra == DeliveryMethod.HLS,
                 lifetimeMs = URL_LIFETIME_MS,

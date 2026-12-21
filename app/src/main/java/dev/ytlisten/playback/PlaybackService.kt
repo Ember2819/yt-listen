@@ -88,6 +88,12 @@ class PlaybackService : MediaLibraryService() {
     private var restoring: Job? = null
     private var currentFavorite = false
     private var favoriteJob: Job? = null
+    /** The volume to return to while the sleep timer is fading out. */
+    private var fadingFrom: Float? = null
+    /** Looking up where a long track was left; its saved position must not be overwritten until that's done. */
+    private var resumeLookup: Job? = null
+    /** elapsedRealtime when playback last started, or 0 while it isn't running. */
+    private var playingSince = 0L
     private val spectrum = SpectrumTap()
     private lateinit var haptics: HapticBass
     private var widgets: PlaybackWidgetBridge? = null
@@ -234,9 +240,10 @@ class PlaybackService : MediaLibraryService() {
         val id = exo.currentMediaItem?.mediaId
         val pos = exo.currentPosition
         val dur = exo.duration
+        val settled = resumeLookup?.isActive != true
         engine.scope.launch {
             engine.playbackState.save(snap)
-            if (id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
+            if (settled && id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
                 engine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
             }
         }
@@ -261,8 +268,8 @@ class PlaybackService : MediaLibraryService() {
                 val snap = engine.playbackState.load() ?: return@launch
                 val items = withContext(Dispatchers.IO) { buildItems(snap.queueIds) }
                 if (items.isEmpty() || exo.mediaItemCount > 0) return@launch
-                val index = snap.queueIds.getOrNull(snap.index)?.let { id -> items.indexOfFirst { it.mediaId == id } }?.takeIf { it >= 0 } ?: 0
-                exo.setMediaItems(items, index, snap.positionMs)
+                val start = snap.startIn(items)
+                exo.setMediaItems(items, start.index, start.positionMs)
                 player.restoreShuffleFlag(snap.shuffle)
                 exo.repeatMode = snap.repeat.toPlayer()
                 exo.setPlaybackSpeed(snap.speed.coerceIn(0.25f, 3f))
@@ -273,6 +280,9 @@ class PlaybackService : MediaLibraryService() {
             }
         }
     }
+
+    private fun PlaybackSnapshot.startIn(items: List<MediaItem>) =
+        QueueStart.after(queueIds, index, positionMs, items.mapTo(HashSet()) { it.mediaId })
 
     private suspend fun buildItems(ids: List<String>): List<MediaItem> =
         engine.library.getEntities(ids).map { MediaItems.fromEntity(this, engine.storage, it) }
@@ -332,8 +342,9 @@ class PlaybackService : MediaLibraryService() {
             updateWakeMode(mediaItem)
             if (exo.isPlaying) countPlay()
             // Resume long tracks where the user left off (playlist changes are handled in onSetMediaItems).
+            resumeLookup?.cancel()
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
-                scope.launch {
+                resumeLookup = scope.launch {
                     val e = engine.library.getEntity(id) ?: return@launch
                     val resume = resumePositionFor(e)
                     if (resume > 0 && exo.currentMediaItem?.mediaId == id && exo.currentPosition < 5_000) exo.seekTo(resume)
@@ -347,10 +358,13 @@ class PlaybackService : MediaLibraryService() {
             spectrum.onPlayingChanged(isPlaying)
             haptics.onPlayingChanged(isPlaying)
             if (isPlaying) {
+                playingSince = SystemClock.elapsedRealtime()
                 consecutiveSkips = 0
                 countPlay()
                 startListening()
             } else {
+                forgiveErrors()
+                playingSince = 0
                 stopListening()
                 saveState()
             }
@@ -384,6 +398,7 @@ class PlaybackService : MediaLibraryService() {
             val id = exo.currentMediaItem?.mediaId
             Log.w(TAG, "Playback error on $id: ${error.errorCodeName}", error)
             if (id == null) return
+            forgiveErrors()
             val httpRejected = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                 (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode in listOf(401, 403, 404, 410)
             val offline = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
@@ -399,7 +414,7 @@ class PlaybackService : MediaLibraryService() {
                     if (wasPlaying) exo.play()
                 }
                 // No connectivity: stay on this track (the user can press play again) instead of burning through the queue.
-                offline -> trackResolver.clearExclusions(id)
+                offline -> giveUp(id)
                 (exo.hasNextMediaItem() || wrapsQueue()) && consecutiveSkips < exo.mediaItemCount -> {
                     consecutiveSkips++
                     errorRetries = 0
@@ -408,9 +423,21 @@ class PlaybackService : MediaLibraryService() {
                     exo.prepare()
                     if (wasPlaying) exo.play()
                 }
-                else -> trackResolver.clearExclusions(id)
+                else -> giveUp(id)
             }
         }
+    }
+
+    /** Playback that ran for a while after an error had recovered, so a later error gets its full set of retries. */
+    private fun forgiveErrors() {
+        if (playingSince > 0 && SystemClock.elapsedRealtime() - playingSince > RECOVERED_MS) errorRetries = 0
+    }
+
+    /** Stops on [id], forgetting its failed stream so that pressing play again starts from scratch. */
+    private fun giveUp(id: String) {
+        trackResolver.invalidate(id, rejected = false)
+        trackResolver.clearExclusions(id)
+        errorRetries = 0
     }
 
     private fun wrapsQueue() = loopQueue && exo.repeatMode == Player.REPEAT_MODE_OFF && exo.mediaItemCount > 1
@@ -527,6 +554,9 @@ class PlaybackService : MediaLibraryService() {
     private fun setSleepTimer(minutes: Int) {
         sleepJob?.cancel()
         sleepJob = null
+        // Called off or restarted while already fading: bring the volume back.
+        fadingFrom?.let { exo.volume = it }
+        fadingFrom = null
         if (minutes <= 0) {
             sleepEndsAt = null
             publishExtras()
@@ -539,6 +569,7 @@ class PlaybackService : MediaLibraryService() {
             delay((endsAt - System.currentTimeMillis() - FADE_MS).coerceAtLeast(0))
             // Gentle fade-out, then pause and restore volume.
             val startVol = exo.volume
+            fadingFrom = startVol
             val steps = 20
             repeat(steps) { i ->
                 exo.volume = startVol * (1f - (i + 1f) / steps)
@@ -546,6 +577,7 @@ class PlaybackService : MediaLibraryService() {
             }
             exo.pause()
             exo.volume = startVol
+            fadingFrom = null
             sleepEndsAt = null
             sleepJob = null
             publishExtras()
@@ -601,10 +633,8 @@ class PlaybackService : MediaLibraryService() {
                 }
                 Commands.TOGGLE_FAVORITE -> {
                     val id = exo.currentMediaItem?.mediaId ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
-                    currentFavorite = !currentFavorite
-                    updateButtons()
-                    val fav = currentFavorite
-                    engine.scope.launch { engine.library.setFavorite(id, fav) }
+                    // The heart follows the library (see refreshFavorite), so it only fills in for a track that's saved there.
+                    engine.scope.launch { engine.library.getEntity(id)?.let { engine.library.setFavorite(id, !it.favorite) } }
                 }
                 Commands.SET_SLEEP_TIMER -> setSleepTimer(args.getInt(Commands.ARG_MINUTES, 0))
                 Commands.SET_SLEEP_END_OF_TRACK -> setSleepAtEndOfTrack(args.getBoolean(Commands.ARG_ENABLED, false))
@@ -663,8 +693,8 @@ class PlaybackService : MediaLibraryService() {
             val snap = engine.playbackState.load()
             val items = snap?.let { withContext(Dispatchers.IO) { buildItems(it.queueIds) } }.orEmpty()
             if (snap == null || items.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
-            val index = snap.queueIds.getOrNull(snap.index)?.let { id -> items.indexOfFirst { it.mediaId == id } }?.takeIf { it >= 0 } ?: 0
-            MediaSession.MediaItemsWithStartPosition(items, index, snap.positionMs)
+            val start = snap.startIn(items)
+            MediaSession.MediaItemsWithStartPosition(items, start.index, start.positionMs)
         }
 
         // ---- browse tree (Android Auto / Wear / Bluetooth browsers) ----
@@ -706,6 +736,7 @@ class PlaybackService : MediaLibraryService() {
         private const val TAG = "PlaybackService"
         private const val LONG_TRACK_MS = 10 * 60_000L
         private const val MAX_ERROR_RETRIES = 2
+        private const val RECOVERED_MS = 30_000L
         private const val FADE_MS = 8_000L
         private const val NORMALIZE_GAIN_MB = 600
     }

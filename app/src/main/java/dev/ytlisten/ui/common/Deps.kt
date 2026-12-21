@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.ytlisten.core.AppContainer
+import dev.ytlisten.core.ChaptersRepository
 import dev.ytlisten.core.LibraryRepository
 import dev.ytlisten.core.LyricsRepository
 import dev.ytlisten.core.NavidromeRepository
@@ -19,6 +20,7 @@ import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.UpdateManager
 import dev.ytlisten.ui.preview.PreviewNavidrome
 import dev.ytlisten.ui.preview.PreviewUpdateManager
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Everything the UI needs from the engine. [AppContainer] is a concrete class, so the UI depends
@@ -34,13 +36,14 @@ class UiDeps(
     /** The listener's Navidrome server. Defaults to a fake that is never signed in. */
     val navidrome: NavidromeRepository = PreviewNavidrome(),
     val lyrics: LyricsRepository = LyricsRepository { null },
+    val chapters: ChaptersRepository = ChaptersRepository { flowOf(emptyList()) },
     val hasNetwork: () -> Boolean = { true },
 )
 
 fun AppContainer.toUiDeps() =
     UiDeps(
         settings = settings, search = search, library = library, player = player, updates = updates,
-        navidrome = navidrome, lyrics = lyrics, hasNetwork = ::hasNetwork,
+        navidrome = navidrome, lyrics = lyrics, chapters = chapters, hasNetwork = ::hasNetwork,
     )
 
 val LocalDeps = staticCompositionLocalOf<UiDeps> { error("UiDeps not provided") }

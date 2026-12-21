@@ -31,6 +31,11 @@ fun interface LyricsRepository {
     suspend fun lookup(track: Track): Lyrics?
 }
 
+fun interface ChaptersRepository {
+    /** [track]'s chapters, in order; empty while they aren't known and when it has none. */
+    fun chapters(track: Track): Flow<List<Chapter>>
+}
+
 /** Local library (Room-backed). Adding a video enqueues its audio download automatically. */
 interface LibraryRepository {
     fun tracks(sort: SortOrder = SortOrder.RECENTLY_ADDED): Flow<List<Track>>
@@ -64,7 +69,8 @@ interface LibraryRepository {
     suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long
     suspend fun deletePlaylist(id: Long)
     suspend fun renamePlaylist(id: Long, name: String)
-    suspend fun addToPlaylist(playlistId: Long, trackId: String)
+    /** Adds at [index] in the playlist's order, or at the end when null. */
+    suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int? = null)
     suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
 
     suspend fun addRecentSearch(query: String)

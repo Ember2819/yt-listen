@@ -89,4 +89,12 @@ class ReleasesTest {
         assertEquals("v1.2.0", newestRelease(releases, includePrereleases = false)?.tag)
         assertEquals("v1.3.0-beta.1", newestRelease(releases, includePrereleases = true)?.tag)
     }
+
+    @Test fun skipsOtherPlatformsReleases() {
+        fun release(tag: String, file: String) = GitHubRelease(tag, null, "", false, false, 0, "", listOf(asset(file)))
+        val android = release("v1.9.0", "listen-1.9.0-arm64-v8a.apk")
+        val ios = release("v2.0.0", "listen.ipa")
+        assertEquals(android, newestRelease(androidReleases(listOf(ios, android)), includePrereleases = false))
+        assertEquals(ios, newestRelease(androidReleases(listOf(ios)), includePrereleases = false))
+    }
 }

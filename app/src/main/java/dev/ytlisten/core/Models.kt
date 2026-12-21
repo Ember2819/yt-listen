@@ -215,6 +215,9 @@ data class LibraryImportResult(
     val serverTracksAdded: Int = 0,
 )
 
+/** A named part of a long track: a song in a mix, a topic in a podcast. It lasts until the next one starts. */
+data class Chapter(val startMs: Long, val title: String)
+
 data class LyricLine(val timeMs: Long, val text: String)
 
 data class Lyrics(

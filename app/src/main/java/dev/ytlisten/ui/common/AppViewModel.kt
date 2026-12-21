@@ -175,8 +175,11 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
             return
         }
         perform("Couldn't add that video") {
+            val saved = library.isInLibrary(video.id).first()
             library.addVideo(video)
-            message("Added to library", "Undo", 4000) {
+            // Undo removes the track and its audio, so only offer it for one that wasn't there before.
+            if (saved) message("Already in your library")
+            else message("Added to library", "Undo", 4000) {
                 perform { library.removeTrack(video.id) }
             }
         }

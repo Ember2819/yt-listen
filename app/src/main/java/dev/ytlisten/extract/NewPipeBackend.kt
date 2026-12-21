@@ -1,5 +1,7 @@
 package dev.ytlisten.extract
 
+import dev.ytlisten.core.Chapter
+import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.ChannelItem
@@ -289,6 +291,11 @@ class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend, PlaylistBac
             channelId = info.uploaderUrl?.let { channelIdFromUrl(it) },
             durationSec = info.duration,
             thumbnailUrl = bestImage(info.thumbnails),
+            chapters = Chapters.of(
+                info.streamSegments.orEmpty().map { Chapter(it.startTimeSeconds * 1000L, it.title.orEmpty()) },
+                info.description?.content,
+                info.duration,
+            ),
         )
     }
 
