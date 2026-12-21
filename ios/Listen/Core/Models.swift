@@ -286,8 +286,6 @@ enum ColorPalette: String, Codable, CaseIterable {
 enum WallpaperStyle: String, Codable, CaseIterable {
     case none = "NONE", photo = "PHOTO", eclipse = "ECLIPSE", dunes = "DUNES", tide = "TIDE", prism = "PRISM"
     var label: String { rawValue.prefix(1) + rawValue.dropFirst().lowercased() }
-    /// A bright pastel or neon accent rather than a quiet tint; the picker groups these under Bright.
-    var isBright: Bool { [.rose, .cobalt, .citrus, .blossom, .bubblegum, .peach, .lilac, .mint, .butter].contains(self) }
     /// Drawn by the app rather than chosen from the photo library.
     var isPreset: Bool { self != .none && self != .photo }
 }
