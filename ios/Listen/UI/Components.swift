@@ -658,7 +658,7 @@ struct CountBadge: View {
     }
 }
 
-/// A section title with its little shape mark, optional count and trailing action.
+/// A section title with an optional quiet count and trailing action.
 struct SectionHeader: View {
     let title: String
     var count: Int? = nil
@@ -670,7 +670,6 @@ struct SectionHeader: View {
     var body: some View {
         let c = theme.colors
         HStack(spacing: 0) {
-            ShapeMark(seed: title).fill(c.accent).frame(width: 22, height: 22)
             // The title and its count share a baseline in their own row, which is centred against the action.
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(title).style(.title).foregroundColor(c.text).lineLimit(1).layoutPriority(1)
@@ -678,7 +677,6 @@ struct SectionHeader: View {
                 if let n = count, n > 0 { CountBadge(text: "\(n)") }
                 if let n = note { CountBadge(text: n) }
             }
-            .padding(.leading, 14)
             Spacer(minLength: 8)
             if let a = action, let f = onAction {
                 Button {
