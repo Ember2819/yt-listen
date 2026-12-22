@@ -57,6 +57,9 @@ Requires JDK 17 and the Android SDK.
 
 The debug build installs as a separate app (`dev.ytlisten.debug`) next to a release build. See [docs/RELEASING.md](docs/RELEASING.md) for signed release builds, and [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organized.
 
+## Notes
+- By using this app, you agree to not download copyrighted content.
+
 ## Disclaimer
 
 Listen is not affiliated with or endorsed by YouTube, Google, Spotify, SoundCloud or Pandora. Audio comes only from YouTube and, for SoundCloud links, from SoundCloud's public streams; it never bypasses Go+ or DRM. It never streams or downloads audio from Spotify or Pandora: it reads a link's song titles and plays matching uploads from YouTube. Use it only for content you have the right to download.
