@@ -57,6 +57,7 @@ internal data class BackupTrack(
     val playCount: Int = 0,
     val lastPlayedAt: Long? = null,
     val lastPositionMs: Long = 0,
+    val playSources: Map<String, Int> = emptyMap(),
 )
 
 @Serializable
@@ -64,6 +65,7 @@ internal data class BackupPlaylist(
     val name: String,
     val createdAt: Long = 0,
     val trackIds: List<String> = emptyList(),
+    val syncId: String? = null,
 )
 
 @Serializable
@@ -155,7 +157,8 @@ internal object LibraryBackup {
     // ---- export ----
 
     /** The backup of [library]: what's written, without anything device- or server-specific. */
-    fun fromLibrary(library: LibrarySnapshot, exportedAt: Long): BackupFile {
+    fun fromLibrary(library: LibrarySnapshot, exportedAt: Long, plays: List<Contribution> = emptyList()): BackupFile {
+        val sources = plays.groupBy { it.id }
         val refsByPlaylist = library.refs.groupBy { it.playlistId }
         return BackupFile(
             format = FORMAT,
@@ -174,10 +177,11 @@ internal object LibraryBackup {
                     playCount = t.playCount,
                     lastPlayedAt = t.lastPlayedAt,
                     lastPositionMs = t.lastPositionMs,
+                    playSources = sources[t.id].orEmpty().associate { it.writer to it.plays },
                 )
             },
             playlists = library.playlists.sortedWith(compareBy<PlaylistEntity> { it.createdAt }.thenBy { it.id }).map { p ->
-                BackupPlaylist(p.name, p.createdAt, refsByPlaylist[p.id].orEmpty().sortedBy { it.position }.map { it.trackId })
+                BackupPlaylist(p.name, p.createdAt, refsByPlaylist[p.id].orEmpty().sortedBy { it.position }.map { it.trackId }, p.syncId)
             },
             channels = library.channels.sortedWith(compareBy<ChannelEntity> { it.addedAt }.thenBy { it.id }).map { c ->
                 BackupChannel(c.id, c.name, publicImage(c.avatarUrl), c.addedAt, c.autoDownload)
@@ -292,6 +296,10 @@ internal object LibraryBackup {
                 playCount = t.playCount.coerceAtLeast(0),
                 lastPlayedAt = t.lastPlayedAt?.takeIf { it > 0 },
                 lastPositionMs = t.lastPositionMs.coerceIn(0, MAX_POSITION_MS),
+                playSources = t.playSources.takeIf { map ->
+                    map.size <= 256 && map.all { (writer, count) -> SYNC_UUID.matches(writer) && count > 0 } &&
+                        map.values.sumOf { it.toLong() } <= t.playCount
+                }.orEmpty(),
             )
         }
 
@@ -301,6 +309,7 @@ internal object LibraryBackup {
                 name = playlistName(p.name),
                 createdAt = p.createdAt.coerceAtLeast(0),
                 trackIds = p.trackIds.filter { it !in skipped }.distinct(),
+                syncId = p.syncId?.takeIf { SYNC_UUID.matches(it) },
             )
         }
 
@@ -345,7 +354,7 @@ internal data class LibrarySnapshot(
 /** Plays, last played time, resume position and favourite merged into a track already in the library. */
 internal data class TrackMerge(val id: String, val favorite: Boolean, val playCount: Int, val lastPlayedAt: Long?, val lastPositionMs: Long)
 
-internal data class NewPlaylist(val name: String, val createdAt: Long, val trackIds: List<String>)
+internal data class NewPlaylist(val name: String, val createdAt: Long, val trackIds: List<String>, val syncId: String)
 
 /** Entries added to the end of a playlist already in the library, from [startPosition] on. */
 internal data class PlaylistAppend(val playlistId: Long, val startPosition: Int, val trackIds: List<String>)
@@ -403,10 +412,16 @@ internal object LibraryImportPlanner {
             .mapValues { ArrayDeque(it.value) }
         val newPlaylists = ArrayList<NewPlaylist>()
         val appends = ArrayList<PlaylistAppend>()
+        val used = existing.playlists.mapTo(HashSet()) { it.syncId }
+        val counts = mutableMapOf<Long, Int>()
         for (p in backup.playlists) {
+            val ordinal = counts.getOrDefault(p.createdAt, 0)
+            counts[p.createdAt] = ordinal + 1
             val match = candidates[p.name to p.createdAt]?.removeFirstOrNull()
             if (match == null) {
-                newPlaylists += NewPlaylist(p.name, p.createdAt, p.trackIds)
+                val candidate = p.syncId ?: legacyListId(p.createdAt, ordinal)
+                val id = if (used.add(candidate)) candidate else java.util.UUID.randomUUID().toString()
+                newPlaylists += NewPlaylist(p.name, p.createdAt, p.trackIds, id)
                 continue
             }
             val refs = refsByPlaylist[match.id].orEmpty()
@@ -435,7 +450,7 @@ internal object LibraryImportPlanner {
         )
     }
 
-    private fun importedTrack(b: BackupTrack) = TrackEntity(
+    fun importedTrack(b: BackupTrack) = TrackEntity(
         id = b.id,
         title = b.title,
         channelName = b.channelName,

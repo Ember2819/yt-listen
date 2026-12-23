@@ -270,6 +270,8 @@ class FakeLibraryRepository(
         return id
     }
 
+    override suspend fun syncDevices(scanned: String?, showCode: (String?) -> Unit) =
+        "Device sync is unavailable in the sample library."
     override suspend fun exportLibrary(output: java.io.OutputStream): Unit = error("Preview library")
     override suspend fun importLibrary(input: java.io.InputStream): LibraryImportResult = error("Preview library")
     override suspend fun deletePlaylist(id: Long) = playlistState.update { list -> list.filterNot { it.id == id } }

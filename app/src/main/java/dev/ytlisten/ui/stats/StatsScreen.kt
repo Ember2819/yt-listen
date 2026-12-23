@@ -127,7 +127,7 @@ fun StatsScreen() {
     if (confirmReset) {
         ConfirmDialog(
             "Reset listening stats?",
-            "This clears every minute and play counted so far. Your library and play counts on tracks stay as they are.",
+            "This clears listening time and plays here and on devices you sync with next. Your library and per-track play counts stay as they are.",
             "Reset",
             model::reset,
             { confirmReset = false },
