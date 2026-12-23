@@ -308,16 +308,16 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     fun observePlaylists(): Flow<List<PlaylistEntity>>
 
-    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position")
+    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position, trackId")
     fun observeRefs(): Flow<List<PlaylistTrackRef>>
 
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     suspend fun playlists(): List<PlaylistEntity>
 
-    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :id ORDER BY position")
+    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :id ORDER BY position, trackId")
     suspend fun trackIds(id: Long): List<String>
 
-    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position")
+    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position, trackId")
     suspend fun refs(): List<PlaylistTrackRef>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)

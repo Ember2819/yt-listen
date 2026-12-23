@@ -1,6 +1,5 @@
 package dev.ytlisten.data
 
-import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.CancellationException
@@ -17,15 +16,14 @@ import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Closing a socket interrupts accept, read and write even when the I/O thread is blocked. */
 internal class PairingSockets : Closeable {
-    private val closed = AtomicBoolean()
+    private var closed = false
     private val sockets = mutableListOf<Closeable>()
 
     @Synchronized fun <T : Closeable> own(socket: T): T {
-        if (closed.get()) {
+        if (closed) {
             socket.close()
             throw CancellationException()
         }
@@ -34,7 +32,7 @@ internal class PairingSockets : Closeable {
     }
 
     @Synchronized override fun close() {
-        closed.set(true)
+        closed = true
         sockets.forEach { runCatching { it.close() } }
     }
 }
@@ -49,7 +47,7 @@ internal fun sameSubnet(local: Inet4Address, prefix: Int, remote: Inet4Address):
 }
 
 /** Returns a user-facing error or null on success. Call from the foreground sheet only. */
-internal suspend fun pairDevices(context: Context, scanned: String?, showCode: (String?) -> Unit): String? {
+internal suspend fun pairDevices(engine: Engine, scanned: String?, showCode: (String?) -> Unit): String? {
     val interrupted = "Sync was interrupted. Keep both devices on the same Wi-Fi and try again with a new code."
     val unreachable = "Couldn’t reach the other device. Check that both are on the same Wi-Fi and the code is still open."
     var problem: String? = null
@@ -62,10 +60,13 @@ internal suspend fun pairDevices(context: Context, scanned: String?, showCode: (
             var connected = false
             try {
                 withContext(Dispatchers.IO) {
-                    val cm = context.getSystemService(ConnectivityManager::class.java)!!
+                    val cm = engine.app.getSystemService(ConnectivityManager::class.java)!!
                     @Suppress("DEPRECATION")
                     val wifi = cm.allNetworks.firstOrNull {
-                        cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                        cm.getNetworkCapabilities(it)?.run {
+                            hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                                hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        } == true
                     }
                     val link = wifi?.let { cm.getLinkProperties(it) }?.linkAddresses?.firstOrNull { it.address is Inet4Address }
                     if (wifi == null || link == null) {
@@ -100,7 +101,7 @@ internal suspend fun pairDevices(context: Context, scanned: String?, showCode: (
                     connected = true
                     socket.soTimeout = 30_000
                     ensureActive()
-                    val store = SyncStorage(Engine.get(context))
+                    val store = SyncStorage(engine)
                     SyncProtocol(socket, pairing.secret).exchange(scanned == null, store::snapshot, store::receive)
                 }
             } catch (e: CancellationException) {

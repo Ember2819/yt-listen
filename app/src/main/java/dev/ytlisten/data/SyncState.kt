@@ -47,22 +47,25 @@ internal fun SyncState.merge(peer: SyncState): SyncState {
     val tracks = (saved[0].keys + saved[1].keys).map { id ->
         val a = saved[0][id] ?: return@map saved[1].getValue(id)
         val b = saved[1][id] ?: return@map a
-        fun compare(field: Field) = stamp(0, field, id).compareTo(stamp(1, field, id))
+        fun <T> choose(field: Field, first: T, second: T, tie: (T, T) -> T): T {
+            val left = stamp(0, field, id)
+            val right = stamp(1, field, id)
+            return when {
+                left > right -> first
+                left < right -> second
+                else -> tie(first, second)
+            }
+        }
         val metadata = maxOf(a, b, compareBy({ it.addedAt }, { it.channelName }, { it.durationSec }, { it.channelId }, { it.thumbnailUrl }))
-        val favorite = when (compare(FAVORITE)) {
-            0 -> a.favorite || b.favorite
-            else -> if (compare(FAVORITE) > 0) a.favorite else b.favorite
+        val position = choose(POSITION, a, b) { first, second ->
+            maxOf(first, second, compareBy({ it.lastPlayedAt }, { it.lastPositionMs }))
         }
-        val position = when (compare(POSITION)) {
-            0 -> maxOf(a, b, compareBy({ it.lastPlayedAt }, { it.lastPositionMs }))
-            else -> if (compare(POSITION) > 0) a else b
-        }
-        val title = when (compare(TITLE)) {
-            0 -> maxOf(a.title, b.title)
-            else -> if (compare(TITLE) > 0) a.title else b.title
-        }
-        metadata.copy(title = title, favorite = favorite, lastPlayedAt = maxOf(a.lastPlayedAt ?: 0, b.lastPlayedAt ?: 0).takeIf { it > 0 },
-            lastPositionMs = position.lastPositionMs)
+        metadata.copy(
+            title = choose(TITLE, a.title, b.title, ::maxOf),
+            favorite = choose(FAVORITE, a.favorite, b.favorite) { x, y -> x || y },
+            lastPlayedAt = maxOf(a.lastPlayedAt ?: 0, b.lastPlayedAt ?: 0).takeIf { it > 0 },
+            lastPositionMs = position.lastPositionMs,
+        )
     }
 
     val channels = sides.flatMapIndexed { i, s -> s.channels.filter { live(i, CHANNEL, UNSAVE_CHANNEL, it.id) } }

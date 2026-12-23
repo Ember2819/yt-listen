@@ -39,7 +39,8 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     // Android can restore the same database onto another phone. Keep its new writes independent.
     private val writer by lazy {
         val file = java.io.File(engine.app.noBackupFilesDir, "sync-writer")
-        if (file.exists()) file.readText() else java.util.UUID.randomUUID().toString().also { file.writeText(it) }
+        file.takeIf { it.isFile }?.readText()?.takeIf(SYNC_UUID::matches)
+            ?: java.util.UUID.randomUUID().toString().also { file.writeText(it) }
     }
 
     private suspend fun markAdded(playlistId: Long, ids: List<String>) {
@@ -383,6 +384,9 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         sync.forgetStats()
         sync.changed(Field.CLEAR, "")
     }
+
+    override suspend fun syncDevices(scanned: String?, showCode: (String?) -> Unit): String? =
+        pairDevices(engine, scanned, showCode)
 
     // ---- backup ----
 

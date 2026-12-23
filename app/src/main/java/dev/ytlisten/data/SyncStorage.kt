@@ -15,7 +15,7 @@ internal class SyncStorage(private val engine: Engine) {
             // Playback may have continued since the handshake. Join against the latest local totals.
             val library = readLibrary()
             val joined = library.toSyncState().merge(remote)
-            SyncFormat.validate(joined)
+            SyncFormat.checkFits(joined)
             apply(library, joined)
         }
         withContext(NonCancellable) {

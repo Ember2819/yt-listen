@@ -76,6 +76,9 @@ interface LibraryRepository {
     suspend fun addRecentSearch(query: String)
     suspend fun clearRecentSearches()
 
+    /** Pair once in the foreground. Null scanned code hosts. Returns null on success or a message. */
+    suspend fun syncDevices(scanned: String?, showCode: (String?) -> Unit): String?
+
     /** Portable metadata only. The caller owns both streams. */
     suspend fun exportLibrary(output: OutputStream)
     suspend fun importLibrary(input: InputStream): LibraryImportResult

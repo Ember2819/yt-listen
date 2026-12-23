@@ -47,7 +47,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.journeyapps.barcodescanner.BarcodeView
 import com.journeyapps.barcodescanner.CameraPreview
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
-import dev.ytlisten.data.pairDevices
+import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.SheetAction
@@ -68,6 +68,7 @@ private sealed interface Step {
 @Composable
 internal fun DeviceSyncSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val library = LocalDeps.current.library
     val demo = LocalSyncDemo.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = lifecycle == Lifecycle.State.RESUMED
@@ -77,13 +78,13 @@ internal fun DeviceSyncSheet(onDismiss: () -> Unit) {
         step = if (it) Step.Scan else Step.Result("Allow camera access in Android settings to scan, or show a code on this device instead.")
     }
     val current = step
-    if (current is Step.Connect && demo == null) {
+    if (current is Step.Connect) {
         LaunchedEffect(current, active) {
             if (!active) {
                 code = null
                 step = Step.Result("Sync stopped when you left Listen. Pair again to finish.")
             } else {
-                val error = pairDevices(context.applicationContext, current.scanned) { code = it }
+                val error = library.syncDevices(current.scanned) { code = it }
                 code = null
                 step = Step.Result(error)
             }

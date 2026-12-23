@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 
 /** Strict, bounded UTF-8 JSON. No compressed input or polymorphic payloads. */
 @OptIn(ExperimentalSerializationApi::class)
@@ -15,19 +16,31 @@ internal object SyncFormat {
     private const val MAX_DATE = 4_102_444_800_000L // 2100-01-01
 
     fun encode(state: SyncState): ByteArray {
+        val out = ByteArrayOutputStream()
+        write(state, out)
+        return out.toByteArray()
+    }
+
+    // A valid pair of snapshots may have a union too large to sync again. Check before committing it.
+    fun checkFits(state: SyncState) = write(state, null)
+
+    private fun write(state: SyncState, target: OutputStream?) {
         validate(state)
-        val out = object : ByteArrayOutputStream() {
+        val out = object : OutputStream() {
+            var remaining = LIMIT
+
             override fun write(b: Int) {
-                require(count < LIMIT)
-                super.write(b)
+                require(remaining-- > 0)
+                target?.write(b)
             }
+
             override fun write(b: ByteArray, off: Int, len: Int) {
-                require(len <= LIMIT - count)
-                super.write(b, off, len)
+                require(len <= remaining)
+                remaining -= len
+                target?.write(b, off, len)
             }
         }
         Json.encodeToStream(SyncState.serializer(), state, out)
-        return out.toByteArray()
     }
 
     fun decode(bytes: ByteArray): SyncState {
@@ -74,7 +87,7 @@ internal object SyncFormat {
             require(m.stamp.length == 49 && m.stamp.take(13).all { it in '0'..'9' })
             require(m.stamp.take(13).toLong() in 1..latest && SYNC_UUID.matches(m.stamp.drop(13)))
             require(marks.add(Triple(m.field, m.id, m.member)))
-            if (m.field !in listOf(ADD, REMOVE, ORDER)) require(m.member.isEmpty())
+            if (m.field != ADD && m.field != REMOVE && m.field != ORDER) require(m.member.isEmpty())
             require(when (m.field) {
                 CLEAR -> m.id.isEmpty()
                 SAVE, DELETE, FAVORITE, POSITION, TITLE -> track(m.id)
