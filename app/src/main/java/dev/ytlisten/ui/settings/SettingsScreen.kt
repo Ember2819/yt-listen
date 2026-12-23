@@ -148,6 +148,9 @@ fun SettingsScreen() {
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) backup.pickedImport(resolver, uri)
     }
+    val syncDemo = LocalSyncDemo.current
+    var syncing by remember { mutableStateOf(syncDemo != null) }
+    if (syncing) DeviceSyncSheet { syncing = false }
     var editingPiped by rememberSaveable { mutableStateOf(false) }
     var editingRepo by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -298,6 +301,9 @@ fun SettingsScreen() {
                     }
                     PillButton("Clear downloads", { confirmClear = true }, style = PillStyle.Danger, enabled = storage.downloaded.isNotEmpty())
                 }
+            }
+            group("Device sync") {
+                ValueRow("Sync with another device", "Pair over Wi-Fi to share your library and listening stats.", { syncing = true }, chevron = true)
             }
             group("Library backup") {
                 LibraryBackupContent(

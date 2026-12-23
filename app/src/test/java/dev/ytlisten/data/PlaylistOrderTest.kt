@@ -7,6 +7,7 @@ import org.junit.Test
 
 class PlaylistOrderTest {
     private class FakeDao : PlaylistDao {
+        override suspend fun syncId(id: Long): String? = error("unused")
         val rows = ArrayList<PlaylistTrackRef>()
         override suspend fun trackIds(id: Long) = rows.filter { it.playlistId == id }.sortedBy { it.position }.map { it.trackId }
         override suspend fun refs(): List<PlaylistTrackRef> = rows

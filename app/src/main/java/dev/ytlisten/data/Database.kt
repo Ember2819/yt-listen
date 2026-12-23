@@ -82,6 +82,7 @@ data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "''") val syncId: String = java.util.UUID.randomUUID().toString(),
 )
 
 @Entity(
@@ -121,6 +122,12 @@ data class ListenEntity(
 
 @Dao
 interface ListenDao {
+    @Query("SELECT * FROM listening")
+    suspend fun all(): List<ListenEntity>
+
+    @Insert
+    suspend fun insertAll(rows: List<ListenEntity>)
+
     @Query("SELECT * FROM listening")
     fun observeAll(): Flow<List<ListenEntity>>
 
@@ -295,6 +302,9 @@ interface ChannelDao {
 
 @Dao
 interface PlaylistDao {
+    @Query("SELECT syncId FROM playlists WHERE id = :id")
+    suspend fun syncId(id: Long): String?
+
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     fun observePlaylists(): Flow<List<PlaylistEntity>>
 
@@ -366,7 +376,7 @@ interface RecentSearchDao {
 }
 
 @Database(
-    entities = [TrackEntity::class, ChannelEntity::class, PlaylistEntity::class, PlaylistTrackRef::class, RecentSearchEntity::class, ListenEntity::class],
+    entities = [TrackEntity::class, ChannelEntity::class, PlaylistEntity::class, PlaylistTrackRef::class, RecentSearchEntity::class, ListenEntity::class, SyncMark::class, Contribution::class],
     version = DB_VERSION,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2)], // see Migrations.kt
@@ -377,6 +387,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun playlists(): PlaylistDao
     abstract fun recentSearches(): RecentSearchDao
     abstract fun listening(): ListenDao
+    internal abstract fun sync(): SyncDao
 
     companion object {
         fun build(context: Context): AppDatabase =
