@@ -154,7 +154,8 @@ private fun PairingCode(code: String, modifier: Modifier) {
     val bits = remember(code) { QRCodeWriter().encode(code, BarcodeFormat.QR_CODE, 1, 1) }
     Canvas(modifier.background(Color.White).semantics { contentDescription = "One-time pairing code" }) {
         val cell = floor(size.minDimension / bits.width)
-        val start = center - Offset(cell * bits.width / 2, cell * bits.height / 2)
+        // A half-pixel origin causes anti-aliased seams between adjacent black modules.
+        val start = Offset(floor((size.width - cell * bits.width) / 2), floor((size.height - cell * bits.height) / 2))
         for (x in 0 until bits.width) for (y in 0 until bits.height) {
             if (bits[x, y]) drawRect(Color.Black, start + Offset(x * cell, y * cell), Size(cell, cell))
         }
