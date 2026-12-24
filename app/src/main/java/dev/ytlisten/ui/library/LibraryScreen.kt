@@ -199,7 +199,7 @@ fun LibraryScreen() {
                     }
                 }
             }
-            val active = tracks?.total.orEmpty().count { it.downloadState.showInDownloadStatus }
+            val active = remember(tracks) { tracks?.total.orEmpty().count { it.downloadState.showInDownloadStatus } }
             SegmentedTabs(
                 tabs,
                 tab,
@@ -375,7 +375,7 @@ private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, sel
                 )
             }
         }
-        items(list.visible, key = { it.id }) { track ->
+        items(list.visible, key = { it.id }, contentType = { "track" }) { track ->
             SwipeToRemove(
                 onRemove = { app.removeTracks(listOf(track)) },
                 modifier = Modifier.animateItem().appear(appearance, track.id),
@@ -535,7 +535,7 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
             }
         } else {
             items(list, key = { it.id }) { playlist ->
-                val members = playlist.trackIds.mapNotNull { byId[it] }
+                val members = remember(playlist, byId) { playlist.trackIds.mapNotNull { byId[it] } }
                 Row(
                     Modifier
                         .animateItem()
@@ -606,25 +606,20 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
 private fun DownloadsTab(model: LibraryViewModel, list: TrackList?, storage: Long, bottom: Dp, onMenu: (Track) -> Unit) {
     val app = LocalApp.current
     val all = list?.total.orEmpty()
-    val active = all.filter {
-        it.downloadState == DownloadState.DOWNLOADING || it.downloadState == DownloadState.RESOLVING || it.downloadState == DownloadState.QUEUED
-    }.sortedBy {
-        when (it.downloadState) {
-            DownloadState.DOWNLOADING -> 0
-            DownloadState.RESOLVING -> 1
-            else -> 2
-        }
+    val byState = remember(list) { all.groupBy { it.downloadState } }
+    val active = remember(byState) {
+        listOf(DownloadState.DOWNLOADING, DownloadState.RESOLVING, DownloadState.QUEUED).flatMap { byState[it].orEmpty() }
     }
-    val failed = all.filter { it.downloadState == DownloadState.FAILED }
-    val paused = all.filter { it.downloadState == DownloadState.PAUSED }
-    val done = all.filter { it.downloadState == DownloadState.DONE }
+    val failed = byState[DownloadState.FAILED].orEmpty()
+    val paused = byState[DownloadState.PAUSED].orEmpty()
+    val done = byState[DownloadState.DONE].orEmpty()
 
     fun LazyListScope.group(label: String, tracks: List<Track>, action: String? = null, onAction: () -> Unit = {}) {
         if (tracks.isEmpty()) return
         item(key = "h-$label") {
             SectionHeader(label, Modifier.animateItem().padding(top = 6.dp), count = tracks.size.toString(), actionLabel = action, onAction = onAction)
         }
-        items(tracks, key = { it.id }) { track ->
+        items(tracks, key = { it.id }, contentType = { "track" }) { track ->
             SwipeToRemove(onRemove = { app.removeTracks(listOf(track)) }, modifier = Modifier.animateItem()) {
                 TrackRow(track, onClick = { app.play(listOf(track)) }, onLongClick = { onMenu(track) }, onMore = { onMenu(track) })
             }

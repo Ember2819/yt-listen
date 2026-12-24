@@ -7,9 +7,11 @@ import dev.ytlisten.core.SortOrder
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 
 data class PlaylistState(
@@ -33,7 +35,7 @@ class PlaylistViewModel(
         val library = all.filterNot { it.id in hidden }
         val byId = library.associateBy { it.id }
         PlaylistState(playlist, playlist?.trackIds.orEmpty().mapNotNull { byId[it] }.distinctBy { it.id }, library)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun add(trackId: String) = app.perform("Couldn't add that track") { deps.library.addToPlaylist(id, trackId) }
 

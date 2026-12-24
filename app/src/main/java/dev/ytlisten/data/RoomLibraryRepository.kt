@@ -61,6 +61,9 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     override fun isInLibrary(videoId: String): Flow<Boolean> = tracks.exists(videoId).distinctUntilChanged()
 
+    override fun trackIds(): Flow<Set<String>> =
+        tracks.observeIds().map<List<String>, Set<String>> { it.toHashSet() }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
     override fun recentSearches(): Flow<List<String>> = db.recentSearches().observe()
 
     override fun storageUsed(): Flow<Long> = tracks.storageUsed().distinctUntilChanged()

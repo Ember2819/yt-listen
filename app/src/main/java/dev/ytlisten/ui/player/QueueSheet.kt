@@ -86,11 +86,13 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
         entries = entries.toMutableList().apply { add(to.index, removeAt(from.index)) }
         haptics.tick()
     }
-    val currentKey = entriesOf(state.queue).getOrNull(state.currentIndex)?.key
+    val currentKey = remember(state.queue, state.currentIndex) { entriesOf(state.queue).getOrNull(state.currentIndex)?.key }
 
     SlateSheet(onDismiss) { _ ->
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f)) {
-            val ahead = state.queue.drop(state.currentIndex.coerceAtLeast(0)).sumOf { it.durationSec.coerceAtLeast(0) }
+            val ahead = remember(state.queue, state.currentIndex) {
+                state.queue.drop(state.currentIndex.coerceAtLeast(0)).sumOf { it.durationSec.coerceAtLeast(0) }
+            }
             PlayerSheetHeader("Queue", plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} ahead" else "")
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().ditherScrollEdges(listState, top = 28.dp, bottom = 28.dp, color = colors.surface),

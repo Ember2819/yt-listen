@@ -43,6 +43,8 @@ interface LibraryRepository {
     fun channels(): Flow<List<SavedChannel>>
     fun playlists(): Flow<List<Playlist>>
     fun isInLibrary(videoId: String): Flow<Boolean>
+    /** The ids of every saved track, for lists that mark many videos at once. */
+    fun trackIds(): Flow<Set<String>>
     fun recentSearches(): Flow<List<String>>
     /** Total bytes used by downloaded audio. */
     fun storageUsed(): Flow<Long>

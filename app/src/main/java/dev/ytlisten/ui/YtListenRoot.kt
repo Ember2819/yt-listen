@@ -44,6 +44,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -134,7 +135,11 @@ fun ListenApp(
     openPlayer: Boolean = false,
     onOpenPlayerConsumed: () -> Unit = {},
 ) {
-    val settings by remember(deps) { deps.settings.settings }.collectAsStateWithLifecycle(Settings())
+    val stored by remember(deps) { deps.settings.settings }
+        .collectAsStateWithLifecycle(if (LocalInspectionMode.current) Settings() else null)
+    // They're a frame or so away: YtListenApp starts reading them before there is a window. Drawing with the defaults
+    // meanwhile would compose the whole app twice, the first time in the wrong colours.
+    val settings = stored ?: return
     SlateTheme(
         mode = settings.themeMode,
         palette = settings.palette,
@@ -302,11 +307,8 @@ private fun Shell(
     val navBottom = navigationInset + Dock.BottomGap
     val navTravel = Dock.NavHeight + Dock.Gap
     val miniBottom = navBottom + navTravel
-    val bottomInset by animateDpAsState(
-        navBottom + Dock.NavHeight + Dock.Clearance + if (hasPlayer) Dock.Gap + MiniPlayerHeight else 0.dp,
-        Motion.gentle(),
-        label = "bottomInset",
-    )
+    // Not animated: every screen reads it while composing, so each step would recompose the whole app.
+    val bottomInset = navBottom + Dock.NavHeight + Dock.Clearance + if (hasPlayer) Dock.Gap + MiniPlayerHeight else 0.dp
 
     val dock = remember(density) { DockScrollState(with(density) { 32.dp.toPx() }) }
     LaunchedEffect(entry?.id) { dock.show() }
@@ -348,7 +350,7 @@ private fun Shell(
                 }
                 // Solid up to just above the topmost floating control (the mini player, or the nav).
                 // An action bar sits one gap higher still and carries the dissolve itself.
-                DockBackdrop(
+                RisingDockBackdrop(
                     height = bottomInset - Dock.Clearance + Dock.Lip,
                     ramp = if (docked) 0.dp else Dock.Ramp,
                     Modifier.align(Alignment.BottomCenter).graphicsLayer {
@@ -389,6 +391,13 @@ private fun Shell(
             }
         }
     }
+}
+
+/** The dock's backdrop, following the mini player up and down. */
+@Composable
+private fun RisingDockBackdrop(height: Dp, ramp: Dp, modifier: Modifier = Modifier) {
+    val shown by animateDpAsState(height, Motion.gentle(), label = "dockBackdrop")
+    DockBackdrop(shown.coerceAtLeast(0.dp), ramp, modifier)
 }
 
 /** Where messages appear: above the dock, or at the top while a sheet or modal owns the bottom. */

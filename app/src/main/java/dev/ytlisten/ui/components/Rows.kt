@@ -2,6 +2,8 @@ package dev.ytlisten.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,11 +58,12 @@ import dev.ytlisten.ui.theme.Slate
 /** Live "is this saved?" state for a video, taking pending removals into account. */
 @Composable
 fun rememberInLibrary(videoId: String): Boolean {
-    val library = LocalDeps.current.library
-    val flow = remember(videoId) { library.isInLibrary(videoId) }
-    val saved by flow.collectAsStateWithLifecycle(false)
-    val hidden by LocalApp.current.hidden.collectAsStateWithLifecycle()
-    return saved && videoId !in hidden
+    val app = LocalApp.current
+    val saved by app.savedIds.collectAsStateWithLifecycle()
+    val hidden by app.hidden.collectAsStateWithLifecycle()
+    // Derived, so saving one video doesn't recompose the rows of all the others.
+    val shown by remember(app, videoId) { derivedStateOf { videoId in saved && videoId !in hidden } }
+    return shown
 }
 
 @Composable
@@ -233,8 +237,10 @@ fun TrackRow(
                     }
                 }
                 if (track.downloadState == DownloadState.DOWNLOADING || track.downloadState == DownloadState.RESOLVING) {
+                    // Progress arrives about once a second; ease between the steps.
+                    val progress = animateFloatAsState(track.progress, tween(300), label = "downloadProgress")
                     DitherProgressBar(
-                        { track.progress },
+                        { progress.value },
                         Modifier.padding(top = 2.dp, end = 8.dp),
                         height = 3.dp,
                         indeterminate = track.downloadState == DownloadState.RESOLVING,

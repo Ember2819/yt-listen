@@ -1,0 +1,13 @@
+# Compiled ahead of time when the app is installed or updated, instead of being interpreted and then JIT-compiled the
+# first times it runs. Compose, Media3 and the other AndroidX libraries bring their own profiles; these rules cover
+# Listen's own startup, screens and playback. Rarely used code (backends, backups, the updater) is left to ART.
+HSPLdev/ytlisten/*;->**(**)**
+HSPLdev/ytlisten/core/**->**(**)**
+HSPLdev/ytlisten/data/**->**(**)**
+HSPLdev/ytlisten/playback/**->**(**)**
+HSPLdev/ytlisten/ui/**->**(**)**
+Ldev/ytlisten/*;
+Ldev/ytlisten/core/**;
+Ldev/ytlisten/data/**;
+Ldev/ytlisten/playback/**;
+Ldev/ytlisten/ui/**;

@@ -10,6 +10,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
@@ -28,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.await
@@ -56,10 +58,26 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     /** Tracks handed to us directly (covers items not (yet) in the library flow). */
     private val known = java.util.concurrent.ConcurrentHashMap<String, Track>()
 
+    /** The queue as last published. Rebuilding it costs a lookup per item, so it's kept until something in it changes. */
+    private var queue: List<Track> = emptyList()
+    private var queueTimeline: Timeline? = null
+    @Volatile private var queueStale = true
+
+    /** Whether anything is collecting [state]. With the app closed nothing is, and the position needn't be polled. */
+    private var watched = false
+
     init {
+        scope.launch {
+            _state.subscriptionCount.map { it > 0 }.distinctUntilChanged().collect {
+                watched = it
+                if (it) publish() // the position moved on while no one was looking
+                updateTicker()
+            }
+        }
         scope.launch {
             library.tracks().map { list -> list.associateBy { it.id } }.flowOn(Dispatchers.Default).collect { index ->
                 libraryById = index
+                queueStale = true
                 publish()
             }
         }
@@ -159,10 +177,23 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         )
     }
 
+    private fun queueOf(c: MediaController): List<Track> {
+        val timeline = c.currentTimeline
+        if (queueStale || timeline !== queueTimeline) {
+            // Cleared first: a track remembered from another thread meanwhile must mark it stale again.
+            queueStale = false
+            queueTimeline = timeline
+            val fresh = List(c.mediaItemCount) { trackFor(c.getMediaItemAt(it)) }
+            // Most library changes don't touch the queue. The same instance lets the UI skip it.
+            if (fresh != queue) queue = fresh
+        }
+        return queue
+    }
+
     private fun publish() {
         val c = controller ?: return
         if (!c.isConnected) return
-        val queue = (0 until c.mediaItemCount).map { trackFor(c.getMediaItemAt(it)) }
+        val queue = queueOf(c)
         val index = if (queue.isEmpty()) -1 else c.currentMediaItemIndex.coerceIn(0, queue.size - 1)
         val current = queue.getOrNull(index)
         val extras = c.sessionExtras
@@ -187,7 +218,7 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     private fun updateTicker() {
         val c = controller
-        if (c != null && c.isPlaying) {
+        if (c != null && c.isPlaying && watched) {
             if (tickerJob?.isActive == true) return
             tickerJob = scope.launch {
                 while (isActive) {
@@ -214,6 +245,7 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     private fun remember(tracks: List<Track>) {
         tracks.forEach { known[it.id] = it }
+        queueStale = true
     }
 
     override fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
