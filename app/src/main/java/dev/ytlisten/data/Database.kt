@@ -196,6 +196,9 @@ interface TrackDao {
     @Query("SELECT id FROM tracks")
     suspend fun allIds(): List<String>
 
+    @Query("SELECT id FROM tracks")
+    fun observeIds(): Flow<List<String>>
+
     @Query("SELECT * FROM tracks")
     suspend fun all(): List<TrackEntity>
 

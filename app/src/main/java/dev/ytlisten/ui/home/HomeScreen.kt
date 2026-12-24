@@ -193,7 +193,7 @@ fun HomeScreen() {
                                 )
                             } else {
                                 item { ShelfTitle(plural(tracks.size, "track"), "Shuffle") { app.play(tracks, shuffle = true) } }
-                                itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
+                                itemsIndexed(tracks, key = { _, it -> it.id }, contentType = { _, _ -> "track" }) { index, track ->
                                     TrackRow(track, { app.play(tracks, index) }, onMore = { menu = track },
                                         onLongClick = { menu = track }, isCurrent = playing.id == track.id, isPlaying = playing.playing)
                                 }

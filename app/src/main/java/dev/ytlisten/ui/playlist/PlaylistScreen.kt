@@ -157,7 +157,7 @@ fun PlaylistScreen(playlistId: Long) {
                     )
                 }
             }
-            items(tracks, key = { it.id }) { track ->
+            items(tracks, key = { it.id }, contentType = { "track" }) { track ->
                 SwipeToRemove(onRemove = { model.removeWithUndo(track) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
                     TrackRow(
                         track,
@@ -195,9 +195,11 @@ fun PlaylistScreen(playlistId: Long) {
 private fun AddTracksSheet(state: PlaylistState, model: PlaylistViewModel, onDismiss: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val haptics = rememberHaptics()
-    val members = state.playlist?.trackIds?.toSet().orEmpty()
-    val visible = state.library.filter {
-        query.isBlank() || it.title.contains(query.trim(), true) || it.channelName.contains(query.trim(), true)
+    val members = remember(state.playlist) { state.playlist?.trackIds?.toSet().orEmpty() }
+    val visible = remember(state.library, query) {
+        val needle = query.trim()
+        if (needle.isEmpty()) state.library
+        else state.library.filter { it.title.contains(needle, true) || it.channelName.contains(needle, true) }
     }
     SlateSheet(onDismiss) { close ->
         Column(Modifier.navigationBarsPadding()) {

@@ -227,7 +227,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         private const val TAG = "DownloadWorker"
         private const val MAX_ATTEMPTS = 5
         private const val MAX_RESOLVE_ROUNDS = 4
-        private const val PROGRESS_INTERVAL_MS = 250L
+        /** Each write re-runs every query on the tracks table, up to [MAX_PARALLEL] times over; the UI animates between them. */
+        private const val PROGRESS_INTERVAL_MS = 1_000L
         private const val NOTIFICATION_BASE = 0x4000
         private const val MAX_PARALLEL = 3
 

@@ -203,6 +203,7 @@ class FakeLibraryRepository(
     override fun channels(): Flow<List<SavedChannel>> = channelState
     override fun playlists(): Flow<List<Playlist>> = playlistState
     override fun isInLibrary(videoId: String): Flow<Boolean> = trackState.map { list -> list.any { it.id == videoId } }
+    override fun trackIds(): Flow<Set<String>> = trackState.map { list -> list.mapTo(HashSet()) { it.id } }
     override fun recentSearches(): Flow<List<String>> = recentState
     override fun storageUsed(): Flow<Long> = trackState.map { list -> list.sumOf { it.fileSizeBytes } }
 

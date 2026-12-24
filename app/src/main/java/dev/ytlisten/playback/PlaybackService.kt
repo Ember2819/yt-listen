@@ -672,9 +672,10 @@ class PlaybackService : MediaLibraryService() {
             val expanded = if (mediaItems.size == 1 && BrowseTree.isFolder(ids[0])) BrowseTree.tracksIn(engine, ids[0]).map { it.id } else ids
             val items = withContext(Dispatchers.IO) {
                 val byId = engine.library.getEntities(expanded.distinct()).associateBy { it.id }
+                val sent = mediaItems.associateBy { it.mediaId }
                 expanded.mapNotNull { id ->
                     byId[id]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
-                        ?: mediaItems.firstOrNull { it.mediaId == id }?.buildUpon()?.setUri(MediaItems.trackUri(id))?.build()
+                        ?: sent[id]?.buildUpon()?.setUri(MediaItems.trackUri(id))?.build()
                 }
             }
             val idx = if (expanded === ids) startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else 0
