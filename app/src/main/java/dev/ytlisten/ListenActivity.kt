@@ -19,7 +19,7 @@ import dev.ytlisten.playback.PlaybackService
 import dev.ytlisten.ui.YtListenRoot
 import dev.ytlisten.update.UpdateNotifications
 
-class MainActivity : ComponentActivity() {
+class ListenActivity : ComponentActivity() {
     /** Text shared into the app and not yet handled by the UI. */
     private var sharedText by mutableStateOf<String?>(null)
     /** Set when launched from the update notification. */
@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
             override fun onConnected() {
                 if (searchBrowser !== browser) return
                 try {
-                    MediaController(this@MainActivity, browser.sessionToken)
+                    MediaController(this@ListenActivity, browser.sessionToken)
                         .transportControls.playFromSearch(query, extras)
                 } finally {
                     release()

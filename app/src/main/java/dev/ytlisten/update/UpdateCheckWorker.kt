@@ -19,7 +19,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import dev.ytlisten.MainActivity
+import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.AppUpdate
 import dev.ytlisten.core.UpdateState
 import dev.ytlisten.data.Engine
@@ -62,8 +62,7 @@ object UpdateNotifications {
     private const val NOTIFICATION_ID = 0x5550
 
     /**
-     * Intent extra the notification sets on MainActivity's launch intent. Value: [OPEN_SETTINGS].
-     * MainActivity/Navigation should route to the Settings tab when it sees it.
+     * Intent extra that tells ListenActivity to open the Settings tab. Value: [OPEN_SETTINGS].
      */
     const val EXTRA_OPEN_SCREEN = "dev.ytlisten.extra.OPEN_SCREEN"
     const val OPEN_SETTINGS = "settings"
@@ -90,7 +89,7 @@ object UpdateNotifications {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         createChannel(context)
-        val open = Intent(context, MainActivity::class.java)
+        val open = Intent(context, ListenActivity::class.java)
             .setAction(ACTION_SHOW_UPDATE)
             .putExtra(EXTRA_OPEN_SCREEN, OPEN_SETTINGS)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

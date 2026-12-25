@@ -36,6 +36,7 @@
 - Turn on **Settings → Playback → Haptic bass** to feel kick drums and bass lines as vibrations, at your media vibration strength
 - Turn on **Settings → Appearance → Dither accents** for spectrum bars that dissolve into pixels, textured playback bars that dissolve into a dithered playhead, and dithered fades on Home and above the bottom bar. Adjust the strength with **Dither intensity**
 - Nine colour palettes in System, Light, Dark or Black mode. In **Settings → Appearance**, choose your own photo or a built-in wallpaper and adjust blur from 0 to 100%
+- Pick **Arcticons** in **Settings → Appearance → App icon** for a white-outline launcher icon. For launchers with a custom icon picker, use the [transparent PNG](assets/icon-arcticons.png)
 - Background playback with lock-screen and notification controls
 - Queue, shuffle, repeat, playlists and a sleep timer
 - Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp

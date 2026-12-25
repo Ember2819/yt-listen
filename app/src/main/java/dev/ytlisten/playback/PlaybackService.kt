@@ -36,7 +36,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import dev.ytlisten.MainActivity
+import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.PlaybackSnapshot
@@ -141,7 +141,7 @@ class PlaybackService : MediaLibraryService() {
 
         val sessionActivity = PendingIntent.getActivity(
             this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            Intent(this, ListenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         session = MediaLibrarySession.Builder(this, player, callback)

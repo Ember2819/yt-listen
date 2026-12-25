@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -84,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.LauncherIcon
 import dev.ytlisten.R
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ColorPalette
@@ -175,6 +177,7 @@ fun SettingsScreen() {
                         set { it.copy(themeMode = ThemeMode.entries[index]) }
                     }
                 }
+                LauncherIconSetting()
                 PalettePicker(current.palette, current.themeMode) { palette ->
                     haptics.tick()
                     set { it.copy(palette = palette) }
@@ -500,6 +503,26 @@ private fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trai
 @Composable
 private fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     SegmentedTabs(labels, selected, onSelect, inset = 0.dp)
+}
+
+@Composable
+private fun LauncherIconSetting() {
+    val context = LocalContext.current
+    val app = LocalApp.current
+    val preview = LocalInspectionMode.current
+    var current by remember(context, preview) {
+        mutableStateOf(if (preview) LauncherIcon.DEFAULT else LauncherIcon.current(context))
+    }
+    Column(Modifier.padding(horizontal = Inset).padding(top = 8.dp, bottom = 6.dp)) {
+        Text("App icon", style = Slate.type.bodyStrong)
+        Spacer(Modifier.height(4.dp))
+        Segments(LauncherIcon.entries.map { it.label }, current.ordinal) { index ->
+            val icon = LauncherIcon.entries[index]
+            runCatching { if (!preview) icon.select(context) }
+                .onSuccess { current = icon }
+                .onFailure { app.message("Couldn’t change the app icon") }
+        }
+    }
 }
 
 @Composable

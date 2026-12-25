@@ -15,7 +15,7 @@ import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.IdRes
 import androidx.annotation.RequiresApi
-import dev.ytlisten.MainActivity
+import dev.ytlisten.ListenActivity
 import dev.ytlisten.R
 
 /**
@@ -224,12 +224,12 @@ internal object WidgetRenderer {
 
     /**
      * Brings Listen to the front as the launcher icon would, keeping whatever screen was open; with [player], also
-     * opens Now playing. (MainActivity is single-task, so a running Listen gets that request in onNewIntent.)
+     * opens Now playing. (ListenActivity is single-task, so a running Listen gets that request in onNewIntent.)
      */
     private fun openApp(context: Context, player: Boolean): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(context, ListenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (player) {
-            intent.setAction(MainActivity.ACTION_OPEN_PLAYER)
+            intent.setAction(ListenActivity.ACTION_OPEN_PLAYER)
         } else {
             intent.setAction(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)

@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.NavidromeId
@@ -236,9 +237,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         private val limiter = Semaphore(MAX_PARALLEL)
 
         fun buildNotification(context: Context, videoId: String, title: String, progress: Float, indeterminate: Boolean): Notification {
-            val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
-                PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            }
+            val open = PendingIntent.getActivity(
+                context, 0, Intent(context, ListenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
             val cancel = PendingIntent.getBroadcast(
                 context, videoId.hashCode(),
                 Intent(context, DownloadActionReceiver::class.java).setAction(DownloadActionReceiver.ACTION_CANCEL)
