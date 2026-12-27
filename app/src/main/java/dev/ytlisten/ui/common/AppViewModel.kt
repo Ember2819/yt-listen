@@ -174,7 +174,10 @@ class AppViewModel internal constructor(
                 if (pending[id] != coroutineContext.job) return@forEach
                 pending.remove(id)
                 attempt { library.removeTrack(id) }
-                    .onSuccess { pendingQueueAdditions.forEach { it.removedIds += id } }
+                    .onSuccess {
+                        pendingOfflinePlaybackRemovals?.add(id)
+                        pendingQueueAdditions.forEach { it.removedIds += id }
+                    }
                     .onFailure { message("Couldn't remove a track") }
             }
             hiddenIds.update { it - ids.filterNot(pending::containsKey).toSet() }
@@ -252,6 +255,7 @@ class AppViewModel internal constructor(
     // region Playback ------------------------------------------------------------------------
 
     private var pendingPlayback: Job? = null
+    private var pendingOfflinePlaybackRemovals: MutableSet<String>? = null
     private var playbackGeneration = 0L
     private var queueAdditionJobs: Job? = null
     private val pendingQueueAdditions = ArrayDeque<QueueAddition>()
@@ -264,11 +268,26 @@ class AppViewModel internal constructor(
 
     private fun supersedePlayback() {
         playbackGeneration++
-        pendingPlayback?.cancel()
+        val oldPlayback = pendingPlayback
         val oldAdditions = queueAdditionJobs
+        pendingPlayback = null
+        pendingOfflinePlaybackRemovals = null
         queueAdditionJobs = null
         pendingQueueAdditions.clear()
+        oldPlayback?.cancel()
         oldAdditions?.cancel()
+    }
+
+    private fun launchPlayback(failure: String, block: suspend CoroutineScope.() -> Unit): Job {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            attempt { block() }.onFailure {
+                ensureActive()
+                message(failure)
+            }
+        }
+        pendingPlayback = job
+        job.start()
+        return job
     }
 
     fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
@@ -296,10 +315,18 @@ class AppViewModel internal constructor(
             return
         }
 
-        pendingPlayback = perform("Couldn't check downloaded tracks") {
-            val available = offlineTracks(visible)
-            if (selectedId == null || selectedId !in hiddenIds.value) {
-                startAvailablePlayback(visibleTracks(available), selectedId, shuffle)
+        // A checked track can be deleted and leave hiddenIds before this result reaches Main.
+        val removedIds = mutableSetOf<String>()
+        pendingOfflinePlaybackRemovals = removedIds
+        launchPlayback("Couldn't check downloaded tracks") {
+            try {
+                val available = offlineTracks(visible)
+                ensureActive()
+                if (selectedId == null || (selectedId !in hiddenIds.value && selectedId !in removedIds)) {
+                    startAvailablePlayback(visibleTracks(available, removedIds), selectedId, shuffle)
+                }
+            } finally {
+                if (pendingOfflinePlaybackRemovals === removedIds) pendingOfflinePlaybackRemovals = null
             }
         }
     }
@@ -335,9 +362,11 @@ class AppViewModel internal constructor(
 
     fun playNow(video: VideoItem): Job {
         supersedePlayback()
-        val job = perform("Couldn't play that video") { startPlayback(listOf(trackFor(video))) }
-        pendingPlayback = job
-        return job
+        return launchPlayback("Couldn't play that video") {
+            val track = trackFor(video)
+            ensureActive()
+            startPlayback(listOf(track))
+        }
     }
 
     fun playNext(video: VideoItem) = queueTrack(playNext = true) { trackFor(video) }
@@ -369,7 +398,6 @@ class AppViewModel internal constructor(
             }
             val available = visibleTracks(playable, removedIds)
             if (available.isEmpty()) return@queueAddition
-            pendingPlayback?.cancel()
             requestNotifications()
             player.addToQueue(available)
             confirmQueueAction("Added to queue")
@@ -378,7 +406,6 @@ class AppViewModel internal constructor(
 
     private fun queueTrack(playNext: Boolean, resolve: suspend () -> Track): Job = queueAddition(resolve = resolve) { track ->
         if (track.id in hiddenIds.value || track.id in removedIds) return@queueAddition
-        pendingPlayback?.cancel()
         requestNotifications()
         if (playNext) {
             player.playNext(track)
@@ -395,16 +422,18 @@ class AppViewModel internal constructor(
         commit: QueueAddition.(T) -> Unit,
     ): Job {
         val generation = playbackGeneration
+        val earlierPlayback = pendingPlayback
         val jobs = queueAdditionJobs ?: SupervisorJob(viewModelScope.coroutineContext.job).also { queueAdditionJobs = it }
         val addition = QueueAddition()
         pendingQueueAdditions.addLast(addition)
         if (pendingQueueAdditions.size == 1) addition.turn.complete(Unit)
 
-        // Start resolving immediately. Only the player command waits behind earlier taps.
+        // Start resolving immediately, then dispatch after earlier playback and queue taps.
         return viewModelScope.launch(jobs, start = CoroutineStart.UNDISPATCHED) {
             try {
                 val resolved = attempt { resolve() }
                 addition.turn.await()
+                earlierPlayback?.join()
                 ensureActive()
                 if (generation == playbackGeneration) {
                     attempt { addition.commit(resolved.getOrThrow()) }.onFailure { message(failure) }

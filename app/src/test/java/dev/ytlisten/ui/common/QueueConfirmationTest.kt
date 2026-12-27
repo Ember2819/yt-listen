@@ -294,6 +294,117 @@ class QueueConfirmationTest {
         assertEquals(tracks[1], player.state.value.current)
     }
 
+    @Test fun additionsResolveInParallelAndCommitAfterPendingOfflineShuffleInTapOrder() = runTest {
+        val offline = TestCoroutineScheduler()
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val playlist = CompletableDeferred<List<Track>>()
+        var online = false
+        var trackResolved = false
+        val library = object : LibraryRepository by base.library {
+            override fun track(id: String) = flow<Track?> {
+                trackResolved = true
+                emit(tracks[2])
+            }
+
+            override fun hasOfflineAudio(track: Track) = true
+        }
+        startApp(player, library, hasNetwork = { online }, offlineDispatcher = StandardTestDispatcher(offline))
+
+        app.playAll(listOf(tracks[0]), shuffle = true)
+        runCurrent()
+        online = true
+        app.enqueuePlaylist { playlist.await() }
+        app.enqueue(tracks[2].asVideo())
+        app.enqueueTrack(tracks[3])
+        runCurrent()
+        assertTrue(trackResolved)
+
+        playlist.complete(listOf(tracks[1]))
+        runCurrent()
+        assertTrue(player.state.value.queue.isEmpty())
+        assertNull(app.toasts.current)
+
+        offline.runCurrent()
+        runCurrent()
+        assertEquals(tracks, player.state.value.queue)
+        assertEquals(tracks[0], player.state.value.current)
+        assertTrue(player.state.value.shuffle)
+    }
+
+    @Test fun playNextWaitsForAnEarlierPlayNowLookup() = runTest {
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val played = CompletableDeferred<Track>()
+        val library = object : LibraryRepository by base.library {
+            override fun track(id: String) = flow<Track?> { emit(played.await()) }
+        }
+        startApp(player, library)
+
+        val playNow = app.playNow(tracks[0].asVideo())
+        runCurrent()
+        app.playNextTrack(tracks[1])
+        runCurrent()
+        assertTrue(playNow.isActive)
+        assertTrue(player.state.value.queue.isEmpty())
+
+        played.complete(tracks[0])
+        runCurrent()
+        assertEquals(tracks.take(2), player.state.value.queue)
+        assertEquals(tracks[0], player.state.value.current)
+    }
+
+    @Test fun newerPlaybackSupersedesPendingOfflinePlayAndItsAdditions() = runTest {
+        val offline = TestCoroutineScheduler()
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val library = object : LibraryRepository by base.library {
+            override fun hasOfflineAudio(track: Track) = true
+        }
+        startApp(player, library, hasNetwork = { false }, offlineDispatcher = StandardTestDispatcher(offline))
+
+        app.playAll(listOf(tracks[0]))
+        runCurrent()
+        app.enqueueTrack(tracks[1])
+        app.play(listOf(tracks[2]))
+        app.enqueueTrack(tracks[3])
+        runCurrent()
+        val newer = player.state.value
+        assertEquals(tracks.drop(2), newer.queue)
+        assertEquals(2L, newer.queueRevision)
+
+        offline.runCurrent()
+        runCurrent()
+        assertEquals(newer, player.state.value)
+    }
+
+    @Test fun offlinePlayExcludesATrackDeletedBeforeTheFileCheckResultCommits() = runTest {
+        val offline = TestCoroutineScheduler()
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val deletedFile = files.newFile("deleted").apply { writeBytes(byteArrayOf(1)) }
+        val deletedTrack = tracks[0].downloadedAt(deletedFile)
+        val retainedTrack = tracks[1].downloadedAt(files.newFile("retained").apply { writeBytes(byteArrayOf(1)) })
+        val removed = mutableListOf<String>()
+        val library = object : LibraryRepository by base.library {
+            override fun hasOfflineAudio(track: Track) = track.hasLocalAudioFile()
+            override suspend fun removeTrack(id: String) {
+                removed += id
+                deletedFile.delete()
+            }
+        }
+        startApp(player, library, hasNetwork = { false }, offlineDispatcher = StandardTestDispatcher(offline))
+
+        app.playAll(listOf(deletedTrack, retainedTrack))
+        runCurrent()
+        app.removeTracks(listOf(deletedTrack))
+        advanceTimeBy(5_000)
+        // The check posts a positive result behind the deletion already scheduled at this time.
+        offline.runCurrent()
+        runCurrent()
+
+        assertEquals(listOf(deletedTrack.id), removed)
+        assertFalse(deletedFile.exists())
+        assertTrue(app.hidden.value.isEmpty())
+        assertEquals(listOf(retainedTrack), player.state.value.queue)
+    }
+
     @Test fun additionsCommitInTapOrderWhileAnOfflineFileCheckIsPending() = runTest {
         val offline = TestCoroutineScheduler()
         val player = FakePlayerController(emptyList(), simulate = false)
