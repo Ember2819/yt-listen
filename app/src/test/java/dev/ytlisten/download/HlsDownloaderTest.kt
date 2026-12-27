@@ -95,6 +95,27 @@ class HlsDownloaderTest {
         assertArrayEquals("AB".toByteArray(), target.readBytes())
     }
 
+    @Test fun aPartialResponseCannotBeJoinedAsAWholeSegment() = runBlocking {
+        val first = AtomicInteger()
+        val second = AtomicInteger()
+        server.serve { lines ->
+            when (lines.first().split(' ')[1]) {
+                "/start" -> "200 OK" to "#EXTM3U\n#EXTINF:1,\nfirst\n#EXTINF:1,\nsecond\n#EXT-X-ENDLIST".toByteArray()
+                "/first" -> if (first.incrementAndGet() == 1) {
+                    "206 Partial Content\r\nContent-Range: bytes 0-0/2" to "A".toByteArray()
+                } else "200 OK" to "AB".toByteArray()
+                "/second" -> if (second.incrementAndGet() == 1) {
+                    "200 OK\r\nContent-Range: bytes 1-1/2" to "D".toByteArray()
+                } else "200 OK" to "CD".toByteArray()
+                else -> "404 Not Found" to byteArrayOf()
+            }
+        }
+        HlsDownloader().join(stream, target) {}
+        assertEquals(2, first.get())
+        assertEquals(2, second.get())
+        assertEquals("ABCD", target.readText())
+    }
+
     @Test fun pausingAStalledManifestReleasesTheTrackAndSlotForRetry() {
         assertPauseReleasesTrackAndSlot("/start", "#EXTM3U\n", "")
     }

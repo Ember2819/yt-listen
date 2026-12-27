@@ -34,9 +34,15 @@ internal object HlsPlaylist {
         val base = URI(url)
         var init: String? = null
         val segments = ArrayList<String>()
+        var awaitingSegment = false
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-KEY:") && "METHOD=NONE" !in line -> throw IOException("The stream is encrypted")
+                line == "#EXT-X-GAP" || line.startsWith("#EXT-X-SKIP:") -> throw IOException("Incomplete HLS playlist")
+                line.startsWith("#EXTINF:") -> {
+                    if (awaitingSegment) throw IOException("Missing HLS segment")
+                    awaitingSegment = true
+                }
                 line.startsWith("#EXT-X-STREAM-INF:") || line.startsWith("#EXT-X-BYTERANGE:") || "BYTERANGE=" in line && line.startsWith("#EXT-X-MAP:") ->
                     throw IOException("Unsupported HLS playlist")
                 line.startsWith("#EXT-X-MAP:") -> {
@@ -44,9 +50,13 @@ internal object HlsPlaylist {
                     if (init != null && init != map) throw IOException("Unsupported HLS playlist")
                     init = map
                 }
-                !line.startsWith("#") -> segments += base.resolve(line).toString()
+                !line.startsWith("#") -> {
+                    segments += base.resolve(line).toString()
+                    awaitingSegment = false
+                }
             }
         }
+        if (awaitingSegment) throw IOException("Missing HLS segment")
         if (segments.isEmpty()) throw IOException("The HLS playlist is empty")
         if ("#EXT-X-ENDLIST" !in lines) throw IOException("Live streams can't be saved")
         return listOfNotNull(init) + segments
@@ -106,6 +116,8 @@ internal class HlsDownloader(
                 return client.newCall(request).useDownloadResponse { r ->
                     if (r.code in REJECTED) throw StreamRejectedException(r.code, "HTTP ${r.code}")
                     if (!r.isSuccessful) throw HttpStatusException(r.code, url)
+                    // We request whole resources. Appending a partial response would silently drop audio.
+                    if (r.code == 206 || r.header("Content-Range") != null) throw IOException("Incomplete HLS response")
                     val bytes = withContext(Dispatchers.IO) { r.body?.bytes() }
                     if (bytes == null || bytes.isEmpty()) throw IOException("Empty response body")
                     Resource(r.request.url.toString(), bytes)
