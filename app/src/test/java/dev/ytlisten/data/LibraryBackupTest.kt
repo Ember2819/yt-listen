@@ -341,6 +341,44 @@ class LibraryBackupTest {
         assertEquals(merged, merged.import(second).first)
     }
 
+    @Test fun rawIdAndAddTimeAloneCannotMoveAPlaylistOrHistoryToAnotherAccount() {
+        val onA = track(scoped, title = "Song from A", addedAt = 9_000)
+        val onB = track(nd, title = "Song from B", addedAt = 9_000, favorite = true, playCount = 3)
+            .copy(channelName = "", channelId = null, durationSec = -1)
+        val old = read(export(empty.copy(
+            tracks = listOf(onB),
+            playlists = listOf(PlaylistEntity(1, "B mix", 60)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0)),
+        )))
+        val local = empty.copy(tracks = listOf(onA))
+        val restored = local.import(old, otherOwner).first
+
+        assertEquals(onA, restored.tracks.first())
+        assertEquals(otherScoped, restored.tracks.last().id)
+        assertTrue(restored.tracks.last().favorite)
+        assertEquals(3, restored.tracks.last().playCount)
+        assertEquals(listOf(otherScoped), restored.trackIdsOf(1))
+        assertEquals(restored, restored.import(old).first)
+    }
+
+    @Test fun reimportRecognizesTheOriginalTitleOfARenamedUnlinkedSong() {
+        val old = read(export(empty.copy(
+            tracks = listOf(track(nd, title = "From the original backup")),
+            playlists = listOf(PlaylistEntity(1, "Original mix", 60)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0)),
+        )))
+        val first = empty.import(old).first
+        val renamed = first.copy(tracks = listOf(first.tracks.single().copy(title = "Local name")))
+
+        assertEquals(renamed, renamed.import(old).first)
+        assertEquals(renamed, renamed.import(old, owner).first)
+        val other = old.copy(tracks = listOf(old.tracks.single().copy(title = "Unrelated", favorite = true)))
+        assertRejected(LibraryBackupException.Reason.SERVER_ACCOUNT) { renamed.import(other) }
+        val exported = gunzip(export(renamed))
+        assertFalse(exported.contains("From the original backup"))
+        assertTrue(exported.contains("Local name"))
+    }
+
     @Test fun reimportSignedOutMatchesDownloadedMetadataAndKeepsLocalTitle() {
         val unrelated = track(nd, title = "Other account song", addedAt = 500)
         for (title in listOf("", nd, "Original title")) {

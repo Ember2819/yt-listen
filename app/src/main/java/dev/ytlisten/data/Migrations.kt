@@ -33,6 +33,7 @@ const val DB_VERSION = 3
 internal object Migration2To3 : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE tracks ADD COLUMN legacyServerOrigin TEXT")
+        db.execSQL("ALTER TABLE tracks ADD COLUMN originalServerTitle TEXT")
         // Page by primary key so large collections never hold all the cover URLs at once.
         var after = ""
         db.compileStatement("UPDATE tracks SET legacyServerOrigin = ? WHERE id = ?").use { update ->

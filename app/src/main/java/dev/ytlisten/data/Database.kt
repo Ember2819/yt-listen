@@ -46,6 +46,8 @@ data class TrackEntity(
     val mimeType: String?,
     /** Account identity for pre-1.11 Navidrome IDs. New IDs already contain it. */
     val legacyServerOrigin: String? = null,
+    /** Local identity hint for older server backups. Keep it across renames and metadata backfills. */
+    val originalServerTitle: String? = null,
 ) {
     fun toTrack(): Track = Track(
         id = id,
@@ -254,7 +256,11 @@ interface TrackDao {
     @Query("UPDATE tracks SET favorite = :fav WHERE id = :id")
     suspend fun setFavorite(id: String, fav: Boolean)
 
-    @Query("UPDATE tracks SET title = :title WHERE id = :id")
+    @Query(
+        """UPDATE tracks SET
+           originalServerTitle = CASE WHEN id GLOB 'nd.*' THEN COALESCE(originalServerTitle, title) ELSE originalServerTitle END,
+           title = :title WHERE id = :id""",
+    )
     suspend fun setTitle(id: String, title: String)
 
     @Query("UPDATE tracks SET downloadState = 'PAUSED', progress = 0, localPath = NULL, fileSizeBytes = 0, errorMessage = NULL WHERE id = :id")
@@ -298,6 +304,8 @@ interface TrackDao {
 
     @Query(
         """UPDATE tracks SET
+           originalServerTitle = CASE WHEN id GLOB 'nd.*' AND :title IS NOT NULL AND (title = '' OR title = id)
+               THEN COALESCE(originalServerTitle, title) ELSE originalServerTitle END,
            title = CASE WHEN :title IS NOT NULL AND (title = '' OR title = id) THEN :title ELSE title END,
            channelName = CASE WHEN :channelName IS NOT NULL AND channelName = '' THEN :channelName ELSE channelName END,
            channelId = COALESCE(channelId, :channelId),

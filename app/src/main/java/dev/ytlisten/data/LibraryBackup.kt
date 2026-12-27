@@ -364,16 +364,19 @@ private data class ResolvedOlderSongs(val backup: ValidBackup, val matchedScoped
 
 private fun BackupTrack.matchesOlderSong(row: TrackEntity): Boolean {
     if (addedAt != row.addedAt) return false
+    val sameTitle = title == row.title || title == row.originalServerTitle
     if (NavidromeId.isLegacy(row.id) && row.legacyServerOrigin == null) {
         // An unlinked row cannot be downloaded and its ID may belong to any account.
-        return title == row.title && channelName == row.channelName && channelId == row.channelId && durationSec == row.durationSec
+        return sameTitle && channelName == row.channelName && channelId == row.channelId && durationSec == row.durationSec
     }
-    // Downloads fill empty channel fields and unknown durations. Keep matching a locally renamed
-    // song at the original add time. A row with no add time still needs a matching title.
+    // Before 1.11 a local rename discarded the old title. Only fall back to artist and duration
+    // when both are available. An ID and add time alone can match songs on different servers.
+    if (!sameTitle && (row.originalServerTitle != null || addedAt <= 0 || durationSec <= 0 ||
+            (channelName.isBlank() && channelId == null))) return false
+    // Downloads fill empty channel fields and unknown durations.
     return (channelName.isEmpty() || channelName == row.channelName) &&
         (channelId == null || channelId == row.channelId) &&
-        (durationSec <= 0 || durationSec == row.durationSec) &&
-        (addedAt > 0 || title == row.title)
+        (durationSec <= 0 || durationSec == row.durationSec)
 }
 
 /**
@@ -684,6 +687,7 @@ internal object LibraryImportPlanner {
     private fun importedTrack(b: BackupTrack) = TrackEntity(
         id = b.id,
         title = b.title,
+        originalServerTitle = b.title.takeIf { NavidromeId.isSong(b.id) },
         channelName = b.channelName,
         channelId = b.channelId,
         durationSec = b.durationSec,
