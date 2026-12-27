@@ -4,9 +4,12 @@ import dev.ytlisten.core.ListenRecord
 import dev.ytlisten.core.ListeningStats
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -16,6 +19,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.Duration
 import java.time.LocalDate
@@ -38,7 +42,7 @@ class StatsDateRefreshTest {
             rows.map { ListeningStats.from(it, rangeEnd.toEpochDay()) }
         }
         val snapshots = mutableListOf<DatedListeningStats>()
-        backgroundScope.launch { observed.toList(snapshots) }
+        backgroundScope.launch { observed.filterNotNull().toList(snapshots) }
         runCurrent()
         assertEquals(1, reads)
         val before = snapshots.single()
@@ -77,7 +81,7 @@ class StatsDateRefreshTest {
             MutableStateFlow(ListeningStats.from(rows, rangeEnd.toEpochDay()))
         }
         val snapshots = mutableListOf<DatedListeningStats>()
-        val collection = backgroundScope.launch { observed.toList(snapshots) }
+        val collection = backgroundScope.launch { observed.filterNotNull().toList(snapshots) }
         runCurrent()
         assertEquals(minute, snapshots.single().stats.todayMs)
 
@@ -87,7 +91,7 @@ class StatsDateRefreshTest {
         runCurrent()
         assertEquals(1, reads)
 
-        val resumed = observed.first()
+        val resumed = observed.filterNotNull().first()
         assertEquals(date.plusDays(1), resumed.date)
         assertEquals(0L, resumed.stats.todayMs)
         assertEquals(2, reads)
@@ -105,7 +109,7 @@ class StatsDateRefreshTest {
         backgroundScope.launch {
             observeDatedStats(localDates(clockChanges, now)) { rangeEnd ->
                 MutableStateFlow(ListeningStats.from(rows, rangeEnd.toEpochDay()))
-            }.toList(snapshots)
+            }.filterNotNull().toList(snapshots)
         }
         runCurrent()
         assertEquals(date, snapshots.single().date)
@@ -124,6 +128,35 @@ class StatsDateRefreshTest {
         assertEquals(listOf(minute, 0L), after.stats.lastDays.takeLast(2))
         assertEquals(3 * minute, after.stats.totalMs)
         assertEquals(3, after.stats.plays)
+    }
+
+    @Test fun slowDateRefreshHidesYesterdayAndCancelsAReplacedQuery() = runTest {
+        val dates = MutableStateFlow(date)
+        val rows = listOf(record(date.toEpochDay()))
+        val snapshots = mutableListOf<DatedListeningStats?>()
+        backgroundScope.launch {
+            observeDatedStats(dates) { day ->
+                flow {
+                    if (day != date) delay(5_000)
+                    emit(ListeningStats.from(rows, day.toEpochDay()))
+                }
+            }.toList(snapshots)
+        }
+        runCurrent()
+        assertEquals(minute, snapshots.last()?.stats?.todayMs)
+
+        dates.value = date.plusDays(1)
+        runCurrent()
+        assertNull(snapshots.last())
+        advanceTimeBy(4_000)
+        dates.value = date.plusDays(2)
+        runCurrent()
+        advanceTimeBy(1_500)
+        assertNull(snapshots.last())
+        advanceTimeBy(3_500)
+        runCurrent()
+        assertEquals(listOf(date, date.plusDays(2)), snapshots.mapNotNull { it?.date })
+        assertEquals(0L, snapshots.last()?.stats?.todayMs)
     }
 
     @Test fun correctingTheClockOnTheSameDateReschedulesMidnight() = runTest {

@@ -56,6 +56,7 @@ import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.Hairline
+import dev.ytlisten.ui.components.LoadingIndicator
 import dev.ytlisten.ui.components.ScreenHeader
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.drawPolygon
@@ -78,6 +79,7 @@ fun StatsScreen() {
     val datedStats = model.stats.collectAsStateWithLifecycle().value
     val nav = LocalNav.current
     val bottom = LocalBottomInset.current
+    val scroll = rememberScrollState()
     var confirmReset by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
@@ -86,7 +88,13 @@ fun StatsScreen() {
                 CircleIconButton(Icons.Rounded.RestartAlt, "Reset stats", { confirmReset = true }, tint = Slate.colors.textSecondary)
             }
         }
-        val (date, s) = datedStats ?: return@Column
+        if (datedStats == null) {
+            Box(Modifier.fillMaxSize().padding(bottom = bottom), contentAlignment = Alignment.Center) {
+                LoadingIndicator(description = "Loading listening stats")
+            }
+            return@Column
+        }
+        val (date, s) = datedStats
         if (s.isEmpty) {
             EmptyState(
                 Illustration.Wave,
@@ -95,7 +103,7 @@ fun StatsScreen() {
             )
             return@Column
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottom + 16.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = bottom + 16.dp)) {
             Hero(s)
             DayBars(s.lastDays, date)
             SectionHeader("Listening time", Modifier.padding(top = 20.dp))
