@@ -73,18 +73,18 @@ import java.util.Locale
 @Composable
 fun StatsScreen() {
     val model = depsViewModel { deps, app -> StatsViewModel(deps, app) }
-    val stats by model.stats.collectAsStateWithLifecycle()
+    val datedStats = model.stats.collectAsStateWithLifecycle().value
     val nav = LocalNav.current
     val bottom = LocalBottomInset.current
     var confirmReset by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Listening stats", onBack = nav::back) {
-            if (stats?.isEmpty == false) {
+            if (datedStats?.stats?.isEmpty == false) {
                 CircleIconButton(Icons.Rounded.RestartAlt, "Reset stats", { confirmReset = true }, tint = Slate.colors.textSecondary)
             }
         }
-        val s = stats ?: return@Column
+        val (date, s) = datedStats ?: return@Column
         if (s.isEmpty) {
             EmptyState(
                 Illustration.Wave,
@@ -95,7 +95,7 @@ fun StatsScreen() {
         }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottom + 16.dp)) {
             Hero(s)
-            DayBars(s.lastDays)
+            DayBars(s.lastDays, date)
             SectionHeader("Listening time", Modifier.padding(top = 20.dp))
             Figures(
                 listOf(
@@ -262,9 +262,8 @@ private fun Streak(current: Int, longest: Int) {
 }
 
 @Composable
-private fun DayBars(days: List<Long>) {
+private fun DayBars(days: List<Long>, today: LocalDate) {
     val colors = Slate.colors
-    val today = LocalDate.now()
     val max = days.maxOrNull()?.takeIf { it > 0 } ?: 1L
     val peak = days.indexOf(days.maxOrNull() ?: 0L).takeIf { (days.maxOrNull() ?: 0L) > 0 }
     val reduceMotion = LocalReduceMotion.current
