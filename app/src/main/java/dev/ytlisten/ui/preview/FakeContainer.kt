@@ -9,6 +9,7 @@ import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.OfflineDownloadStatus
 import dev.ytlisten.core.LyricLine
 import dev.ytlisten.core.Chapter
 import dev.ytlisten.core.ChaptersRepository
@@ -33,6 +34,7 @@ import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.YouTubePlaylist
+import dev.ytlisten.core.offlineDownloadStatus
 import dev.ytlisten.core.sameQueueIds
 import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.extract.MusicLinks
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -208,6 +211,7 @@ class FakeLibraryRepository(
     override fun trackIds(): Flow<Set<String>> = trackState.map { list -> list.mapTo(HashSet()) { it.id } }
     override fun recentSearches(): Flow<List<String>> = recentState
     override fun storageUsed(): Flow<Long> = trackState.map { list -> list.sumOf { it.fileSizeBytes } }
+    override fun hasOfflineAudio(track: Track): Boolean = track.downloadState == DownloadState.DONE && track.localPath != null
 
     private fun edit(id: String, change: (Track) -> Track) =
         trackState.update { list -> list.map { if (it.id == id) change(it) else it } }
@@ -238,8 +242,17 @@ class FakeLibraryRepository(
     override suspend fun addVideos(videos: List<VideoItem>) = videos.forEach { addVideo(it) }
     override suspend fun removeTrack(id: String) = trackState.update { list -> list.filterNot { it.id == id } }
     override suspend fun retryDownload(id: String) {
-        edit(id) { it.copy(downloadState = DownloadState.QUEUED, errorMessage = null) }
-        if (simulate) download(id)
+        enqueueDownloads(setOf(id))
+    }
+
+    private fun enqueueDownloads(ids: Set<String>): Int {
+        fun canQueue(track: Track) = track.id in ids && track.offlineDownloadStatus(::hasOfflineAudio) == OfflineDownloadStatus.MISSING
+        val previous = trackState.getAndUpdate { list ->
+            list.map { if (canQueue(it)) it.copy(downloadState = DownloadState.QUEUED, progress = 0f, errorMessage = null) else it }
+        }
+        val queued = previous.filter(::canQueue)
+        if (simulate) queued.forEach { download(it.id) }
+        return queued.size
     }
     override suspend fun cancelDownload(id: String) = edit(id) { it.copy(downloadState = DownloadState.PAUSED) }
     override suspend fun clearDownload(id: String) = edit(id) { it.copy(downloadState = DownloadState.PAUSED, localPath = null, fileSizeBytes = 0, progress = 0f) }
@@ -271,6 +284,11 @@ class FakeLibraryRepository(
         val id = createPlaylist(name)
         editPlaylist(id) { it.copy(trackIds = ids) }
         return id
+    }
+
+    override suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int {
+        val members = playlistState.value.firstOrNull { it.id == id }?.trackIds.orEmpty()
+        return enqueueDownloads(members.filterTo(mutableSetOf(), confirmedTrackIds::contains))
     }
 
     override suspend fun exportLibrary(output: java.io.OutputStream): Unit = error("Preview library")

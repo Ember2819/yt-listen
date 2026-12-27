@@ -1,5 +1,6 @@
 package dev.ytlisten.core
 
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +49,8 @@ interface LibraryRepository {
     fun recentSearches(): Flow<List<String>>
     /** Total bytes used by downloaded audio. */
     fun storageUsed(): Flow<Long>
+    /** Whether this completed download has a nonempty local audio file. Call off the main thread. */
+    fun hasOfflineAudio(track: Track): Boolean = track.hasLocalAudioFile()
 
     suspend fun addVideo(video: VideoItem)
     suspend fun addVideos(videos: List<VideoItem>)
@@ -69,6 +72,8 @@ interface LibraryRepository {
     suspend fun createPlaylist(name: String): Long
     /** Save the playlist and missing tracks together. Reuse an exact match of name and ordered membership. */
     suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long
+    /** Queue downloads for confirmed tracks that still belong to this playlist. Returns the number queued. */
+    suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int
     suspend fun deletePlaylist(id: Long)
     suspend fun renamePlaylist(id: Long, name: String)
     /** Adds at [index] in the playlist's order, or at the end when null. */
@@ -85,6 +90,22 @@ interface LibraryRepository {
     /** Listening time and plays, recorded by the player from the day this was installed. */
     fun listeningStats(): Flow<ListeningStats>
     suspend fun clearListeningStats()
+}
+
+internal fun Track.hasLocalAudioFile(): Boolean {
+    if (downloadState != DownloadState.DONE) return false
+    val file = localPath?.let(::File) ?: return false
+    return file.isFile && file.length() > 0
+}
+
+internal enum class OfflineDownloadStatus { AVAILABLE, IN_PROGRESS, MISSING }
+
+internal fun Track.offlineDownloadStatus(
+    hasOfflineAudio: (Track) -> Boolean = Track::hasLocalAudioFile,
+): OfflineDownloadStatus = when (downloadState) {
+    DownloadState.QUEUED, DownloadState.RESOLVING, DownloadState.DOWNLOADING -> OfflineDownloadStatus.IN_PROGRESS
+    DownloadState.FAILED, DownloadState.PAUSED, DownloadState.STREAMING -> OfflineDownloadStatus.MISSING
+    DownloadState.DONE -> if (hasOfflineAudio(this)) OfflineDownloadStatus.AVAILABLE else OfflineDownloadStatus.MISSING
 }
 
 /**

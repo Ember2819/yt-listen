@@ -8,21 +8,26 @@ import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
 import dev.ytlisten.core.ListenRecord
 import dev.ytlisten.core.ListeningStats
+import dev.ytlisten.core.NavidromeId
+import dev.ytlisten.core.OfflineDownloadStatus
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SortOrder
 import dev.ytlisten.core.SoundCloudId
-import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.offlineDownloadStatus
 import dev.ytlisten.extract.YouTubeLinks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
@@ -48,6 +53,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     private val tracks get() = db.tracks()
     private val channels get() = db.channels()
     private val playlists get() = db.playlists()
+    private val downloadEdits = Mutex()
 
     override fun tracks(sort: SortOrder): Flow<List<Track>> {
         val src = when (sort) {
@@ -152,7 +158,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         return playlistId
     }
 
-    override suspend fun removeTrack(id: String) {
+    override suspend fun removeTrack(id: String) = downloadEdits.withLock {
         engine.downloads.cancel(id)
         tracks.delete(id) // playlist refs cascade
         withContext(Dispatchers.IO) { engine.storage.deleteAll(id) }
@@ -160,16 +166,42 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     }
 
     override suspend fun retryDownload(id: String) {
-        val t = tracks.get(id) ?: return
-        if (t.downloadState == DownloadState.DONE.name && t.localPath != null &&
-            withContext(Dispatchers.IO) { java.io.File(t.localPath).exists() }
-        ) return
-        tracks.setState(id, DownloadState.QUEUED.name, 0f, null)
-        engine.resolver.invalidate(id)
-        engine.downloads.enqueue(id, replace = true)
+        enqueueDownload(id)
     }
 
-    override suspend fun cancelDownload(id: String) {
+    override suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int {
+        val members = playlists.trackIds(id).filter(confirmedTrackIds::contains)
+        return members.count { enqueueDownload(it) }
+    }
+
+    private suspend fun enqueueDownload(id: String): Boolean = downloadEdits.withLock {
+        // Finish this claim and scheduler submission together if the caller leaves during the batch.
+        withContext(Dispatchers.IO + NonCancellable) {
+            // A concurrent import or another playlist may have claimed this track already.
+            val previous = db.withTransaction {
+                val track = tracks.get(id)?.toTrack() ?: return@withTransaction null
+                if (track.offlineDownloadStatus() != OfflineDownloadStatus.MISSING) return@withTransaction null
+                tracks.setState(id, DownloadState.QUEUED.name, 0f, null)
+                track
+            } ?: return@withContext false
+            try {
+                engine.resolver.invalidate(id)
+                // A failed or paused worker can still be winding down. Replace only that work.
+                val replace = previous.downloadState == DownloadState.PAUSED || previous.downloadState == DownloadState.FAILED
+                engine.downloads.enqueue(id, replace = replace)
+            } catch (e: Exception) {
+                db.withTransaction {
+                    if (tracks.get(id)?.downloadState == DownloadState.QUEUED.name) {
+                        tracks.setState(id, previous.downloadState.name, previous.progress, previous.errorMessage)
+                    }
+                }
+                throw e
+            }
+            true
+        }
+    }
+
+    override suspend fun cancelDownload(id: String) = downloadEdits.withLock {
         // Mark first so a stopping worker can't flip the state back (its updates are conditional).
         tracks.transition(
             id,
@@ -182,7 +214,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         withContext(Dispatchers.IO) { engine.storage.deletePartial(id) }
     }
 
-    override suspend fun clearDownload(id: String) {
+    override suspend fun clearDownload(id: String) = downloadEdits.withLock {
         tracks.clearLocal(id)
         engine.downloads.cancel(id)
         withContext(Dispatchers.IO) { engine.storage.deleteAudio(id) }

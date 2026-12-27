@@ -1,6 +1,10 @@
 package dev.ytlisten.ui.playlist
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +26,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.PersonOutline
@@ -35,6 +42,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material.icons.rounded.Timelapse
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -63,6 +72,7 @@ import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
+import dev.ytlisten.ui.common.NotificationPermission
 import dev.ytlisten.ui.common.PlaybackMarker
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.formatDuration
@@ -94,6 +104,7 @@ import dev.ytlisten.ui.components.TrackRow
 import dev.ytlisten.ui.components.appear
 import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.tappable
+import dev.ytlisten.ui.components.tonal
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.library.PlaylistArt
@@ -104,6 +115,7 @@ import dev.ytlisten.ui.theme.Slate
 fun PlaylistScreen(playlistId: Long) {
     val model = depsViewModel(key = "playlist:$playlistId") { deps, app -> PlaylistViewModel(playlistId, deps, app) }
     val state by model.state.collectAsStateWithLifecycle()
+    val queueing by model.queueingDownloads.collectAsStateWithLifecycle()
     val app = LocalApp.current
     val nav = LocalNav.current
     val context = LocalContext.current
@@ -119,12 +131,14 @@ fun PlaylistScreen(playlistId: Long) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    var downloadRequest by remember(playlistId) { mutableStateOf<PlaylistDownloadRequest?>(null) }
 
     val playlist = state?.playlist
     val tracks = state?.tracks.orEmpty()
     val sorted = remember(tracks, sort) { tracks.sortedForPlaylist(sort) }
     val visible = remember(sorted, query) { sorted.findInPlaylist(query) }
     val filtering = query.isNotBlank()
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val gone = state != null && playlist == null
     LaunchedEffect(gone) { if (gone) nav.back() }
 
@@ -246,6 +260,17 @@ fun PlaylistScreen(playlistId: Long) {
                     PlaylistSortButton(sort) { sort = it }
                 }
             }
+            val downloads = state?.downloads
+            if (downloads != null && downloads.total > 0) item(key = "download") {
+                PlaylistDownloadRow(downloads, queueing) {
+                    finishTyping()
+                    downloadRequest = PlaylistDownloadRequest(
+                        tracks.mapTo(mutableSetOf()) { it.id },
+                        downloads,
+                        filtering && visible.size < tracks.size,
+                    )
+                }
+            }
             item(key = "section") {
                 SectionHeader(
                     if (filtering) "Results" else "Tracks",
@@ -295,6 +320,24 @@ fun PlaylistScreen(playlistId: Long) {
         TrackActionsSheet(track, onDismiss = { menu = null }, onRemoveFromPlaylist = { model.removeWithUndo(track.id) })
     }
     if (adding) state?.let { AddTracksSheet(it, model) { adding = false } }
+    downloadRequest?.takeIf { playlist != null }?.let { request ->
+        val batch = plural(request.summary.missing, "track")
+        val total = plural(request.summary.total, "track")
+        val scope = if (request.includesHiddenResults) " This includes tracks hidden by your search." else ""
+        ConfirmDialog(
+            "Download playlist?",
+            "Queue $batch for offline listening. This applies to the whole playlist ($total).$scope",
+            "Download",
+            {
+                model.download(request.trackIds)
+                if (NotificationPermission.relevant && !NotificationPermission.granted(context) && !NotificationPermission.asked(context)) {
+                    NotificationPermission.markAsked(context)
+                    notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            { downloadRequest = null },
+        )
+    }
     if (renaming && playlist != null) {
         NameDialog("Rename playlist", "Rename", { model.rename(it) }, { renaming = false }, initial = playlist.name)
     }
@@ -307,6 +350,54 @@ fun PlaylistScreen(playlistId: Long) {
             { deleting = false },
             danger = true,
         )
+    }
+}
+
+private data class PlaylistDownloadRequest(
+    val trackIds: Set<String>,
+    val summary: PlaylistDownloadSummary,
+    val includesHiddenResults: Boolean,
+)
+
+@Composable
+private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary, queueing: Boolean, onClick: () -> Unit) {
+    val complete = summary.offline == summary.total
+    val title = when {
+        queueing -> "Queueing downloads…"
+        complete -> "Playlist downloaded"
+        summary.missing == 0 -> "Downloads in progress"
+        else -> "Download playlist"
+    }
+    val status = "${summary.offline} of ${summary.total} offline" +
+        if (summary.inProgress > 0) " · ${summary.inProgress} in progress" else ""
+    val haptics = rememberHaptics()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(Radius.m))
+            .background(Slate.colors.tonal)
+            .tappable(
+                {
+                    haptics.tick()
+                    onClick()
+                },
+                enabled = !queueing && summary.missing > 0,
+                role = Role.Button,
+            )
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (complete) Icons.Rounded.DownloadDone else Icons.Rounded.ArrowDownward,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = Slate.colors.accent,
+        )
+        Column {
+            Text(title, style = Slate.type.bodyStrong, color = Slate.colors.text)
+            Text(status, style = Slate.type.small, color = Slate.colors.textSecondary)
+        }
     }
 }
 
