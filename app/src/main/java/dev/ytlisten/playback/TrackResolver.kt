@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.data.Engine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -21,7 +22,10 @@ import java.util.concurrent.ConcurrentHashMap
 @UnstableApi
 class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
 
-    data class Pinned(val uri: Uri, val headers: Map<String, String>, val local: Boolean, val expiresAt: Long, val backend: String?, val isHls: Boolean = false)
+    data class Pinned(
+        val uri: Uri, val headers: Map<String, String>, val local: Boolean, val expiresAt: Long,
+        val backend: String?, val isHls: Boolean = false, val sessionId: Long? = null,
+    )
 
     private val pinned = ConcurrentHashMap<String, Pinned>()
     private val excluded = ConcurrentHashMap<String, MutableSet<String>>()
@@ -35,10 +39,14 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
     }
 
     /** The current resolution of [id], resolving it first if there is none. Blocks: call off the main thread. */
-    fun pin(id: String): Pinned =
-        pinned[id]?.takeIf { it.local || it.expiresAt > System.currentTimeMillis() } ?: resolve(id).also { pinned[id] = it }
+    fun pin(id: String): Pinned {
+        val sessionId = if (NavidromeId.isSong(id)) engine.navidromeStore.sessionId else null
+        return pinned[id]?.takeIf {
+            it.local || (it.sessionId == sessionId && it.expiresAt > System.currentTimeMillis())
+        } ?: resolve(id, sessionId).also { pinned[id] = it }
+    }
 
-    private fun resolve(id: String): Pinned = try {
+    private fun resolve(id: String, sessionId: Long?): Pinned = try {
         runBlocking(Dispatchers.IO) {
             val e = engine.db.tracks().get(id)
             val path = e?.localPath
@@ -47,7 +55,7 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
             } else {
                 val ex = excluded[id].orEmpty().toSet()
                 val s = withTimeout(90_000) { engine.resolver.resolve(id, exclude = ex, useCache = ex.isEmpty()) }
-                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend, s.isHls)
+                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend, s.isHls, sessionId)
             }
         }
     } catch (e: IOException) {

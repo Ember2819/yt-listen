@@ -40,6 +40,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * A signed-in Navidrome (Subsonic) account. Requests are signed with `t = md5(password + salt)` and `s = salt`, so the
@@ -238,6 +239,9 @@ private val Context.navidromeStore: DataStore<Preferences> by preferencesDataSto
 /** Keeps the sign-in in its own file, which backups leave out (see `res/xml/backup_rules.xml`). */
 class NavidromeStore(context: Context) {
     private val store = context.applicationContext.navidromeStore
+    // Signed stream URLs are only valid within the sign-in that created them, even on the same host.
+    private val revision = AtomicLong()
+    internal val sessionId: Long get() = revision.get()
 
     private object K {
         val url = stringPreferencesKey("url")
@@ -269,6 +273,7 @@ class NavidromeStore(context: Context) {
                 p[K.token] = account.token
             }
         }
+        revision.incrementAndGet()
     }
 }
 
@@ -278,12 +283,15 @@ class NavidromeStore(context: Context) {
  */
 class NavidromeBackend(private val store: NavidromeStore) : StreamBackend {
     override val name = "Navidrome"
+    internal val sessionId get() = store.sessionId
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
         val songId = requireNotNull(NavidromeId.songId(videoId)) { "Not a Navidrome song: $videoId" }
+        val session = sessionId
         val account = store.current() ?: throw IOException("Not signed in to a Navidrome server")
         val song = Subsonic.call(account, "getSong", mapOf("id" to songId)).objAt("song")
             ?: throw SubsonicException(70, "The server doesn't have that song any more")
+        if (session != sessionId) throw IOException("The server account changed during playback")
         val transcode = quality == AudioQuality.DATA_SAVER
         val params = if (transcode) mapOf("id" to songId, "format" to "mp3", "maxBitRate" to "128") else mapOf("id" to songId, "format" to "raw")
         val suffix = song.str("suffix")?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9]{1,5}")) }

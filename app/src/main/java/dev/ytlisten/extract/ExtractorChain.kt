@@ -92,7 +92,7 @@ class StreamResolver(
     /** Told the chapters of every stream resolved, none included. */
     private val onChapters: (id: String, chapters: List<Chapter>) -> Unit = { _, _ -> },
 ) {
-    private class Cached(val stream: ResolvedStream, val quality: AudioQuality)
+    private class Cached(val stream: ResolvedStream, val quality: AudioQuality, val sessionId: Long?)
 
     private val cache = ConcurrentHashMap<String, Cached>()
 
@@ -106,8 +106,9 @@ class StreamResolver(
     ): ResolvedStream {
         val s = settings.settings.first()
         val q = quality ?: s.audioQuality
+        val sessionId = if (NavidromeId.isSong(videoId)) navidrome?.sessionId else null
         if (useCache) {
-            cache[videoId]?.takeIf { it.quality == q }?.stream?.let { c ->
+            cache[videoId]?.takeIf { it.quality == q && it.sessionId == sessionId }?.stream?.let { c ->
                 if (c.backend !in exclude && c.expiresAt > System.currentTimeMillis()) return c
             }
         }
@@ -126,7 +127,7 @@ class StreamResolver(
                 else -> 40_000L // instance rotation tries several instances
             }
         }) { it.resolve(videoId, q) }
-        cache[videoId] = Cached(stream, q)
+        cache[videoId] = Cached(stream, q, sessionId)
         onChapters(videoId, stream.chapters)
         return stream
     }
