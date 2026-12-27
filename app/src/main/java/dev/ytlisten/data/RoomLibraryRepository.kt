@@ -44,6 +44,25 @@ import java.time.LocalDate
 // Older Android SQLite versions allow 999 bind parameters. This query binds one per ID.
 private const val TRACK_ID_BIND_LIMIT = 999
 
+// Call inside one Room transaction. QUEUED is the durable record of the listener's confirmation,
+// including the songs that haven't reached WorkManager when the process stops.
+internal suspend fun TrackDao.claimPlaylistDownloads(
+    playlistId: Long,
+    confirmedTrackIds: Set<String>,
+): List<RetryableDownload> {
+    if (confirmedTrackIds.isEmpty()) return emptyList()
+    val claims = playlistDownloadCandidates(playlistId).mapNotNull { row ->
+        if (row.id !in confirmedTrackIds) return@mapNotNull null
+        if (row.downloadState == DownloadState.DONE.name) {
+            if (hasLocalAudioFile(row.localPath, row.fileSizeBytes)) return@mapNotNull null
+            invalidateCompletedDownload(row.id, row.localPath, row.fileSizeBytes)
+        }
+        RetryableDownload(row.id, row.downloadState)
+    }
+    claims.chunked(500).forEach { batch -> queueDownloads(batch.map { it.id }) }
+    return claims
+}
+
 internal fun TrackDao.observeTrackSelection(
     ids: Set<String>,
     observeInvalidations: () -> Flow<Set<String>>,
@@ -172,22 +191,41 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     private suspend fun storeVideos(videos: List<VideoItem>, download: Boolean, playlistName: String? = null): Long? {
         if (!download) return insertVideos(videos, false, playlistName).first
+        return submitBatch { insertVideos(videos, true, playlistName) }.first
+    }
 
+    override suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int =
+        submitBatch(refreshStreams = true) {
+            db.withTransaction {
+                id to tracks.claimPlaylistDownloads(id, confirmedTrackIds).map {
+                    StoredDownload(it.id, shouldReplaceDownload(it.downloadState))
+                }
+            }
+        }.second
+
+    /** Reserve the batch at once, then let individual cancellations through between submissions. */
+    private suspend fun submitBatch(
+        refreshStreams: Boolean = false,
+        prepare: suspend () -> Pair<Long?, List<StoredDownload>>,
+    ): Pair<Long?, Int> {
         val (playlistId, claims) = downloadEdits.withLock {
             // Once the transaction commits, every claim needs to be submitted or superseded.
             withContext(NonCancellable) {
-                insertVideos(videos, true, playlistName).also { (_, claims) ->
+                prepare().also { (_, claims) ->
                     claims.forEach { storedDownloadClaims[it.id] = it }
                 }
             }
         }
+        var submitted = 0
         if (claims.isNotEmpty()) withContext(Dispatchers.IO + NonCancellable) {
             for (claim in claims) {
                 downloadEdits.withLock {
                     if (!storedDownloadClaims.remove(claim.id, claim)) return@withLock
                     try {
                         if (!tracks.awaitingSubmission(claim.id)) return@withLock
+                        if (refreshStreams) engine.resolver.invalidate(claim.id)
                         engine.downloads.enqueue(claim.id, replace = claim.replace)
+                        submitted++
                     } catch (e: Exception) {
                         Log.w(TAG, "Couldn't schedule download for ${claim.id}", e)
                         runCatching { tracks.failQueuedSubmission(claim.id, "Couldn't start download. Tap to retry.") }
@@ -196,7 +234,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                 }
             }
         }
-        return playlistId
+        return playlistId to submitted
     }
 
     /** One transaction keeps a large playlist out of observers until every member is in place. */
@@ -277,26 +315,14 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         }
     }
 
-    override suspend fun retryDownload(id: String) {
-        enqueueDownload(id)
-    }
-
-    override suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int {
-        val members = playlists.trackIds(id).filter(confirmedTrackIds::contains)
-        return members.count { enqueueDownload(it, playlistId = id) }
-    }
-
-    private suspend fun enqueueDownload(id: String, playlistId: Long? = null): Boolean = downloadEdits.withLock {
-        // Finish this claim and scheduler submission together if the caller leaves during the batch.
+    override suspend fun retryDownload(id: String) = downloadEdits.withLock {
         withContext(Dispatchers.IO + NonCancellable) {
             val previous = db.withTransaction {
-                // Membership can change while an earlier member's work is being submitted.
-                val row = if (playlistId == null) tracks.get(id) else tracks.getPlaylistTrack(playlistId, id)
-                val track = row?.toTrack() ?: return@withTransaction null
+                val track = tracks.get(id)?.toTrack() ?: return@withTransaction null
                 if (track.offlineDownloadStatus() != OfflineDownloadStatus.MISSING) return@withTransaction null
                 tracks.setState(id, DownloadState.QUEUED.name, 0f, null)
                 track
-            } ?: return@withContext false
+            } ?: return@withContext
             storedDownloadClaims.remove(id)
             try {
                 engine.resolver.invalidate(id)
@@ -309,7 +335,6 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                 }
                 throw e
             }
-            true
         }
     }
 

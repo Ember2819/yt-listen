@@ -51,8 +51,10 @@ so a delayed flush can only count the portion of playback after the reset.
 
 ### Offline downloads
 
-Playlist downloads take the missing IDs confirmed by the listener and recheck membership and local files before
-queuing each track. Workers for an ID run one at a time. A worker commits completion only if the row is still
+Playlist downloads recheck membership and local files, then mark the confirmed missing songs as queued in one
+Room transaction. Startup can recover the whole batch if the app stops before WorkManager accepts every job.
+Submissions follow playlist order. Cancelling or removing a track invalidates its pending submission.
+Workers for an ID run one at a time. A worker commits completion only if the row is still
 downloading and the file move succeeds. Progressive transfers check response ranges and compare any saved prefix
 when a server ignores a range request. HLS and progressive transfers keep incompatible partials separate.
 HTTP 416 counts as EOF only if the server reports the exact number of bytes already received and any known total

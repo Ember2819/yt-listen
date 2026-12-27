@@ -153,6 +153,7 @@ interface ListenDao {
 data class SearchableTrack(val id: String, val title: String, val channelName: String)
 data class RetryableDownload(val id: String, val downloadState: String)
 data class CompletedDownload(val id: String, val localPath: String?, val fileSizeBytes: Long)
+data class PlaylistDownloadCandidate(val id: String, val downloadState: String, val localPath: String?, val fileSizeBytes: Long)
 
 @Dao
 interface TrackDao {
@@ -196,10 +197,12 @@ interface TrackDao {
     suspend fun get(id: String): TrackEntity?
 
     @Query(
-        """SELECT tracks.* FROM tracks JOIN playlist_tracks ON tracks.id = playlist_tracks.trackId
-           WHERE playlist_tracks.playlistId = :playlistId AND tracks.id = :trackId""",
+        """SELECT tracks.id, downloadState, localPath, fileSizeBytes
+           FROM playlist_tracks JOIN tracks ON tracks.id = playlist_tracks.trackId
+           WHERE playlist_tracks.playlistId = :playlistId AND downloadState IN ('STREAMING','PAUSED','FAILED','DONE')
+           ORDER BY playlist_tracks.position""",
     )
-    suspend fun getPlaylistTrack(playlistId: Long, trackId: String): TrackEntity?
+    suspend fun playlistDownloadCandidates(playlistId: Long): List<PlaylistDownloadCandidate>
 
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     suspend fun getAll(ids: List<String>): List<TrackEntity>
@@ -225,7 +228,7 @@ interface TrackDao {
     @Query("SELECT id, downloadState FROM tracks WHERE id IN (:ids) AND downloadState IN ('STREAMING','PAUSED','FAILED')")
     suspend fun retryableDownloads(ids: List<String>): List<RetryableDownload>
 
-    @Query("UPDATE tracks SET downloadState = 'QUEUED', errorMessage = NULL WHERE id IN (:ids) AND downloadState IN ('STREAMING','PAUSED','FAILED')")
+    @Query("UPDATE tracks SET downloadState = 'QUEUED', progress = 0, errorMessage = NULL WHERE id IN (:ids) AND downloadState IN ('STREAMING','PAUSED','FAILED')")
     suspend fun queueDownloads(ids: List<String>)
 
     @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = :id AND downloadState = 'QUEUED' AND errorMessage IS NULL)")
