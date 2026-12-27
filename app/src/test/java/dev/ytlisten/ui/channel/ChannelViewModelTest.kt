@@ -3,12 +3,15 @@ package dev.ytlisten.ui.channel
 import androidx.lifecycle.viewModelScope
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.ChannelItem
+import dev.ytlisten.core.LibraryRepository
 import dev.ytlisten.core.Page
+import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SearchRepository
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.preview.FakeContainer
+import dev.ytlisten.ui.preview.FakeLibraryRepository
 import java.io.IOException
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
@@ -17,6 +20,10 @@ import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -50,6 +57,54 @@ class ChannelViewModelTest {
         if (::model.isInitialized) model.viewModelScope.cancel()
         if (::app.isInitialized) app.viewModelScope.cancel()
         Dispatchers.resetMain()
+    }
+
+    @Test fun staleSavePreservesTheChannelAndExplicitActionsStillWork() = runTest {
+        val original = SavedChannel(resolvedChannel.id, "Original name", "original-avatar", 123L, autoDownload = true)
+        val storage = FakeLibraryRepository(emptyList(), listOf(original), simulate = false)
+        val observed = MutableStateFlow<List<SavedChannel>?>(null)
+        val library = object : LibraryRepository by storage {
+            override fun channels() = observed.filterNotNull()
+        }
+        createModel(firstPage = { details(emptyList(), null) }, library = library) { error("Unexpected page request") }
+        backgroundScope.launch { model.savedChannels.collect {} }
+        runCurrent()
+        assertEquals(resolvedChannel, model.details?.channel)
+        assertNull(model.savedChannels.value)
+
+        model.setSaved(shouldSave = true)
+        model.setSaved(shouldSave = false)
+        model.setAutoAdd(false)
+        runCurrent()
+        assertEquals(listOf(original), storage.channels().first())
+        assertNull(app.toasts.current)
+
+        // The last observation can still say unsaved when a Save reaches the repository.
+        observed.value = emptyList()
+        runCurrent()
+        model.setSaved(shouldSave = true)
+        runCurrent()
+        assertEquals(listOf(original), storage.channels().first())
+
+        observed.value = listOf(original)
+        runCurrent()
+        model.setSaved(shouldSave = true)
+        model.setAutoAdd(false)
+        runCurrent()
+        assertEquals(listOf(original.copy(autoDownload = false)), storage.channels().first())
+
+        model.setAutoAdd(true)
+        runCurrent()
+        assertEquals(listOf(original), storage.channels().first())
+
+        model.setSaved(shouldSave = false)
+        runCurrent()
+        assertTrue(storage.channels().first().isEmpty())
+        val undo = checkNotNull(app.toasts.current)
+        assertEquals("Undo", undo.message.action?.label)
+        app.toasts.activate(undo) {}
+        runCurrent()
+        assertTrue(storage.channels().first().single().autoDownload)
     }
 
     @Test fun duplicateAndEmptyPagesAdvanceAndCyclesKeepTheLastVideos() = runTest {
@@ -219,6 +274,7 @@ class ChannelViewModelTest {
 
     private fun createModel(
         firstPage: suspend () -> ChannelDetails,
+        library: LibraryRepository? = null,
         more: suspend (Any?) -> Page<VideoItem>,
     ) {
         val base = FakeContainer.create(empty = true)
@@ -233,7 +289,7 @@ class ChannelViewModelTest {
                 return more(page)
             }
         }
-        val deps = UiDeps(base.settings, search, base.library, base.player)
+        val deps = UiDeps(base.settings, search, library ?: base.library, base.player)
         app = AppViewModel(deps)
         model = ChannelViewModel("@handle", deps, app)
     }

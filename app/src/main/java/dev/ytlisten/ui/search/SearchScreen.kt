@@ -86,7 +86,6 @@ import dev.ytlisten.core.VideoItem
 import dev.ytlisten.ui.common.ClipboardMemory
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
-import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.OnNearEnd
 import dev.ytlisten.ui.common.OnReselect
@@ -342,9 +341,7 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
     val state = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val haptics = rememberHaptics()
-    val library = LocalDeps.current.library
-    val saved by remember(library) { library.channels() }.collectAsStateWithLifecycle(emptyList())
-    val savedIds = remember(saved) { saved.mapTo(HashSet()) { it.id } }
+    val savedIds by model.savedChannelIds.collectAsStateWithLifecycle()
 
     TopThenFocus(state)
     LaunchedEffect(state) {
@@ -385,7 +382,12 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
                                 modifier = enter,
                             )
                         }
-                        is SearchItem.Channel -> ChannelResult(item.channel, item.channel.id in savedIds, enter)
+                        is SearchItem.Channel -> ChannelResult(
+                            item.channel,
+                            saved = savedIds?.contains(item.channel.id),
+                            onSave = { model.saveChannel(item.channel) },
+                            modifier = enter,
+                        )
                     }
                 }
                 when {
@@ -415,15 +417,16 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
 }
 
 @Composable
-private fun ChannelResult(channel: ChannelItem, saved: Boolean, modifier: Modifier = Modifier) {
+private fun ChannelResult(channel: ChannelItem, saved: Boolean?, onSave: () -> Unit, modifier: Modifier = Modifier) {
     val nav = LocalNav.current
-    val app = LocalApp.current
     val subtitle = buildList {
         if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")
         if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
     }.joinToString(" · ").ifEmpty { "Channel" }
     ChannelRow(channel.name, channel.avatarUrl, subtitle, { nav.openChannel(channel.id) }, modifier) {
-        SaveChannelPill(saved, { if (saved) nav.openChannel(channel.id) else app.saveChannel(channel) }, Modifier.padding(end = 6.dp))
+        if (saved != null) {
+            SaveChannelPill(saved, { if (saved) nav.openChannel(channel.id) else onSave() }, Modifier.padding(end = 6.dp))
+        }
     }
 }
 

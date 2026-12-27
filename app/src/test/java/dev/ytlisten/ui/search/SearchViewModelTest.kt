@@ -2,6 +2,7 @@ package dev.ytlisten.ui.search
 
 import androidx.lifecycle.viewModelScope
 import dev.ytlisten.core.ChannelItem
+import dev.ytlisten.core.LibraryRepository
 import dev.ytlisten.core.Page
 import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
@@ -15,9 +16,14 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -37,6 +43,8 @@ import org.junit.Test
 class SearchViewModelTest {
     private lateinit var app: AppViewModel
     private lateinit var model: SearchViewModel
+    private lateinit var library: LibraryRepository
+    private val membershipReady = CompletableDeferred<Unit>()
     private var lookup: suspend (String, SearchFilter, Any?) -> Page<SearchItem> = { _, _, _ ->
         error("Unexpected search request")
     }
@@ -49,7 +57,14 @@ class SearchViewModelTest {
             override suspend fun search(query: String, filter: SearchFilter, page: Any?) = lookup(query, filter, page)
             override suspend fun suggestions(query: String) = suggest(query)
         }
-        val deps = UiDeps(base.settings, search, base.library, base.player)
+        library = base.library
+        val delayedLibrary = object : LibraryRepository by library {
+            override fun channels() = flow {
+                membershipReady.await()
+                emitAll(library.channels())
+            }
+        }
+        val deps = UiDeps(base.settings, search, delayedLibrary, base.player)
         app = AppViewModel(deps)
         model = SearchViewModel(deps, app)
     }
@@ -58,6 +73,34 @@ class SearchViewModelTest {
         model.viewModelScope.cancel()
         app.viewModelScope.cancel()
         Dispatchers.resetMain()
+    }
+
+    @Test fun channelSaveWaitsForMembershipAndSavesOnlyUnsavedResults() = runTest {
+        val savedChannel = ChannelItem("saved", "Saved channel", null)
+        val newChannel = ChannelItem("new", "New channel", null)
+        library.saveChannel(savedChannel, autoDownload = true)
+        val original = library.channels().first().single()
+        backgroundScope.launch { model.savedChannelIds.collect {} }
+        runCurrent()
+        assertNull(model.savedChannelIds.value)
+
+        model.saveChannel(savedChannel)
+        model.saveChannel(newChannel)
+        runCurrent()
+        assertEquals(listOf(original), library.channels().first())
+        assertNull(app.toasts.current)
+
+        membershipReady.complete(Unit)
+        runCurrent()
+        assertEquals(setOf(savedChannel.id), model.savedChannelIds.value)
+        model.saveChannel(savedChannel)
+        runCurrent()
+        assertNull(app.toasts.current)
+
+        model.saveChannel(newChannel)
+        runCurrent()
+        assertEquals(setOf(savedChannel.id, newChannel.id), model.savedChannelIds.value)
+        assertEquals(original, library.channels().first().first { it.id == savedChannel.id })
     }
 
     @Test fun editsClearSuggestionsAndLateResponsesCannotReappear() = runTest {

@@ -260,7 +260,8 @@ class FakeLibraryRepository(
     override suspend fun renameTrack(id: String, title: String) = edit(id) { it.copy(title = title.trim().ifEmpty { it.title }) }
 
     override suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean) = channelState.update { list ->
-        list.filterNot { it.id == channel.id } + SavedChannel(channel.id, channel.name, channel.avatarUrl, System.currentTimeMillis(), autoDownload)
+        if (list.any { it.id == channel.id }) list
+        else list + SavedChannel(channel.id, channel.name, channel.avatarUrl, System.currentTimeMillis(), autoDownload)
     }
     override suspend fun removeChannel(id: String) = channelState.update { list -> list.filterNot { it.id == id } }
     override suspend fun setChannelAutoDownload(id: String, enabled: Boolean) =

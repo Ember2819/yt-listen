@@ -284,9 +284,6 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(channels: List<ChannelEntity>): List<Long>
 
-    @Upsert
-    suspend fun upsert(channel: ChannelEntity)
-
     @Query("DELETE FROM channels WHERE id = :id")
     suspend fun delete(id: String)
 

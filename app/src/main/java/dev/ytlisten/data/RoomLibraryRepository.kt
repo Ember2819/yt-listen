@@ -244,21 +244,18 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     // ---- channels ----
 
     override suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean) {
-        val existing = channels.get(channel.id)
-        // Uploads from before auto-add was turned on (or back on) aren't wanted, so start from a fresh baseline.
-        val lastSeen = existing?.lastSeenVideoId?.takeIf { existing.autoDownload || !autoDownload }
-        channels.upsert(
-            ChannelEntity(
-                id = channel.id,
-                name = channel.name.ifBlank { existing?.name ?: "" },
-                avatarUrl = channel.avatarUrl ?: existing?.avatarUrl,
-                addedAt = existing?.addedAt ?: System.currentTimeMillis(),
-                autoDownload = autoDownload,
-                lastSeenVideoId = lastSeen,
-                lastRefreshedAt = existing?.lastRefreshedAt ?: 0,
-            ),
+        val row = ChannelEntity(
+            id = channel.id,
+            name = channel.name,
+            avatarUrl = channel.avatarUrl,
+            addedAt = System.currentTimeMillis(),
+            autoDownload = autoDownload,
+            lastSeenVideoId = null,
+            lastRefreshedAt = 0,
         )
-        if (autoDownload && lastSeen == null) markBaseline(channel.id)
+        // A retry or a stale Save action must preserve the existing subscription and refresh baseline.
+        val inserted = channels.insertAllIgnore(listOf(row)).single() != -1L
+        if (inserted && autoDownload) markBaseline(channel.id)
     }
 
     /** Remember the newest current upload so only uploads *after* subscribing get auto-added. */

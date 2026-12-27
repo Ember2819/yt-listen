@@ -18,10 +18,8 @@ import dev.ytlisten.ui.common.loadNextPages
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -52,15 +50,13 @@ class ChannelViewModel(
     var selection by mutableStateOf<Set<String>>(emptySet())
         private set
 
-    private val resolvedId = MutableStateFlow(channelId)
     private var loadJob: Job? = null
     private var moreJob: Job? = null
     private val consumedPages = mutableSetOf<Any>()
 
-    /** The saved record for this channel, or null when it is not saved. */
-    val saved: StateFlow<SavedChannel?> = combine(deps.library.channels(), resolvedId) { channels, id ->
-        channels.firstOrNull { it.id == id }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    /** Null until saved-channel membership has loaded. */
+    val savedChannels: StateFlow<List<SavedChannel>?> = deps.library.channels()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0), null)
 
     init {
         load()
@@ -78,7 +74,6 @@ class ChannelViewModel(
             request.fold(
                 onSuccess = {
                     details = it
-                    resolvedId.value = it.channel.id
                     consumedPages.clear()
                     videos = it.videos.items.distinctBy { video -> video.id }
                     nextPage = it.videos.nextPage
@@ -120,12 +115,13 @@ class ChannelViewModel(
         }
     }
 
-    fun toggleSaved() {
+    fun setSaved(shouldSave: Boolean) {
         val channel = details?.channel ?: return
-        val record = saved.value
-        if (record == null) {
-            app.saveChannel(channel)
-        } else {
+        val channels = savedChannels.value ?: return
+        val record = channels.firstOrNull { it.id == channel.id }
+        if (shouldSave) {
+            if (record == null) app.saveChannel(channel)
+        } else if (record != null) {
             app.perform("Couldn't remove the channel") {
                 deps.library.removeChannel(record.id)
                 app.message("Removed ${record.name}", "Undo", 4500) {
@@ -136,7 +132,8 @@ class ChannelViewModel(
     }
 
     fun setAutoAdd(enabled: Boolean) {
-        val id = saved.value?.id ?: return
+        val id = details?.channel?.id ?: return
+        if (savedChannels.value?.any { it.id == id } != true) return
         app.perform { deps.library.setChannelAutoDownload(id, enabled) }
     }
 

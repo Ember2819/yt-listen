@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.ytlisten.core.ChannelItem
+import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.ui.common.AppViewModel
@@ -61,6 +63,11 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
     val recents: StateFlow<List<String>?> = deps.library.recentSearches()
         .map<List<String>, List<String>?> { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** Null until saved-channel membership has loaded. */
+    val savedChannelIds: StateFlow<Set<String>?> = deps.library.channels()
+        .map<List<SavedChannel>, Set<String>?> { channels -> channels.mapTo(HashSet()) { it.id } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 0), null)
 
     private var suggestionJob: Job? = null
     private var searchJob: Job? = null
@@ -132,6 +139,11 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
     }
 
     fun clearRecents() = app.perform { deps.library.clearRecentSearches() }
+
+    fun saveChannel(channel: ChannelItem) {
+        val savedIds = savedChannelIds.value ?: return
+        if (channel.id !in savedIds) app.saveChannel(channel)
+    }
 
     fun retrySearch() {
         if (results.error != null && query.trim() == submitted) load()
