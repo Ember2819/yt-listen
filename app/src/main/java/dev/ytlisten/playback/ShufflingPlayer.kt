@@ -49,25 +49,33 @@ class ShufflingPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
         val orig = originalOrder ?: return
         originalOrder = null
         val cur = ids()
-        val remaining = cur.indices.toMutableList()
+        // Match repeated ids in queue order. Scanning the whole queue for every id is quadratic.
+        val positions = mutableMapOf<String, ArrayDeque<Int>>()
+        cur.forEachIndexed { i, id -> positions.getOrPut(id) { ArrayDeque() }.addLast(i) }
+        val used = BooleanArray(cur.size)
         val target = ArrayList<Int>(cur.size)
         for (id in orig) {
-            val pos = remaining.indexOfFirst { cur[it] == id }
-            if (pos >= 0) target += remaining.removeAt(pos)
+            val index = positions[id]?.removeFirstOrNull() ?: continue
+            used[index] = true
+            target += index
         }
-        target += remaining // items added while shuffled go at the end
+        // Tracks added during shuffle follow the original queue in their current relative order.
+        cur.indices.filterTo(target) { !used[it] }
         applyPermutation(target)
     }
 
-    /** [target]`[k]` = current index of the item that should end up at position k. */
+    /** Keep the playing source (including its buffer and position) and replace only the ranges around it. */
     private fun applyPermutation(target: List<Int>) {
-        val working = target.indices.toMutableList() // working[pos] = original index currently at pos
-        for (k in target.indices) {
-            val from = working.indexOf(target[k])
-            if (from != k) {
-                exo.moveMediaItem(from, k)
-                working.add(k, working.removeAt(from))
-            }
+        if (target.indices.all { target[it] == it }) return
+        val current = exo.currentMediaItemIndex
+        val destination = target.indexOf(current)
+        if (destination < 0) return
+        // Read both sides first. Each change publishes a new timeline and can shift every subsequent index.
+        val before = target.subList(0, destination).map(exo::getMediaItemAt)
+        val after = target.subList(destination + 1, target.size).map(exo::getMediaItemAt)
+        if (current > 0 || before.isNotEmpty()) exo.replaceMediaItems(0, current, before)
+        if (current < target.lastIndex || after.isNotEmpty()) {
+            exo.replaceMediaItems(destination + 1, exo.mediaItemCount, after)
         }
     }
 
