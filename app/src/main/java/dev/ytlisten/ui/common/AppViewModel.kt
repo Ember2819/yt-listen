@@ -10,9 +10,12 @@ import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.MusicService
+import dev.ytlisten.core.NavidromeId
+import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.sameQueueIds
 import dev.ytlisten.core.sourceUrl
 import dev.ytlisten.extract.MusicLinkException
 import dev.ytlisten.extract.MusicLinks
@@ -45,7 +48,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 data class UiMessage(
     val text: String,
@@ -112,6 +118,25 @@ fun Track.asVideo(): VideoItem = VideoItem(
     thumbnailUrl = thumbnailUrl,
 )
 
+private fun Track.asQueuePlaylistItem(): VideoItem {
+    val artwork = thumbnailUrl?.toHttpUrlOrNull()?.takeUnless { url ->
+        // Subsonic cover URLs carry a username plus a token or password.
+        NavidromeId.isSong(id) || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            ("u" in url.queryParameterNames && ("t" in url.queryParameterNames || "p" in url.queryParameterNames))
+    }
+    return asVideo().copy(thumbnailUrl = artwork?.toString())
+}
+
+internal class QueuePlaylistDraft(val displayed: PlayerState) {
+    // A track can disappear from the library while its queue occurrence remains playable.
+    val removedIds = mutableSetOf<String>()
+    var saving = false
+
+    fun matches(state: PlayerState): Boolean = displayed.queueRevision >= 0 &&
+        displayed.queueRevision == state.queueRevision && displayed.queueOccurrences == state.queueOccurrences &&
+        displayed.queue.sameQueueIds(state.queue)
+}
+
 val Track.url: String get() = sourceUrl(id)
 
 /**
@@ -161,6 +186,9 @@ class AppViewModel internal constructor(
     /** Tracks awaiting deletion; lists must filter these out. */
     val hidden: StateFlow<Set<String>> = hiddenIds.asStateFlow()
     private val pending = mutableMapOf<String, Job>()
+    // Keep a playlist save and removal commit in order even when either repository call suspends.
+    private val queuePlaylistEdits = Mutex()
+    private val queuePlaylistDrafts = mutableSetOf<QueuePlaylistDraft>()
 
     /** Hides immediately and deletes (with the audio file) once the undo window has passed. */
     fun removeTracks(tracks: List<Track>) {
@@ -170,15 +198,18 @@ class AppViewModel internal constructor(
         val job = viewModelScope.launch {
             delay(UNDO_WINDOW_MS)
             ids.forEach { id ->
-                // Saving an imported playlist may have restored just one track from a selection.
-                if (pending[id] != coroutineContext.job) return@forEach
-                pending.remove(id)
-                attempt { library.removeTrack(id) }
-                    .onSuccess {
-                        pendingPlaybackRemovals?.add(id)
-                        pendingQueueAdditions.forEach { it.removedIds += id }
-                    }
-                    .onFailure { message("Couldn't remove a track") }
+                queuePlaylistEdits.withLock {
+                    // Saving an imported playlist may have restored just one track from a selection.
+                    if (pending[id] != coroutineContext.job) return@withLock
+                    pending.remove(id)
+                    attempt { library.removeTrack(id) }
+                        .onSuccess {
+                            pendingPlaybackRemovals?.add(id)
+                            pendingQueueAdditions.forEach { it.removedIds += id }
+                            queuePlaylistDrafts.forEach { it.removedIds += id }
+                        }
+                        .onFailure { message("Couldn't remove a track") }
+                }
             }
             hiddenIds.update { it - ids.filterNot(pending::containsKey).toSet() }
         }
@@ -248,6 +279,39 @@ class AppViewModel internal constructor(
         perform("Couldn't save the channel") {
             library.saveChannel(channel)
             message("Saved ${channel.name}")
+        }
+    }
+
+    internal fun draftQueuePlaylist(displayed: PlayerState): QueuePlaylistDraft =
+        QueuePlaylistDraft(displayed).also { queuePlaylistDrafts.add(it) }
+
+    internal fun dismissQueuePlaylist(draft: QueuePlaylistDraft) {
+        if (!draft.saving) queuePlaylistDrafts.remove(draft)
+    }
+
+    internal fun saveQueueAsPlaylist(draft: QueuePlaylistDraft, name: String) {
+        if (name.isBlank() || draft.saving || draft !in queuePlaylistDrafts) return
+        draft.saving = true
+        perform("Couldn't save that playlist") {
+            try {
+                queuePlaylistEdits.withLock {
+                    if (!draft.matches(player.state.value)) {
+                        message("Queue changed. Open the save dialog again.")
+                        return@withLock
+                    }
+                    val items = visibleTracks(draft.displayed.queue, draft.removedIds)
+                        .distinctBy { it.id }
+                        .map { it.asQueuePlaylistItem() }
+                    if (items.isEmpty()) {
+                        message("No tracks to save from the queue")
+                        return@withLock
+                    }
+                    library.savePlaylist(name.trim(), items, download = false)
+                    message("Playlist saved")
+                }
+            } finally {
+                queuePlaylistDrafts.remove(draft)
+            }
         }
     }
 

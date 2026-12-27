@@ -21,9 +21,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,14 +45,19 @@ import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.upNextIndices
+import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
+import dev.ytlisten.ui.common.QueuePlaylistDraft
 import dev.ytlisten.ui.common.formatDuration
 import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.Artwork
+import dev.ytlisten.ui.components.CircleIconButton
+import dev.ytlisten.ui.components.CircleSize
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.Equalizer
+import dev.ytlisten.ui.components.NameDialog
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.SlateSheet
@@ -80,6 +87,7 @@ private fun entriesOf(queue: List<Track>, occurrences: List<Long>): List<QueueEn
 @Composable
 internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     val player = LocalDeps.current.player
+    val app = LocalApp.current
     val haptics = rememberHaptics()
     val colors = Slate.colors
     val published = remember(state.queue, state.queueOccurrences) { entriesOf(state.queue, state.queueOccurrences) }
@@ -92,6 +100,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     var confirmingClear by remember(entryKeys, state.currentIndex, state.queueRevision) {
         mutableStateOf<PlayerState?>(null)
     }
+    var savingAsPlaylist by remember { mutableStateOf<QueuePlaylistDraft?>(null) }
 
     val listState = rememberLazyListState((state.currentIndex - 1).coerceAtLeast(0))
     val reorder = rememberReorderableLazyListState(listState) { from, to ->
@@ -109,14 +118,25 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     SlateSheet(onDismiss) { _ ->
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f)) {
             PlayerSheetHeader("Queue", plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} up next" else "") {
-                if (!upcoming.isEmpty()) {
-                    PillButton(
-                        "Clear up next",
-                        { confirmingClear = state },
-                        style = PillStyle.Ghost,
-                        enabled = dragged == null,
-                        compact = true,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircleIconButton(
+                        Icons.Rounded.PlaylistAdd,
+                        "Save queue as playlist",
+                        {
+                            if (savingAsPlaylist == null) savingAsPlaylist = app.draftQueuePlaylist(state)
+                        },
+                        size = CircleSize.S,
+                        enabled = state.queue.isNotEmpty() && state.queueRevision >= 0 && dragged == null,
                     )
+                    if (!upcoming.isEmpty()) {
+                        PillButton(
+                            "Clear up next",
+                            { confirmingClear = state },
+                            style = PillStyle.Ghost,
+                            enabled = dragged == null,
+                            compact = true,
+                        )
+                    }
                 }
             }
             LazyColumn(
@@ -250,6 +270,20 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
             onConfirm = { player.clearUpNext(expected) },
             onDismiss = { confirmingClear = null },
             danger = true,
+        )
+    }
+    savingAsPlaylist?.let { draft ->
+        DisposableEffect(app, draft) {
+            onDispose { app.dismissQueuePlaylist(draft) }
+        }
+        val queueChanged = !draft.matches(state)
+        NameDialog(
+            title = "Save queue as playlist",
+            confirmLabel = "Save",
+            onConfirm = { app.saveQueueAsPlaylist(draft, it) },
+            onDismiss = { savingAsPlaylist = null },
+            placeholder = "Playlist name",
+            error = { if (queueChanged) "Queue changed. Open the save dialog again." else null },
         )
     }
 }
