@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -34,6 +35,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Downloads one track's audio: resolve through the extractor chain → ranged download → atomic rename → thumbnail.
@@ -44,6 +46,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val engine = Engine.get(context)
     private val dao get() = engine.db.tracks()
     private val videoId: String? = params.inputData.getString(KEY_VIDEO_ID)
+    private val notificationId = nextNotificationId.getAndIncrement()
     private var serverSession: ServerDownloadSession? = null
 
     private fun checkServerSession() {
@@ -254,11 +257,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun foregroundInfo(title: String, progress: Float, indeterminate: Boolean): ForegroundInfo {
         val id = videoId ?: ""
         val notification = buildNotification(applicationContext, id, title, progress, indeterminate)
-        val notifId = NOTIFICATION_BASE + (id.hashCode() and 0xffff)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(notifId, notification)
+            ForegroundInfo(notificationId, notification)
         }
     }
 
@@ -269,8 +271,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         private const val MAX_RESOLVE_ROUNDS = 4
         /** Each write re-runs every query on the tracks table, up to [MAX_PARALLEL] times over; the UI animates between them. */
         private const val PROGRESS_INTERVAL_MS = 1_000L
-        private const val NOTIFICATION_BASE = 0x4000
         private const val MAX_PARALLEL = 3
+
+        // Start above the updater's notification ID (0x5550).
+        private val nextNotificationId = AtomicInteger(0x6000)
 
         /** Process-wide cap on parallel downloads. Waiting workers stay QUEUED. */
         private val limiter = Semaphore(MAX_PARALLEL)
@@ -282,8 +286,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val cancel = PendingIntent.getBroadcast(
-                context, videoId.hashCode(),
+                context, 0,
                 Intent(context, DownloadActionReceiver::class.java).setAction(DownloadActionReceiver.ACTION_CANCEL)
+                    .setData(Uri.fromParts("ytlisten-download", videoId, null))
                     .putExtra(DownloadActionReceiver.EXTRA_VIDEO_ID, videoId),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
