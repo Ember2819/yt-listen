@@ -337,6 +337,14 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
             }
             group(UPDATES_TITLE) {
                 val repo = model.effectiveRepo(current)
+                UpdateStatusCard(
+                    state = update,
+                    repo = repo,
+                    onCheck = model::checkForUpdates,
+                    onInstall = model::install,
+                    onDismiss = model::dismissUpdate,
+                    onEditRepo = { editingRepo = true },
+                )
                 ValueRow("Current version", "The version installed on this device.", null, trailing = model.currentVersion)
                 ValueRow(
                     "GitHub repository",
@@ -346,14 +354,6 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                         else -> "Not set. Tap to add one."
                     },
                     { editingRepo = true },
-                )
-                UpdateStatusCard(
-                    state = update,
-                    repo = repo,
-                    onCheck = model::checkForUpdates,
-                    onInstall = model::install,
-                    onDismiss = model::dismissUpdate,
-                    onEditRepo = { editingRepo = true },
                 )
                 ToggleRow("Check automatically", "Looks for a new release once a day and notifies you.", current.autoCheckUpdates) { on ->
                     set { it.copy(autoCheckUpdates = on) }

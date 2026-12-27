@@ -98,12 +98,13 @@ internal fun UpdateStatusCard(
                 PillButton("Check again", onCheck, style = PillStyle.Ghost, compact = true)
             }
             is UpdateState.Available -> {
-                ReleaseSummary(state.update)
+                ReleaseHeader(state.update)
                 Spacer(Modifier.height(14.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton("Download & install", { onInstall(state.update) }, compact = true)
                     PillButton("Later", onDismiss, style = PillStyle.Ghost, compact = true)
                 }
+                ReleaseNotes(state.update)
             }
             is UpdateState.Downloading -> {
                 ReleaseHeader(state.update)
@@ -230,22 +231,29 @@ private fun ReleaseHeader(update: AppUpdate) {
 }
 
 @Composable
-private fun ReleaseSummary(update: AppUpdate) {
-    ReleaseHeader(update)
+private fun ReleaseNotes(update: AppUpdate) {
     val notes = remember(update.notes) { plainReleaseNotes(update.notes) }
     if (notes.isEmpty()) return
-    var expanded by rememberSaveable(update.versionName) { mutableStateOf(false) }
+    var expanded by rememberSaveable(update.apkUrl, update.apkAssetId) { mutableStateOf(false) }
+    var truncated by remember(notes) { mutableStateOf(false) }
+    val canToggle = expanded || truncated
     Spacer(Modifier.height(12.dp))
     Text(
         notes,
-        Modifier.tappable({ expanded = !expanded }, scale = 1f, role = Role.Button),
+        modifier = if (canToggle) Modifier.tappable({ expanded = !expanded }, scale = 1f, role = Role.Button) else Modifier,
         style = Slate.type.small,
         color = Slate.colors.textSecondary,
         maxLines = if (expanded) Int.MAX_VALUE else 6,
         overflow = TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded) truncated = it.hasVisualOverflow },
     )
-    if (!expanded && notes.lines().size > 6) {
-        Text("Show all notes", Modifier.padding(top = 4.dp).tappable({ expanded = true }, role = Role.Button), style = Slate.type.small, color = Slate.colors.accent)
+    if (canToggle) {
+        PillButton(
+            if (expanded) "Show less" else "Show all notes",
+            { expanded = !expanded },
+            style = PillStyle.Ghost,
+            compact = true,
+        )
     }
 }
 
