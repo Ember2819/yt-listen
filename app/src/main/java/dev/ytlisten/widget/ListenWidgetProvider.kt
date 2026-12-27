@@ -50,6 +50,8 @@ class ListenWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) = refresh(context)
 
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) = ListenWidgets.onPlacementsChanged(context)
+
     /** Before Android 12 the layout is chosen by size here; from 12 on the launcher switches by itself. */
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) =
         refresh(context)
