@@ -113,7 +113,8 @@ class LibraryBackupException(val reason: Reason, message: String, cause: Throwab
         fun accountChanged() = LibraryBackupException(Reason.SERVER_ACCOUNT,
             "The Navidrome account changed. Check your sign-in and import the backup again.")
         fun accountRequired() = LibraryBackupException(Reason.SERVER_ACCOUNT,
-            "An older song’s ID conflicts with a song in your library. Connect to the backup’s original Navidrome account and select Link older songs.")
+            "Import stopped because two songs share a server ID. For a backup from one account, connect to it and choose Link older songs. " +
+                "For a mixed backup, link the songs on the original device and export again.")
     }
 }
 

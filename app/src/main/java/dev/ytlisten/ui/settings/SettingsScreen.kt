@@ -414,7 +414,7 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
     if (confirmDisconnect) {
         ConfirmDialog(
             "Disconnect from the server?",
-            "Its songs stop playing until you connect again. Songs you added to your library stay downloaded.",
+            "Streaming from this server will stop. Downloaded songs will stay on this device and play offline.",
             "Disconnect",
             model::disconnectServer,
             { confirmDisconnect = false },
