@@ -2,6 +2,7 @@ package dev.ytlisten.update
 
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,8 +43,8 @@ class ReleasesTest {
         assertTrue(v("1.0.0-alpha.1") > v("1.0.0-alpha"))
         assertTrue(v("1.0.0-alpha.beta") > v("1.0.0-alpha.1"))
         assertEquals(v("1.2.3+build.5"), v("1.2.3"))
-        // Our local build suffixes are not pre-releases.
-        assertEquals(v("1.0.0-debug"), v("1.0.0"))
+        assertEquals(v("1.2-rc.01"), v("1.2.0-rc.1"))
+        assertEquals(v("1.2-rc.01").hashCode(), v("1.2.0-rc.1").hashCode())
         assertNull(SemVer.parse("nightly"))
         assertNull(SemVer.parse("1.x"))
         assertNull(SemVer.parse("1.0-"))
@@ -52,6 +53,31 @@ class ReleasesTest {
     }
 
     private fun asset(name: String) = ReleaseAsset(name, "https://x/$name", 1, null)
+
+    @Test fun onlyTheInstalledBuildStripsItsKnownSuffix() {
+        for (type in listOf("debug", "probe")) {
+            assertEquals(v("1.0.0"), SemVer.installed("1.0.0-$type", type))
+            assertEquals(v("1.0.0-rc.1"), SemVer.installed("1.0.0-rc.1-$type", type))
+            assertEquals(v("1.0.0-$type"), SemVer.installed("1.0.0-$type", "release"))
+            assertTrue(v("1.0.0-$type").isPrerelease)
+            assertTrue(v("1.0.0-$type") < v("1.0.0"))
+        }
+    }
+
+    @Test fun latestFullReleaseMustHaveAStableTagEvenIfItsApkMatches() {
+        val stable = GitHubRelease("v1.11.0", null, "", false, false, 1, "", listOf(asset("listen-arm64-v8a.apk")))
+        assertTrue(stable.isEligible(includePrereleases = false))
+        val previews = listOf("rc.1", "debug", "probe").map { stable.copy(tag = "v1.12.0-$it") }
+        for (release in previews + stable.copy(prerelease = true)) {
+            assertFalse(release.isEligible(includePrereleases = false))
+            assertTrue(release.isEligible(includePrereleases = true))
+            assertEquals(stable, newestAndroidRelease(listOf(stable, release), false, listOf("arm64-v8a")))
+        }
+        for (release in listOf(stable.copy(tag = "nightly"), stable.copy(draft = true))) {
+            assertFalse(release.isEligible(includePrereleases = false))
+            assertFalse(release.isEligible(includePrereleases = true))
+        }
+    }
 
     @Test fun picksApkForAbi() {
         val all = listOf(
@@ -94,7 +120,26 @@ class ReleasesTest {
         fun release(tag: String, file: String) = GitHubRelease(tag, null, "", false, false, 0, "", listOf(asset(file)))
         val android = release("v1.9.0", "listen-1.9.0-arm64-v8a.apk")
         val ios = release("v2.0.0", "listen.ipa")
-        assertEquals(android, newestRelease(androidReleases(listOf(ios, android)), includePrereleases = false))
-        assertEquals(ios, newestRelease(androidReleases(listOf(ios)), includePrereleases = false))
+        assertEquals(android, newestAndroidRelease(listOf(ios, android), false, listOf("arm64-v8a")))
+        assertEquals(ios, newestAndroidRelease(listOf(ios), false, listOf("arm64-v8a")))
+        assertEquals(android, newestAndroidRelease(listOf(ios, android), false, listOf("x86_64")))
+    }
+
+    @Test fun selectsNewestReleaseWithCompatibleApk() {
+        fun release(tag: String, abi: String, draft: Boolean = false) =
+            GitHubRelease(tag, null, "", draft, false, 0, "", listOf(asset("listen-$tag-$abi.apk")))
+
+        val releases = listOf(
+            release("v2.5.0", "arm64-v8a", draft = true),
+            release("v2.4.0", "x86_64"),
+            release("v2.3.0-beta.1", "arm64-v8a"),
+            release("v2.1.0", "arm64-v8a"),
+            release("v2.2.0", "arm64-v8a"),
+        )
+        val abis = listOf("arm64-v8a")
+        val stable = newestAndroidRelease(releases, includePrereleases = false, supportedAbis = abis)
+        val preview = newestAndroidRelease(releases, includePrereleases = true, supportedAbis = abis)
+        assertEquals("listen-v2.2.0-arm64-v8a.apk", stable?.let { pickApk(it.assets, abis)?.name })
+        assertEquals("listen-v2.3.0-beta.1-arm64-v8a.apk", preview?.let { pickApk(it.assets, abis)?.name })
     }
 }

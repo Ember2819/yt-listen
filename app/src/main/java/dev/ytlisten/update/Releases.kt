@@ -72,17 +72,18 @@ class SemVer private constructor(private val core: List<Long>, private val pre: 
     }
 
     override fun equals(other: Any?) = other is SemVer && compareTo(other) == 0
-    override fun hashCode() = core.dropLastWhile { it == 0L }.hashCode() * 31 + pre.hashCode()
+    override fun hashCode() = core.dropLastWhile { it == 0L }.hashCode() * 31 +
+        pre.map { it.toLongOrNull()?.toString() ?: it }.hashCode()
     override fun toString() = core.joinToString(".") + if (pre.isEmpty()) "" else "-" + pre.joinToString(".")
 
     companion object {
-        /** Our own build suffixes, which are not semver pre-releases of the same version. */
-        private val LOCAL_SUFFIXES = listOf("-debug", "-probe")
+        /** Only the installed build has Gradle's suffix. A GitHub tag with the same suffix is a pre-release. */
+        fun installed(raw: String, buildType: String): SemVer? =
+            parse(if (buildType == "debug" || buildType == "probe") raw.trim().removeSuffix("-$buildType") else raw)
 
         fun parse(raw: String): SemVer? {
             var s = raw.trim()
             if (s.startsWith("v", ignoreCase = true)) s = s.substring(1)
-            LOCAL_SUFFIXES.forEach { s = s.removeSuffix(it) }
             s = s.substringBefore('+')
             val dash = s.indexOf('-')
             val corePart = if (dash >= 0) s.substring(0, dash) else s
@@ -99,7 +100,14 @@ class SemVer private constructor(private val core: List<Long>, private val pre: 
 /** Tag without a leading "v". */
 fun versionFromTag(tag: String): String = tag.trim().let { if (it.startsWith("v", true) && it.getOrNull(1)?.isDigit() == true) it.substring(1) else it }
 
-data class ReleaseAsset(val name: String, val url: String, val size: Long, val contentType: String?)
+data class ReleaseAsset(
+    val name: String,
+    val url: String,
+    val size: Long,
+    val contentType: String?,
+    val id: Long? = null,
+    val sha256: String? = null,
+)
 
 data class GitHubRelease(
     val tag: String,
@@ -113,19 +121,32 @@ data class GitHubRelease(
 ) {
     val version: SemVer? get() = SemVer.parse(tag)
     val hasApk: Boolean get() = assets.any { it.name.endsWith(".apk", ignoreCase = true) }
+
+    /** A publisher can mark a beta tag as a full release on GitHub. Respect both signals. */
+    internal fun isEligible(includePrereleases: Boolean): Boolean {
+        val parsed = version ?: return false
+        return !draft && (includePrereleases || (!prerelease && !parsed.isPrerelease))
+    }
 }
 
 object ReleaseJson {
+    private val sha256Hex = Regex("[0-9a-f]{64}")
+
     fun release(e: JsonElement?): GitHubRelease? {
         val o = e.obj() ?: return null
         val tag = o.str("tag_name") ?: return null
         val assets = o["assets"].arr().orEmpty().mapNotNull { a ->
             val ao = a.obj() ?: return@mapNotNull null
+            // Older release assets may have no digest. Never ignore an invalid advertised SHA-256.
+            val sha256 = ao.str("digest")?.lowercase()?.takeIf { it.startsWith("sha256:") }?.substringAfter(':')
+            if (sha256 != null && !sha256Hex.matches(sha256)) return@mapNotNull null
             ReleaseAsset(
                 name = ao.str("name") ?: return@mapNotNull null,
                 url = ao.str("browser_download_url") ?: return@mapNotNull null,
                 size = ao.long("size") ?: 0L,
                 contentType = ao.str("content_type"),
+                id = ao.long("id"),
+                sha256 = sha256,
             )
         }
         return GitHubRelease(
@@ -144,16 +165,24 @@ object ReleaseJson {
     fun releases(e: JsonElement?): List<GitHubRelease> = e.arr().orEmpty().mapNotNull { release(it) }
 }
 
-/** The releases meant for Android. A repo may also publish for other platforms; those only count when nothing has an APK. */
-fun androidReleases(releases: List<GitHubRelease>): List<GitHubRelease> = releases.filter { it.hasApk }.ifEmpty { releases }
+/** Prefer a release with an APK this device can install, keeping a fallback for check status. */
+fun newestAndroidRelease(
+    releases: List<GitHubRelease>,
+    includePrereleases: Boolean,
+    supportedAbis: List<String>,
+): GitHubRelease? {
+    val android = releases.filter { it.hasApk }
+    val compatible = android.filter { pickApk(it.assets, supportedAbis) != null }
+    return newestRelease(compatible, includePrereleases)
+        ?: newestRelease(android.ifEmpty { releases }, includePrereleases)
+}
 
 /**
  * The newest usable release: no drafts, pre-releases only when asked, and only tags that parse as versions.
  */
 fun newestRelease(releases: List<GitHubRelease>, includePrereleases: Boolean): GitHubRelease? =
     releases
-        .filter { !it.draft && (includePrereleases || (!it.prerelease && it.version?.isPrerelease != true)) }
-        .filter { it.version != null }
+        .filter { it.isEligible(includePrereleases) }
         .maxWithOrNull(compareBy<GitHubRelease> { it.version!! }.thenBy { it.publishedAt })
 
 /**

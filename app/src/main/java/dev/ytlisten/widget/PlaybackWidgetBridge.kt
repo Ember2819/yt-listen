@@ -6,7 +6,10 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Lives in the playback service and forwards what the widget shows (current track, play state, position, what's
@@ -21,13 +24,23 @@ class PlaybackWidgetBridge(context: Context, private val player: Player) : Playe
     private val handler = Handler(Looper.getMainLooper())
     private val power: PowerManager? = app.getSystemService(PowerManager::class.java)
     private val tick = Runnable { onTick() }
-    /** Whether a track has been shown since the service started (an empty queue only counts after that). */
-    private var shownTrack = false
+    /** Ignore the initial empty timeline while playback restores its queue. */
+    private var sawTrack = false
     private var released = false
+    private val placementWatch = ListenWidgets.scope.launch(Dispatchers.Main) {
+        ListenWidgets.placed.collect { placed ->
+            if (placed) publish() else handler.removeCallbacks(tick)
+        }
+    }
 
     init {
         player.addListener(this)
         publish()
+    }
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        // A queue replacement and clear can land in the same onEvents batch.
+        if (mediaItem != null) sawTrack = true
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
@@ -49,10 +62,11 @@ class PlaybackWidgetBridge(context: Context, private val player: Player) : Playe
     /** Call from the service's onDestroy, before the player is released: leaves the widget paused on the last track. */
     fun release() {
         released = true
+        placementWatch.cancel()
         handler.removeCallbacks(tick)
         player.removeListener(this)
         val state = snapshot()
-        if (state.track != null || shownTrack) ListenWidgets.publish(app, state.stopped())
+        if (state.track != null || sawTrack) ListenWidgets.publish(state.stopped())
     }
 
     private fun publish() {
@@ -61,24 +75,24 @@ class PlaybackWidgetBridge(context: Context, private val player: Player) : Playe
         schedule(state)
         // A just-started service has an empty queue until it restores the last one; don't flash
         // "Nothing playing" over the saved track meanwhile.
-        if (state.track == null && !shownTrack) return
-        if (state.track != null) shownTrack = true
-        ListenWidgets.publish(app, state)
+        if (state.track == null && !sawTrack) return
+        if (state.track != null) sawTrack = true
+        ListenWidgets.publish(state)
     }
 
     /** Plans the next position redraw, if the track is playing; any earlier plan is dropped. */
     private fun schedule(state: WidgetState) {
         handler.removeCallbacks(tick)
+        if (!ListenWidgets.hasWidgets) return
         val interval = WidgetModel.tickIntervalMs(state.progress) ?: return
         handler.postDelayed(tick, interval)
     }
 
     private fun onTick() {
-        if (released) return
+        if (released || !ListenWidgets.hasWidgets) return
         when {
             // Nobody can see the widget: look again shortly, so it's current soon after the screen comes on.
             power?.isInteractive == false -> handler.postDelayed(tick, SCREEN_OFF_CHECK_MS)
-            !ListenWidgets.hasWidgets(app) -> handler.postDelayed(tick, NO_WIDGET_CHECK_MS)
             else -> publish()
         }
     }
@@ -97,37 +111,26 @@ class PlaybackWidgetBridge(context: Context, private val player: Player) : Playe
         val duration = when {
             player.isCurrentMediaItemLive -> null
             player.duration != C.TIME_UNSET && player.duration > 0L -> player.duration
-            else -> ListenWidgets.rememberedDurationMs(app, item.mediaId)
+            else -> ListenWidgets.rememberedDurationMs(item.mediaId) ?: md.durationMs?.takeIf { it > 0L }
         }
-        val progress = if (duration != null) {
-            WidgetProgress(
-                positionMs = player.currentPosition.coerceIn(0L, duration),
-                durationMs = duration,
-                sampledAt = SystemClock.elapsedRealtime(),
-                advancing = player.isPlaying,
-                speed = player.playbackParameters.speed,
-            )
-        } else {
-            null
+        val advancing = player.isPlaying
+        val progress = duration?.let {
+            WidgetModel.sampleProgress(player.currentPosition, it, SystemClock.elapsedRealtime(), advancing, player.playbackParameters.speed)
         }
         val nextIndex = player.nextMediaItemIndex
-        val upNext = if (nextIndex != C.INDEX_UNSET && nextIndex < player.mediaItemCount) {
-            player.getMediaItemAt(nextIndex).mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
-        } else {
-            null
-        }
+        val next = if (nextIndex in 0 until player.mediaItemCount) player.getMediaItemAt(nextIndex) else null
         return WidgetState(
             track = track,
             playing = WidgetModel.showsPause(player.playWhenReady, player.playbackState),
-            sounding = player.isPlaying,
+            sounding = advancing,
             progress = progress,
-            upNext = upNext,
+            upNext = next?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() },
             shuffle = player.shuffleModeEnabled,
+            upNextId = next?.mediaId,
         )
     }
 
     private companion object {
         const val SCREEN_OFF_CHECK_MS = 2_000L
-        const val NO_WIDGET_CHECK_MS = 15_000L
     }
 }

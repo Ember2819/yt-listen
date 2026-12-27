@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +56,7 @@ import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.Hairline
+import dev.ytlisten.ui.components.LoadingIndicator
 import dev.ytlisten.ui.components.ScreenHeader
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.drawPolygon
@@ -72,19 +74,27 @@ import java.util.Locale
 
 @Composable
 fun StatsScreen() {
-    val model = depsViewModel { deps, app -> StatsViewModel(deps, app) }
-    val stats by model.stats.collectAsStateWithLifecycle()
+    val context = LocalContext.current.applicationContext
+    val model = depsViewModel { deps, app -> StatsViewModel(deps, app, systemClockChanges(context)) }
+    val datedStats = model.stats.collectAsStateWithLifecycle().value
     val nav = LocalNav.current
     val bottom = LocalBottomInset.current
+    val scroll = rememberScrollState()
     var confirmReset by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Listening stats", onBack = nav::back) {
-            if (stats?.isEmpty == false) {
+            if (datedStats?.stats?.isEmpty == false) {
                 CircleIconButton(Icons.Rounded.RestartAlt, "Reset stats", { confirmReset = true }, tint = Slate.colors.textSecondary)
             }
         }
-        val s = stats ?: return@Column
+        if (datedStats == null) {
+            Box(Modifier.fillMaxSize().padding(bottom = bottom), contentAlignment = Alignment.Center) {
+                LoadingIndicator(description = "Loading listening stats")
+            }
+            return@Column
+        }
+        val (date, s) = datedStats
         if (s.isEmpty) {
             EmptyState(
                 Illustration.Wave,
@@ -93,9 +103,9 @@ fun StatsScreen() {
             )
             return@Column
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = bottom + 16.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = bottom + 16.dp)) {
             Hero(s)
-            DayBars(s.lastDays)
+            DayBars(s.lastDays, date)
             SectionHeader("Listening time", Modifier.padding(top = 20.dp))
             Figures(
                 listOf(
@@ -209,7 +219,7 @@ private fun Figures(items: List<Figure>) {
 private fun FigureCell(figure: Figure, modifier: Modifier) {
     Column(modifier.padding(top = 14.dp, bottom = 14.dp, end = 12.dp).semantics(mergeDescendants = true) {}) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(figure.value, style = FigureStyle(), maxLines = 1)
+            Text(figure.value, style = figureStyle(), maxLines = 1)
             if (figure.unit != null) {
                 Text(
                     figure.unit,
@@ -224,7 +234,7 @@ private fun FigureCell(figure: Figure, modifier: Modifier) {
 }
 
 @Composable
-private fun FigureStyle() = Slate.type.monoLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.03f).em)
+private fun figureStyle() = Slate.type.monoLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.03f).em)
 
 /** The current streak sits in a scalloped seal: a small award for showing up day after day. */
 @Composable
@@ -245,7 +255,7 @@ private fun Streak(current: Int, longest: Int) {
         ) {
             Text(
                 current.toString(),
-                style = FigureStyle().copy(fontSize = 24.sp, lineHeight = 28.sp),
+                style = figureStyle().copy(fontSize = 24.sp, lineHeight = 28.sp),
                 color = if (lit) colors.onAccent else colors.accent,
             )
         }
@@ -262,9 +272,8 @@ private fun Streak(current: Int, longest: Int) {
 }
 
 @Composable
-private fun DayBars(days: List<Long>) {
+private fun DayBars(days: List<Long>, today: LocalDate) {
     val colors = Slate.colors
-    val today = LocalDate.now()
     val max = days.maxOrNull()?.takeIf { it > 0 } ?: 1L
     val peak = days.indexOf(days.maxOrNull() ?: 0L).takeIf { (days.maxOrNull() ?: 0L) > 0 }
     val reduceMotion = LocalReduceMotion.current

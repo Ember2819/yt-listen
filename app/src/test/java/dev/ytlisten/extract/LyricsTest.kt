@@ -2,6 +2,7 @@ package dev.ytlisten.extract
 
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LyricLine
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -227,7 +228,9 @@ class LyricsTest {
 
     // ---- The repository ----------------------------------------------------------------------------------
 
-    private val account = NavidromeAccount("https://music.example.com", "ann", "s", "t")
+    private val account = NavidromeAccount("https://music.example.com", "ann", "s", "t").let {
+        it.copy(legacyOwner = it.origin, legacySongs = setOf("nd.abc123"))
+    }
 
     private class Fakes {
         val lrclibUrls = mutableListOf<HttpUrl>()
@@ -300,6 +303,34 @@ class LyricsTest {
 
         val gone = Fakes().apply { server = { throw SubsonicException(70, "Not found") } }
         assertNull(repository(gone).lookup(serverSong))
+    }
+
+    @Test
+    fun scopedLyricsCheckTheCurrentAccountBeforeTheCacheOrNetwork() = runBlocking {
+        val other = account.copy(user = "bob")
+        val firstSong = serverSong.copy(id = requireNotNull(NavidromeId.of("abc123", account.origin)))
+        val otherSong = serverSong.copy(id = requireNotNull(NavidromeId.of("abc123", other.origin)))
+        var current = account
+        val calls = mutableListOf<Triple<NavidromeAccount, String, Map<String, String>>>()
+        val repo = FreeLyricsRepository(
+            account = { current },
+            subsonic = { server, method, params ->
+                calls += Triple(server, method, params)
+                subsonic("navidrome-lyrics-by-song-id.json")
+            },
+            lrclib = { error("Server song lyrics must not be sent to LRCLIB") },
+        )
+
+        assertNotNull(repo.lookup(firstSong))
+        current = other
+        assertTrue(runCatching { repo.lookup(firstSong) }.exceptionOrNull() is IOException)
+        assertNotNull(repo.lookup(otherSong))
+        current = account.copy(salt = "new-salt", token = "new-token")
+        assertNotNull(repo.lookup(firstSong))
+        assertEquals(listOf(
+            Triple(account, "getLyricsBySongId", mapOf("id" to "abc123")),
+            Triple(other, "getLyricsBySongId", mapOf("id" to "abc123")),
+        ), calls)
     }
 
     @Test

@@ -4,7 +4,7 @@ import android.net.Uri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
-import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.data.Engine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -21,33 +21,50 @@ import java.util.concurrent.ConcurrentHashMap
 @UnstableApi
 class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
 
-    data class Pinned(val uri: Uri, val headers: Map<String, String>, val local: Boolean, val expiresAt: Long, val backend: String?, val isHls: Boolean = false)
+    data class Pinned(
+        val uri: Uri, val headers: Map<String, String>, val local: Boolean, val expiresAt: Long,
+        val backend: String?, val isHls: Boolean = false, val sessionId: Long? = null,
+    )
 
     private val pinned = ConcurrentHashMap<String, Pinned>()
     private val excluded = ConcurrentHashMap<String, MutableSet<String>>()
+    internal val serverBuffers = ServerBufferSessions()
 
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
         val id = MediaItems.idFromUri(dataSpec.uri) ?: return dataSpec
+        val buffer = serverBuffers[dataSpec.key]
         val p = pin(id)
+        val sessionId = p.sessionId
+        if (sessionId != null &&
+            buffer?.canLoad(sessionId) { engine.navidromeStore.sessionId } != true
+        ) {
+            throw IOException("The server account changed during playback")
+        }
         var spec = dataSpec.withUri(p.uri)
         if (p.headers.isNotEmpty()) spec = spec.withAdditionalHeaders(p.headers)
         return spec
     }
 
     /** The current resolution of [id], resolving it first if there is none. Blocks: call off the main thread. */
-    fun pin(id: String): Pinned =
-        pinned[id]?.takeIf { it.local || it.expiresAt > System.currentTimeMillis() } ?: resolve(id).also { pinned[id] = it }
+    fun pin(id: String): Pinned {
+        val sessionId = if (NavidromeId.isSong(id)) engine.navidromeStore.sessionId else null
+        return pinned[id]?.takeIf {
+            it.local || (it.sessionId == sessionId && it.expiresAt > System.currentTimeMillis())
+        } ?: resolve(id, sessionId).also { pinned[id] = it }
+    }
 
-    private fun resolve(id: String): Pinned = try {
+    private fun resolve(id: String, sessionId: Long?): Pinned = try {
         runBlocking(Dispatchers.IO) {
-            val e = engine.db.tracks().get(id)
-            val path = e?.localPath
-            if (e != null && e.downloadState == DownloadState.DONE.name && path != null && File(path).exists()) {
+            val path = engine.db.tracks().get(id)?.downloadedAudioPath()
+            if (path != null) {
                 Pinned(Uri.fromFile(File(path)), emptyMap(), true, Long.MAX_VALUE, null)
             } else {
                 val ex = excluded[id].orEmpty().toSet()
                 val s = withTimeout(90_000) { engine.resolver.resolve(id, exclude = ex, useCache = ex.isEmpty()) }
-                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend, s.isHls)
+                if (sessionId != null && sessionId != engine.navidromeStore.sessionId) {
+                    throw IOException("The server account changed during playback")
+                }
+                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend, s.isHls, sessionId)
             }
         }
     } catch (e: IOException) {
@@ -58,7 +75,8 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
         throw IOException(e.message ?: "Couldn't resolve audio stream", e)
     }
 
-    fun isLocal(id: String): Boolean? = pinned[id]?.local
+    fun hasStaleServerBuffer(sourceKey: String?): Boolean =
+        serverBuffers[sourceKey]?.isStale(engine.navidromeStore.sessionId) == true
 
     /** Forget the resolution for [id]; if [rejected], also skip the backend that produced the failing URL. */
     fun invalidate(id: String, rejected: Boolean) {

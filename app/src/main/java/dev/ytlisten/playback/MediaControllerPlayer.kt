@@ -21,6 +21,7 @@ import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.sameQueueAs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,14 +55,16 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     private var tickerJob: Job? = null
     private val pending = ArrayList<(MediaController) -> Unit>()
 
-    private var libraryById: Map<String, Track> = emptyMap()
-    /** Tracks handed to us directly (covers items not (yet) in the library flow). */
-    private val known = java.util.concurrent.ConcurrentHashMap<String, Track>()
+    private val queueSelection = MutableStateFlow(QueueTrackSelection(emptySet()))
+    private var librarySnapshot: QueueLibrarySnapshot? = null
+    private val trackHints = QueueTrackHints()
 
     /** The queue as last published. Rebuilding it costs a lookup per item, so it's kept until something in it changes. */
     private var queue: List<Track> = emptyList()
+    private var occurrences: List<Long> = emptyList()
     private var queueTimeline: Timeline? = null
-    @Volatile private var queueStale = true
+    private var queueItems: List<MediaItem> = emptyList()
+    private var queueStale = true
 
     /** Whether anything is collecting [state]. With the app closed nothing is, and the position needn't be polled. */
     private var watched = false
@@ -75,8 +78,10 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
             }
         }
         scope.launch {
-            library.tracks().map { list -> list.associateBy { it.id } }.flowOn(Dispatchers.Default).collect { index ->
-                libraryById = index
+            observeQueueLibrary(queueSelection, library::tracksByIds).flowOn(Dispatchers.Default).collect { snapshot ->
+                // A buffered result can reach main after the selection has changed.
+                if (snapshot.selection !== queueSelection.value) return@collect
+                librarySnapshot = snapshot
                 queueStale = true
                 publish()
             }
@@ -120,7 +125,10 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
             if (this@MediaControllerPlayer.controller === controller) {
                 this@MediaControllerPlayer.controller = null
                 controller.removeListener(playerListener)
-                _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+                queueTimeline = null
+                queueItems = emptyList()
+                updateLibrarySelection(emptySet())
+                _state.value = _state.value.copy(isPlaying = false, isBuffering = false, queueRevision = -1)
                 tickerJob?.cancel()
             }
         }
@@ -135,16 +143,16 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         }
     }
 
-    /** Runs [block] on the main thread against a connected controller, queueing it until connected. */
-    private fun exec(block: (MediaController) -> Unit) {
+    /** Runs [block] on the main thread, optionally deferring it until the controller connects. */
+    private fun exec(deferUntilConnected: Boolean = true, block: (MediaController) -> Unit) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { exec(block) }
+            main.post { exec(deferUntilConnected, block) }
             return
         }
         val c = controller
         if (c != null && c.isConnected) {
             try { block(c) } catch (e: Throwable) { Log.w(TAG, "Player command failed", e) }
-        } else {
+        } else if (deferUntilConnected) {
             pending += block
             connect()
         }
@@ -152,19 +160,38 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     // ---- state ----
 
+    private fun updateLibrarySelection(ids: Set<String>) {
+        if (queueSelection.value.ids == ids) return
+        // Existing entries keep their last published edits while the new set of IDs loads.
+        if (ids.isEmpty()) librarySnapshot = null
+        queueSelection.value = QueueTrackSelection(ids)
+        trackHints.retainQueue(ids)
+    }
+
     private fun trackFor(item: MediaItem): Track {
-        libraryById[item.mediaId]?.let { return it }
-        known[item.mediaId]?.let { return it }
+        val snapshot = librarySnapshot
+        val id = item.mediaId
+        snapshot?.tracks?.get(id)?.let { return it }
+        val hint = trackHints[id]
+        val stream = item.isQueuedStream
+        val awaitingLibrary = snapshot?.selection?.ids?.contains(id) != true
+        // Command hints fill in saved metadata while the first library result for the ID is pending.
+        if (item.queueOccurrence == 0L || (!stream && awaitingLibrary)) {
+            hint?.let { return it }
+        }
         val md = item.mediaMetadata
         return Track(
-            id = item.mediaId,
+            id = id,
             title = md.title?.toString() ?: "",
             channelName = md.artist?.toString() ?: "",
-            channelId = null,
+            channelId = hint?.channelId?.takeIf { stream },
             durationSec = (md.durationMs ?: 0L) / 1000,
-            thumbnailUrl = md.artworkUri?.toString(),
+            thumbnailUrl = md.artworkUri?.toString() ?: hint?.thumbnailUrl?.takeIf { stream },
             addedAt = 0,
-            downloadState = if (md.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true) DownloadState.DONE else DownloadState.QUEUED,
+            // Media3 can retain the original download flag long after the row is removed.
+            downloadState = if (!stream && awaitingLibrary && md.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true) {
+                DownloadState.DONE
+            } else DownloadState.STREAMING,
             progress = 0f,
             localPath = null,
             fileSizeBytes = 0,
@@ -179,12 +206,17 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     private fun queueOf(c: MediaController): List<Track> {
         val timeline = c.currentTimeline
-        if (queueStale || timeline !== queueTimeline) {
-            // Cleared first: a track remembered from another thread meanwhile must mark it stale again.
-            queueStale = false
+        if (timeline !== queueTimeline) {
+            queueItems = List(c.mediaItemCount) { c.getMediaItemAt(it) }
+            occurrences = queueItems.map { it.queueOccurrence }
+            val ids = queueItems.mapTo(HashSet()) { it.mediaId }
+            updateLibrarySelection(ids)
             queueTimeline = timeline
-            val fresh = List(c.mediaItemCount) { trackFor(c.getMediaItemAt(it)) }
-            // Most library changes don't touch the queue. The same instance lets the UI skip it.
+            queueStale = true
+        }
+        if (queueStale) {
+            queueStale = false
+            val fresh = queueItems.map(::trackFor)
             if (fresh != queue) queue = fresh
         }
         return queue
@@ -203,6 +235,8 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
             current = current,
             queue = queue,
             currentIndex = index,
+            queueRevision = extras.getLong(Commands.EXTRA_QUEUE_REVISION, -1L),
+            queueOccurrences = occurrences,
             isPlaying = c.isPlaying,
             isBuffering = c.playbackState == Player.STATE_BUFFERING && c.playWhenReady,
             positionMs = c.currentPosition.coerceAtLeast(0),
@@ -243,17 +277,25 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     // ---- commands ----
 
-    private fun remember(tracks: List<Track>) {
-        tracks.forEach { known[it.id] = it }
-        queueStale = true
+    private fun execWithTracks(tracks: List<Track>, block: (MediaController) -> Unit) = exec { c ->
+        val previousSelection = queueSelection.value
+        trackHints.remember(tracks)
+        try {
+            block(c)
+        } finally {
+            // Keep the whole batch available until Media3 has installed its optimistic timeline.
+            if (c.currentTimeline !== queueTimeline) publish()
+            if (queueSelection.value === previousSelection) trackHints.retainQueue(previousSelection.ids)
+        }
     }
 
     override fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
         if (tracks.isEmpty()) return
-        remember(tracks)
-        val start = if (shuffle && startIndex == 0) tracks.indices.random() else startIndex.coerceIn(0, tracks.size - 1)
-        val items = tracks.map(MediaItems::forController)
-        exec { c ->
+        val submitted = tracks.toList()
+        // The caller already chose the first track, including when shuffle picked index zero.
+        val start = startIndex.coerceIn(submitted.indices)
+        val items = submitted.map(MediaItems::forController)
+        execWithTracks(submitted) { c ->
             c.setMediaItems(items, start, C.TIME_UNSET)
             c.shuffleModeEnabled = shuffle
             c.prepare()
@@ -288,38 +330,41 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         c.play()
     }
 
-    override fun playNext(track: Track) {
-        remember(listOf(track))
-        exec { c ->
-            val item = MediaItems.forController(track)
-            if (c.mediaItemCount == 0) {
-                c.setMediaItem(item); c.prepare(); c.play()
-            } else {
-                c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount), item)
-            }
+    override fun playNext(track: Track) = enqueue(listOf(track), playNext = true)
+
+    override fun addToQueue(tracks: List<Track>) = enqueue(tracks, playNext = false)
+
+    private fun enqueue(tracks: List<Track>, playNext: Boolean) {
+        if (tracks.isEmpty()) return
+        val submitted = tracks.toList()
+        val items = submitted.mapTo(ArrayList(submitted.size), MediaItems::forController)
+        // Only the service can know whether a paused queue is still being restored.
+        items[0] = items[0].withQueueRequest(playNext)
+        execWithTracks(submitted) { it.addMediaItems(items) }
+    }
+
+    override fun removeFromQueue(index: Int, expected: PlayerState) =
+        editQueue(Commands.REMOVE_FROM_QUEUE, expected, from = index)
+
+    override fun clearUpNext(expected: PlayerState) = editQueue(Commands.CLEAR_UP_NEXT, expected)
+
+    override fun moveInQueue(from: Int, to: Int, expected: PlayerState) =
+        editQueue(Commands.MOVE_IN_QUEUE, expected, from, to)
+
+    // An edit made against a disconnected controller must never run on a future connection.
+    private fun editQueue(action: String, expected: PlayerState, from: Int = -1, to: Int = -1) =
+        exec(deferUntilConnected = false) { c ->
+            if (!c.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) || !expected.sameQueueAs(_state.value)) return@exec
+            if (expected.queueRevision < 0 || expected.queueOccurrences.size != expected.queue.size) return@exec
+            val signature = queueSignature(expected.queue.size, expected.queueOccurrences::get) ?: return@exec
+            c.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), Bundle().apply {
+                putInt(Commands.ARG_INDEX, expected.currentIndex)
+                putLong(Commands.EXTRA_QUEUE_REVISION, expected.queueRevision)
+                putByteArray(Commands.ARG_OCCURRENCES, signature)
+                putInt(Commands.ARG_FROM, from)
+                putInt(Commands.ARG_TO, to)
+            })
         }
-    }
-
-    override fun addToQueue(track: Track) {
-        remember(listOf(track))
-        exec { c ->
-            val item = MediaItems.forController(track)
-            if (c.mediaItemCount == 0) {
-                c.setMediaItem(item); c.prepare(); c.play()
-            } else {
-                c.addMediaItem(item)
-            }
-        }
-    }
-
-    override fun removeFromQueue(index: Int) = exec { c ->
-        if (index in 0 until c.mediaItemCount) c.removeMediaItem(index)
-    }
-
-    override fun moveInQueue(from: Int, to: Int) = exec { c ->
-        val n = c.mediaItemCount
-        if (from in 0 until n && to in 0 until n && from != to) c.moveMediaItem(from, to)
-    }
 
     override fun setShuffle(enabled: Boolean) = exec { it.shuffleModeEnabled = enabled }
 
@@ -337,8 +382,15 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         c.sendCustomCommand(SessionCommand(Commands.SET_SLEEP_TIMER, Bundle.EMPTY), Bundle().apply { putInt(Commands.ARG_MINUTES, minutes) })
     }
 
-    override fun setSleepAtEndOfTrack(enabled: Boolean) = exec { c ->
-        c.sendCustomCommand(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY), Bundle().apply { putBoolean(Commands.ARG_ENABLED, enabled) })
+    override fun setSleepAtEndOfTrack(enabled: Boolean) = exec(deferUntilConnected = !enabled) { c ->
+        val args = Bundle().apply {
+            putBoolean(Commands.ARG_ENABLED, enabled)
+            if (enabled) {
+                val target = c.currentMediaItem?.queueOccurrence?.takeIf { it != 0L } ?: return@exec
+                putLong(Commands.ARG_OCCURRENCE, target)
+            }
+        }
+        c.sendCustomCommand(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY), args)
     }
 
     companion object {

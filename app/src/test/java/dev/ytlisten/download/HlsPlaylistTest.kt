@@ -21,6 +21,10 @@ class HlsPlaylistTest {
             "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"\n#EXTINF:1,\n0.m4s\n#EXT-X-ENDLIST",
             "#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n#EXT-X-ENDLIST",
             "#EXTINF:1,\n#EXT-X-BYTERANGE:10@0\n0.m4s\n#EXT-X-ENDLIST",
+            "#EXT-X-SKIP:SKIPPED-SEGMENTS=2\n#EXTINF:1,\n2.m4s\n#EXT-X-ENDLIST",
+            "#EXTINF:1,\n#EXT-X-GAP\n0.m4s\n#EXTINF:1,\n1.m4s\n#EXT-X-ENDLIST",
+            "#EXTINF:1,\n#EXTINF:1,\n1.m4s\n#EXT-X-ENDLIST",
+            "#EXTINF:1,\n0.m4s\n#EXTINF:1,\n#EXT-X-ENDLIST",
             "#EXTINF:1,\n0.m4s",
             "#EXT-X-ENDLIST",
         ).forEach { body -> assertThrows(body, IOException::class.java) { parse(body) } }

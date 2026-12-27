@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -104,7 +106,7 @@ private fun ModalLayer(
             Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
-                .padding(24.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Column(
@@ -133,14 +135,19 @@ private fun ModalLayer(
                         }
                     },
             ) {
-                Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 16.dp)) {
+                // The title and buttons alone can fill a short window with large text or an IME.
+                // Keep the explanation, input and actions reachable in the same scroll container.
+                Column(
+                    Modifier.verticalScroll(rememberScrollState())
+                        .padding(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 16.dp),
+                ) {
                     Text(title, Modifier.semantics { heading() }, style = Slate.type.headline)
-                    Column(Modifier.weight(1f, fill = false).padding(top = 12.dp), content = content)
-                    Row(
+                    Column(Modifier.padding(top = 12.dp), content = content)
+                    FlowRow(
                         Modifier.fillMaxWidth().padding(top = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        content = buttons,
-                    )
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) { buttons() }
                 }
             }
         }

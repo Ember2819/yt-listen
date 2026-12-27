@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +65,7 @@ import dev.ytlisten.ui.components.Chip
 import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.ErrorState
+import dev.ytlisten.ui.components.InlineError
 import dev.ytlisten.ui.components.LoadingIndicator
 import dev.ytlisten.ui.components.ScreenHeader
 import dev.ytlisten.ui.components.SectionHeader
@@ -83,7 +85,7 @@ private val sections = ServerSection.entries.map { it.label }
 @Composable
 fun ServerScreen() {
     val model = depsViewModel { deps, app -> ServerViewModel(deps, app) }
-    val status by model.status.collectAsStateWithLifecycle()
+    val status = model.status
     Column(Modifier.fillMaxSize()) {
         val connected = status as? ServerStatus.Connected
         ScreenHeader("Navidrome", large = true) {
@@ -95,7 +97,7 @@ fun ServerScreen() {
         when (status) {
             ServerStatus.Unknown -> SkeletonRows(SkeletonKind.Track, 6, Modifier.padding(top = 12.dp))
             ServerStatus.None -> Unit
-            is ServerStatus.Connected -> ServerLibrary(model)
+            is ServerStatus.Connected -> key(model.accountVersion) { ServerLibrary(model) }
         }
     }
 }
@@ -185,7 +187,7 @@ private fun AlbumsSection(model: ServerViewModel) {
     OnReselect(SERVER_TAB) { state.animateScrollToItem(0) }
     val bottom = LocalBottomInset.current
     val albums = (model.albums as? Load.Ready)?.value.orEmpty()
-    OnNearEnd(state, albums.size) { model.loadMoreAlbums() }
+    OnNearEnd(state, albums.size) { if (model.albumPageError == null) model.loadMoreAlbums() }
     LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(state), state, PaddingValues(bottom = bottom + 8.dp)) {
         item(key = "sort") {
             Row(
@@ -202,7 +204,12 @@ private fun AlbumsSection(model: ServerViewModel) {
             albumGrid(list) { nav.openServerItem(ServerItem(ServerItemKind.ALBUM, it.id)) }
             if (list.isNotEmpty() && !model.albumsEnded) {
                 item(key = "more") {
-                    Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) { LoadingIndicator(size = 28.dp) }
+                    val error = model.albumPageError
+                    if (error != null) {
+                        InlineError(error, model::loadMoreAlbums)
+                    } else {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.Center) { LoadingIndicator(size = 28.dp) }
+                    }
                 }
             }
         }
@@ -269,7 +276,7 @@ private fun SearchResults(model: ServerViewModel, onMenu: (VideoItem) -> Unit) {
     val player = LocalDeps.current.player
     val playing by remember(player) { playbackMarker(player.state) }.collectAsStateWithLifecycle(PlaybackMarker())
     ServerList {
-        loaded(model.results, SkeletonKind.Track, { model.onQueryChange(model.query) }) { results ->
+        loaded(model.results, SkeletonKind.Track, model::retrySearch) { results ->
             if (results.isEmpty) {
                 item(key = "none") { EmptyState(Illustration.Search, "Nothing found", "No songs, albums or artists on the server match that.") }
                 return@loaded

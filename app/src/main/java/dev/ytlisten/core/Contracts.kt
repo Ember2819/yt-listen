@@ -1,9 +1,13 @@
 package dev.ytlisten.core
 
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /** Online discovery. Implementations must never require API keys and must fall back across backends. */
 interface SearchRepository {
@@ -39,6 +43,10 @@ fun interface ChaptersRepository {
 /** Local library (Room-backed). Adding a video enqueues its audio download automatically. */
 interface LibraryRepository {
     fun tracks(sort: SortOrder = SortOrder.RECENTLY_ADDED): Flow<List<Track>>
+    /** Saved tracks matching [ids], in unspecified order. Missing IDs are omitted. */
+    fun tracksByIds(ids: Set<String>): Flow<List<Track>> =
+        if (ids.isEmpty()) flowOf(emptyList()) else tracks().map { rows -> rows.filter { it.id in ids } }
+
     fun track(id: String): Flow<Track?>
     fun channels(): Flow<List<SavedChannel>>
     fun playlists(): Flow<List<Playlist>>
@@ -48,6 +56,10 @@ interface LibraryRepository {
     fun recentSearches(): Flow<List<String>>
     /** Total bytes used by downloaded audio. */
     fun storageUsed(): Flow<Long>
+    /** Whether local audio matches the size recorded at completion. Call off the main thread. */
+    fun hasOfflineAudio(track: Track): Boolean = track.hasLocalAudioFile()
+    /** Refresh saved download records against local storage. */
+    suspend fun reconcileCompletedDownloads() = Unit
 
     suspend fun addVideo(video: VideoItem)
     suspend fun addVideos(videos: List<VideoItem>)
@@ -59,6 +71,8 @@ interface LibraryRepository {
     suspend fun setFavorite(id: String, favorite: Boolean)
     /** Sets a user-chosen display title for a track (blank is ignored). */
     suspend fun renameTrack(id: String, title: String)
+    /** Link an older unassigned song to the account the listener just confirmed. */
+    suspend fun linkServerTrack(id: String, server: NavidromeServer): Boolean
 
     suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean = false)
     suspend fun removeChannel(id: String)
@@ -69,22 +83,53 @@ interface LibraryRepository {
     suspend fun createPlaylist(name: String): Long
     /** Save the playlist and missing tracks together. Reuse an exact match of name and ordered membership. */
     suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long
+    /** Save the current order without scheduling downloads. Null if no eligible occurrences remain. */
+    suspend fun saveQueuePlaylist(name: String, entries: List<QueuePlaylistEntry>): Long? =
+        entries.playlistVideos().takeIf { it.isNotEmpty() }?.let { savePlaylist(name, it, download = false) }
+    /** Queue downloads for confirmed tracks that still belong to this playlist. Returns the number queued. */
+    suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int
     suspend fun deletePlaylist(id: Long)
     suspend fun renamePlaylist(id: Long, name: String)
-    /** Adds at [index] in the playlist's order, or at the end when null. */
+    /** Saved membership in playlist order, or null if the playlist no longer exists. */
+    suspend fun playlistTrackIds(id: Long): List<String>?
+    /** Adds at [index] in the playlist's order, or at the end when null. Does nothing if the playlist is missing. */
     suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int? = null)
     suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
 
     suspend fun addRecentSearch(query: String)
+    /** Removes the exact stored [query] returned by [recentSearches]. */
+    suspend fun removeRecentSearch(query: String)
     suspend fun clearRecentSearches()
 
     /** Portable metadata only. The caller owns both streams. */
     suspend fun exportLibrary(output: OutputStream)
-    suspend fun importLibrary(input: InputStream): LibraryImportResult
+    /** Only associate old server IDs with the account shown when the listener confirmed the import. */
+    suspend fun importLibrary(input: InputStream, legacyServer: NavidromeServer? = null): LibraryImportResult
 
-    /** Listening time and plays, recorded by the player from the day this was installed. */
-    fun listeningStats(): Flow<ListeningStats>
+    /** Listening time and plays since installation, with daily ranges ending on [today]. */
+    fun listeningStats(today: LocalDate): Flow<ListeningStats>
     suspend fun clearListeningStats()
+}
+
+internal fun Track.hasLocalAudioFile(): Boolean =
+    downloadState == DownloadState.DONE && hasLocalAudioFile(localPath, fileSizeBytes)
+
+internal fun hasLocalAudioFile(path: String?, expectedBytes: Long): Boolean {
+    val file = path?.let(::File) ?: return false
+    if (!file.isFile) return false
+    val actual = file.length()
+    // Older rows without a recorded size still require a nonempty file.
+    return actual > 0 && (expectedBytes <= 0 || actual == expectedBytes)
+}
+
+internal enum class OfflineDownloadStatus { AVAILABLE, IN_PROGRESS, MISSING }
+
+internal fun Track.offlineDownloadStatus(
+    hasOfflineAudio: (Track) -> Boolean = Track::hasLocalAudioFile,
+): OfflineDownloadStatus = when (downloadState) {
+    DownloadState.QUEUED, DownloadState.RESOLVING, DownloadState.DOWNLOADING -> OfflineDownloadStatus.IN_PROGRESS
+    DownloadState.FAILED, DownloadState.PAUSED, DownloadState.STREAMING -> OfflineDownloadStatus.MISSING
+    DownloadState.DONE -> if (hasOfflineAudio(this)) OfflineDownloadStatus.AVAILABLE else OfflineDownloadStatus.MISSING
 }
 
 /**
@@ -127,10 +172,15 @@ interface PlayerController {
     fun previous()
     fun seekTo(positionMs: Long)
     fun skipToQueueIndex(index: Int)
+    /** Inserts after the current item, or starts playback if the queue is empty at dispatch. */
     fun playNext(track: Track)
-    fun addToQueue(track: Track)
-    fun removeFromQueue(index: Int)
-    fun moveInQueue(from: Int, to: Int)
+    fun addToQueue(track: Track) = addToQueue(listOf(track))
+    /** Appends in list order, or starts playback if the queue is empty at dispatch. */
+    fun addToQueue(tracks: List<Track>)
+    fun removeFromQueue(index: Int, expected: PlayerState)
+    /** Removes the suffix after the current occurrence if the confirmed queue and index still match. */
+    fun clearUpNext(expected: PlayerState)
+    fun moveInQueue(from: Int, to: Int, expected: PlayerState)
     fun setShuffle(enabled: Boolean)
     fun setRepeat(mode: RepeatMode)
     fun setSpeed(speed: Float)
@@ -164,6 +214,8 @@ data class Settings(
     val wallpaperStyle: WallpaperStyle = WallpaperStyle.PHOTO,
     /** Opt in to extra player and navigation textures at the existing dither intensity. */
     val ditherAccents: Boolean = false,
+    /** Local playlist IDs, most recently pinned first. */
+    val pinnedPlaylistIds: List<Long> = emptyList(),
 )
 enum class WallpaperStyle(val label: String) {
     NONE("None"), PHOTO("Photo"), ECLIPSE("Eclipse"), DUNES("Dunes"), TIDE("Tide"), PRISM("Prism")
@@ -191,6 +243,8 @@ data class AppUpdate(
     val apkUrl: String,          // asset matching this device's ABI (or a universal APK)
     val apkSizeBytes: Long,
     val htmlUrl: String,
+    val apkAssetId: Long? = null,
+    val apkSha256: String? = null,
 )
 
 sealed interface UpdateState {

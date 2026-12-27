@@ -3,11 +3,9 @@ package dev.ytlisten
 import android.app.Application
 import android.util.Log
 import dev.ytlisten.core.AppContainer
-import dev.ytlisten.core.DownloadState
 import dev.ytlisten.data.Engine
 import dev.ytlisten.download.DownloadScheduler
 import dev.ytlisten.extract.NewPipeInit
-import dev.ytlisten.update.UpdateCheckWorker
 import dev.ytlisten.update.UpdateNotifications
 import dev.ytlisten.widget.ListenWidgets
 import kotlinx.coroutines.Dispatchers
@@ -36,39 +34,32 @@ class YtListenApp : Application() {
         }
 
         engine.scope.launch {
-            try {
-                engine.downloads.schedulePeriodicChannelRefresh()
-                // Re-enqueue downloads that were interrupted (process death, reboot) and have no active work.
-                // KEEP policy leaves already pending/running jobs untouched.
-                engine.db.tracks().pending().forEach { t ->
-                    if (!engine.downloads.isActive(t.id)) {
-                        engine.db.tracks().transition(
-                            t.id,
-                            listOf(DownloadState.RESOLVING.name, DownloadState.DOWNLOADING.name),
-                            DownloadState.QUEUED.name,
-                            null,
-                        )
-                        engine.downloads.enqueue(t.id)
-                    }
-                }
-            } catch (e: Throwable) {
-                Log.w(TAG, "Startup maintenance failed", e)
-            }
+            runCatching { engine.library.reconcileCompletedDownloads() }
+                .onFailure { Log.w(TAG, "Couldn't reconcile completed downloads", it) }
+        }
+
+        engine.scope.launch {
+            runCatching { engine.downloads.schedulePeriodicChannelRefresh() }
+                .onFailure { Log.w(TAG, "Couldn't schedule channel refresh", it) }
+            runCatching { engine.library.recoverPendingDownloads() }
+                .onFailure { Log.w(TAG, "Couldn't read pending downloads", it) }
         }
 
         // Daily update check while auto-check is on and a repo is configured (in Settings or the build default).
         engine.scope.launch {
+            runCatching { engine.updates.restoreInstallConfirmation() }
+                .onFailure { Log.w(TAG, "Couldn't restore the installer prompt", it) }
             runCatching { engine.updates.cleanUpOldDownloads() }
             engine.settings.settings
                 .map { it.autoCheckUpdates && (it.updateRepo?.let(engine.updates::parseRepo) ?: BuildConfig.DEFAULT_UPDATE_REPO.takeIf(String::isNotBlank)) != null }
                 .distinctUntilChanged()
-                .collect { enabled -> runCatching { UpdateCheckWorker.schedule(this@YtListenApp, enabled) } }
+                .collect { enabled -> runCatching { engine.updates.scheduleChecks(enabled) } }
         }
 
         // Apply a changed Wi-Fi-only setting to downloads that haven't started yet.
         engine.scope.launch {
             engine.settings.settings.map { it.downloadOnWifiOnly }.distinctUntilChanged().drop(1).collect {
-                runCatching { engine.downloads.refreshConstraints(engine.db.tracks().pending().map { t -> t.id }) }
+                runCatching { engine.downloads.refreshConstraints(engine.db.tracks().pendingIds()) }
             }
         }
     }

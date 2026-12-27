@@ -1,11 +1,13 @@
 package dev.ytlisten.ui.server
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ytlisten.core.AlbumSort
+import dev.ytlisten.core.NavidromeRepository
 import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.ServerAlbum
 import dev.ytlisten.core.ServerArtist
@@ -21,7 +23,9 @@ import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.common.attempt
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -68,14 +72,27 @@ fun UiDeps.serverStatus(scope: kotlinx.coroutines.CoroutineScope): StateFlow<Ser
         .distinctUntilChanged()
         .stateIn(scope, SharingStarted.WhileSubscribed(5000), ServerStatus.Unknown)
 
+/** Check the account at both ends of a request that uses the repository's current sign-in. */
+private suspend fun <T> NavidromeRepository.requestFor(account: NavidromeServer, block: suspend () -> T): Result<T>? {
+    if (server.first() != account) return null
+    val result = attempt(block)
+    val current = server.first()
+    currentCoroutineContext().ensureActive()
+    return result.takeIf { current == account }
+}
+
 enum class ServerSection(val label: String) {
     MIXES("Mixes"), ALBUMS("Albums"), ARTISTS("Artists"), PLAYLISTS("Playlists")
 }
 
 /** The server's library and a search over it. */
-class ServerViewModel(private val deps: UiDeps, private val app: AppViewModel) : ViewModel() {
+class ServerViewModel(deps: UiDeps, private val app: AppViewModel) : ViewModel() {
     private val navidrome = deps.navidrome
-    val status = app.serverStatus
+    var status by mutableStateOf<ServerStatus>(ServerStatus.Unknown)
+        private set
+    var accountVersion by mutableIntStateOf(0)
+        private set
+    private val account get() = (status as? ServerStatus.Connected)?.server
 
     var section by mutableStateOf(ServerSection.MIXES)
         private set
@@ -86,7 +103,9 @@ class ServerViewModel(private val deps: UiDeps, private val app: AppViewModel) :
         private set
     var albumsEnded by mutableStateOf(false)
         private set
-    private var loadingMore = false
+    var albumPageError by mutableStateOf<String?>(null)
+        private set
+    private var nextAlbumOffset = 0
     var artists by mutableStateOf<Load<List<ServerArtist>>>(Load.Loading)
         private set
     var playlists by mutableStateOf<Load<List<ServerPlaylist>>>(Load.Loading)
@@ -103,22 +122,27 @@ class ServerViewModel(private val deps: UiDeps, private val app: AppViewModel) :
     private var albumsJob: Job? = null
     private var artistsJob: Job? = null
     private var playlistsJob: Job? = null
-    private var shownFor: NavidromeServer? = null
+    private var shuffleJob: Job? = null
 
     init {
-        // Everything is reloaded for each server signed in to.
         viewModelScope.launch {
-            status.collect { s ->
-                val server = (s as? ServerStatus.Connected)?.server
-                if (server != null && server != shownFor) {
-                    shownFor = server
-                    // Whatever another server listed isn't here.
-                    artistsJob?.cancel()
-                    artists = Load.Loading
-                    playlistsJob?.cancel()
-                    playlists = Load.Loading
-                    refresh()
-                }
+            navidrome.server.distinctUntilChanged().collect { server ->
+                searchJob?.cancel()
+                albumsJob?.cancel()
+                artistsJob?.cancel()
+                playlistsJob?.cancel()
+                shuffleJob?.cancel()
+                albums = Load.Loading
+                albumsEnded = false
+                albumPageError = null
+                nextAlbumOffset = 0
+                artists = Load.Loading
+                playlists = Load.Loading
+                results = Load.Ready(ServerSearchResults())
+                shuffling = false
+                accountVersion++
+                status = if (server == null) ServerStatus.None else ServerStatus.Connected(server)
+                if (server != null) refresh()
             }
         }
     }
@@ -127,10 +151,11 @@ class ServerViewModel(private val deps: UiDeps, private val app: AppViewModel) :
         loadAlbums()
         if (section == ServerSection.ARTISTS) loadArtists()
         if (section == ServerSection.PLAYLISTS) loadPlaylists()
-        if (query.isNotBlank()) search(query)
+        if (searchJob?.isActive != true) search()
     }
 
     fun selectSection(value: ServerSection) {
+        if (section == value) return
         section = value
         if (value == ServerSection.ARTISTS && artists !is Load.Ready) loadArtists()
         // Re-read when opened so playlists just saved from a mix appear here too.
@@ -139,20 +164,26 @@ class ServerViewModel(private val deps: UiDeps, private val app: AppViewModel) :
 
     fun selectSort(value: AlbumSort) {
         if (value == sort && value != AlbumSort.RANDOM) return
+        if (value != sort) albumsJob?.cancel()
         sort = value
         loadAlbums()
     }
 
     fun loadAlbums() {
+        val server = account ?: return
+        if (albums is Load.Loading && albumsJob?.isActive == true) return
         albumsJob?.cancel()
+        val forSort = sort
         albums = Load.Loading
         albumsEnded = false
-        loadingMore = false
+        albumPageError = null
+        nextAlbumOffset = 0
         albumsJob = viewModelScope.launch {
-            attempt { navidrome.albums(sort, 0, PAGE) }.fold(
+            navidrome.requestFor(server) { navidrome.albums(forSort, 0, PAGE) }?.fold(
                 onSuccess = {
-                    albums = Load.Ready(it)
-                    albumsEnded = it.size < PAGE || sort == AlbumSort.RANDOM
+                    albums = Load.Ready(it.distinctBy { album -> album.id })
+                    nextAlbumOffset = it.size
+                    albumsEnded = it.size < PAGE || forSort == AlbumSort.RANDOM
                 },
                 onFailure = { albums = Load.Failed(serverError(it)) },
             )
@@ -160,60 +191,74 @@ class ServerViewModel(private val deps: UiDeps, private val app: AppViewModel) :
     }
 
     fun loadMoreAlbums() {
+        val server = account ?: return
         val current = (albums as? Load.Ready)?.value ?: return
-        if (albumsEnded || loadingMore) return
-        loadingMore = true
+        if (albumsEnded || albumsJob?.isActive == true) return
+        albumPageError = null
         val forSort = sort
+        val offset = nextAlbumOffset
         albumsJob = viewModelScope.launch {
-            attempt { navidrome.albums(forSort, current.size, PAGE) }.onSuccess { more ->
-                if (forSort == sort) {
-                    albums = Load.Ready((current + more).distinctBy { it.id })
-                    albumsEnded = more.size < PAGE
-                }
-            }.onFailure { app.message(serverError(it)) }
-            loadingMore = false
+            navidrome.requestFor(server) { navidrome.albums(forSort, offset, PAGE) }?.onSuccess { more ->
+                val combined = (current + more).distinctBy { it.id }
+                albums = Load.Ready(combined)
+                nextAlbumOffset = offset + more.size
+                albumsEnded = more.size < PAGE || combined.size == current.size
+            }?.onFailure { albumPageError = serverError(it) }
         }
     }
 
     fun loadArtists() {
-        artistsJob?.cancel()
+        val server = account ?: return
+        if (artistsJob?.isActive == true) return
         artists = Load.Loading
         artistsJob = viewModelScope.launch {
-            artists = attempt { navidrome.artists() }.fold({ Load.Ready(it) }, { Load.Failed(serverError(it)) })
+            val result = navidrome.requestFor(server) { navidrome.artists() } ?: return@launch
+            artists = result.fold({ Load.Ready(it) }, { Load.Failed(serverError(it)) })
         }
     }
 
     fun loadPlaylists() {
-        playlistsJob?.cancel()
+        val server = account ?: return
+        if (playlistsJob?.isActive == true) return
         playlists = Load.Loading
         playlistsJob = viewModelScope.launch {
-            playlists = attempt { navidrome.playlists() }.fold({ Load.Ready(it) }, { Load.Failed(serverError(it)) })
+            val result = navidrome.requestFor(server) { navidrome.playlists() } ?: return@launch
+            playlists = result.fold({ Load.Ready(it) }, { Load.Failed(serverError(it)) })
         }
     }
 
     fun onQueryChange(value: String) {
+        val previous = query.trim()
         query = value
-        search(value)
+        if (value.trim() != previous) search(debounce = true)
     }
 
-    private fun search(value: String) {
+    fun retrySearch() {
+        if (results is Load.Failed) search()
+    }
+
+    private fun search(debounce: Boolean = false) {
         searchJob?.cancel()
-        if (value.isBlank()) {
+        val value = query.trim()
+        if (value.isEmpty()) {
             results = Load.Ready(ServerSearchResults())
             return
         }
+        val server = account ?: return
         results = Load.Loading
         searchJob = viewModelScope.launch {
-            delay(300)
-            results = attempt { navidrome.search(value) }.fold({ Load.Ready(it) }, { Load.Failed(serverError(it)) })
+            if (debounce) delay(300)
+            val result = navidrome.requestFor(server) { navidrome.search(value) } ?: return@launch
+            results = result.fold({ Load.Ready(it) }, { Load.Failed(serverError(it)) })
         }
     }
 
     fun shuffleAll() {
+        val server = account ?: return
         if (shuffling) return
         shuffling = true
-        viewModelScope.launch {
-            attempt { navidrome.randomSongs() }.fold(
+        shuffleJob = viewModelScope.launch {
+            navidrome.requestFor(server) { navidrome.randomSongs() }?.fold(
                 onSuccess = { songs ->
                     if (songs.isEmpty()) app.message("The server has no songs yet") else app.play(songs.map { it.asStreamTrack() })
                 },
@@ -238,48 +283,67 @@ class ServerItemViewModel(private val item: ServerItem, deps: UiDeps, private va
         private set
     var savedName by mutableStateOf<String?>(null)
         private set
-    private var previewServer: NavidromeServer? = null
+    var accountUnavailable by mutableStateOf(false)
+        private set
+    private val openedFor = (app.serverStatus.value as? ServerStatus.Connected)?.server
+    private var activeServer: NavidromeServer? = null
     private var loadJob: Job? = null
+    private var saveJob: Job? = null
 
     init {
-        load()
+        viewModelScope.launch {
+            navidrome.server.distinctUntilChanged().collect { server ->
+                val original = activeServer ?: openedFor
+                if (server == null || (original != null && original != server)) {
+                    // Item IDs only make sense on the account this destination opened from.
+                    accountUnavailable = true
+                    loadJob?.cancel()
+                    saveJob?.cancel()
+                    saving = false
+                    savedName = null
+                    state = Load.Failed("Open this item again from your current server library.")
+                } else if (!accountUnavailable) {
+                    activeServer = server
+                    load()
+                }
+            }
+        }
     }
 
     fun load() {
-        if (saving) return
-        loadJob?.cancel()
+        val server = activeServer ?: return
+        if (accountUnavailable || saving || loadJob?.isActive == true) return
         savedName = null
         state = Load.Loading
         loadJob = viewModelScope.launch {
-            state = attempt {
+            val result = navidrome.requestFor(server) {
                 when (item.kind) {
                     ServerItemKind.ALBUM -> navidrome.album(item.id)
                     ServerItemKind.ARTIST -> navidrome.artist(item.id)
                     ServerItemKind.PLAYLIST -> navidrome.playlist(item.id)
                     ServerItemKind.MIX -> {
                         val kind = requireNotNull(mix)
-                        val server = navidrome.server.first() ?: error("Sign in to your server again.")
                         val songs = navidrome.mix(kind, server)
-                        previewServer = server
                         ServerCollection(kind.title, kind.description, null, songs)
                     }
                 }
-            }.fold({ Load.Ready(it) }, { Load.Failed(serverError(it)) })
+            } ?: return@launch
+            state = result.fold({ Load.Ready(it) }, { Load.Failed(serverError(it)) })
         }
     }
 
     fun save(name: String) {
-        val server = previewServer ?: return
+        val server = activeServer ?: return
         val songs = (state as? Load.Ready)?.value?.songs ?: return
-        if (saving || savedName != null || songs.isEmpty()) return
+        if (mix == null || accountUnavailable || saving || savedName != null || songs.isEmpty()) return
         saving = true
-        viewModelScope.launch {
-            attempt { navidrome.saveMix(server, name, songs.map { it.id }) }
-                .onSuccess {
+        saveJob = viewModelScope.launch {
+            navidrome.requestFor(server) { navidrome.saveMix(server, name, songs.map { it.id }) }
+                ?.onSuccess {
                     savedName = name
                     app.message("Saved “$name” to Navidrome")
                 }
-                .onFailure { app.message(serverError(it)) }
+                ?.onFailure { app.message(serverError(it)) }
             saving = false
         }
     }

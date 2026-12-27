@@ -17,6 +17,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.Track
 import kotlinx.coroutines.flow.Flow
 
@@ -43,6 +44,10 @@ data class TrackEntity(
     val favorite: Boolean,
     val sourceUsed: String?,
     val mimeType: String?,
+    /** Account identity for pre-1.11 Navidrome IDs. New IDs already contain it. */
+    val legacyServerOrigin: String? = null,
+    /** Identifies a repeat import across renames. This never grants access to a server. */
+    val legacyMatchKey: String? = null,
 ) {
     fun toTrack(): Track = Track(
         id = id,
@@ -50,7 +55,7 @@ data class TrackEntity(
         channelName = channelName,
         channelId = channelId,
         durationSec = durationSec,
-        thumbnailUrl = localThumbPath?.let { "file://$it" } ?: thumbnailUrl,
+        thumbnailUrl = localThumbPath?.let { "file://$it" } ?: thumbnailUrl?.takeUnless { NavidromeId.isSong(id) },
         addedAt = addedAt,
         downloadState = runCatching { DownloadState.valueOf(downloadState) }.getOrDefault(DownloadState.QUEUED),
         progress = progress,
@@ -62,6 +67,7 @@ data class TrackEntity(
         lastPositionMs = lastPositionMs,
         favorite = favorite,
         sourceUsed = sourceUsed,
+        needsServerLink = legacyServerOrigin == null && NavidromeId.isLegacy(id),
     )
 }
 
@@ -145,9 +151,21 @@ interface ListenDao {
 }
 
 data class SearchableTrack(val id: String, val title: String, val channelName: String)
+data class RetryableDownload(val id: String, val downloadState: String)
+data class CompletedDownload(val id: String, val localPath: String?, val fileSizeBytes: Long)
+data class PlaylistDownloadCandidate(val id: String, val downloadState: String, val localPath: String?, val fileSizeBytes: Long)
 
 @Dao
 interface TrackDao {
+    @Query("SELECT id FROM tracks WHERE id GLOB 'nd.*' AND instr(id, '~') = 0 AND legacyServerOrigin = :origin")
+    suspend fun legacyServerSongIds(origin: String): List<String>
+
+    @Query("SELECT legacyServerOrigin FROM tracks WHERE id = :id")
+    suspend fun legacyServerOrigin(id: String): String?
+
+    @Query("UPDATE tracks SET legacyServerOrigin = :origin WHERE id = :id AND legacyServerOrigin IS NULL")
+    suspend fun linkServerTrack(id: String, origin: String): Int
+
     @Query("SELECT id, title, channelName FROM tracks ORDER BY lastPlayedAt DESC, addedAt DESC")
     suspend fun searchable(): List<SearchableTrack>
 
@@ -172,8 +190,19 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :id")
     fun observe(id: String): Flow<TrackEntity?>
 
+    @Query("SELECT * FROM tracks WHERE id IN (:ids)")
+    fun observeByIds(ids: List<String>): Flow<List<TrackEntity>>
+
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun get(id: String): TrackEntity?
+
+    @Query(
+        """SELECT tracks.id, downloadState, localPath, fileSizeBytes
+           FROM playlist_tracks JOIN tracks ON tracks.id = playlist_tracks.trackId
+           WHERE playlist_tracks.playlistId = :playlistId AND downloadState IN ('STREAMING','PAUSED','FAILED','DONE')
+           ORDER BY playlist_tracks.position""",
+    )
+    suspend fun playlistDownloadCandidates(playlistId: Long): List<PlaylistDownloadCandidate>
 
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     suspend fun getAll(ids: List<String>): List<TrackEntity>
@@ -190,8 +219,20 @@ interface TrackDao {
     @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM tracks WHERE downloadState = 'DONE'")
     fun storageUsed(): Flow<Long>
 
-    @Query("SELECT * FROM tracks WHERE downloadState IN ('QUEUED','RESOLVING','DOWNLOADING')")
-    suspend fun pending(): List<TrackEntity>
+    @Query("SELECT id, localPath, fileSizeBytes FROM tracks WHERE downloadState = 'DONE'")
+    suspend fun completedDownloads(): List<CompletedDownload>
+
+    @Query("SELECT id FROM tracks WHERE downloadState IN ('QUEUED','RESOLVING','DOWNLOADING')")
+    suspend fun pendingIds(): List<String>
+
+    @Query("SELECT id, downloadState FROM tracks WHERE id IN (:ids) AND downloadState IN ('STREAMING','PAUSED','FAILED')")
+    suspend fun retryableDownloads(ids: List<String>): List<RetryableDownload>
+
+    @Query("UPDATE tracks SET downloadState = 'QUEUED', progress = 0, errorMessage = NULL WHERE id IN (:ids) AND downloadState IN ('STREAMING','PAUSED','FAILED')")
+    suspend fun queueDownloads(ids: List<String>)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = :id AND downloadState = 'QUEUED' AND errorMessage IS NULL)")
+    suspend fun awaitingSubmission(id: String): Boolean
 
     @Query("SELECT id FROM tracks")
     suspend fun allIds(): List<String>
@@ -224,6 +265,13 @@ interface TrackDao {
     @Query("UPDATE tracks SET downloadState = 'PAUSED', progress = 0, localPath = NULL, fileSizeBytes = 0, errorMessage = NULL WHERE id = :id")
     suspend fun clearLocal(id: String)
 
+    @Query(
+        """UPDATE tracks SET downloadState = 'STREAMING', progress = 0, localPath = NULL,
+           fileSizeBytes = 0, errorMessage = NULL, mimeType = NULL, sourceUsed = NULL
+           WHERE id = :id AND downloadState = 'DONE' AND localPath IS :path AND fileSizeBytes = :bytes""",
+    )
+    suspend fun invalidateCompletedDownload(id: String, path: String?, bytes: Long)
+
     @Query("UPDATE tracks SET downloadState = :state, progress = :progress, errorMessage = :error WHERE id = :id")
     suspend fun setState(id: String, state: String, progress: Float, error: String?)
 
@@ -231,14 +279,21 @@ interface TrackDao {
     @Query("UPDATE tracks SET downloadState = :state, errorMessage = :error WHERE id = :id AND downloadState IN (:from)")
     suspend fun transition(id: String, from: List<String>, state: String, error: String?): Int
 
+    @Query(
+        """UPDATE tracks SET downloadState = 'FAILED', errorMessage = :error
+           WHERE id = :id AND downloadState = 'QUEUED' AND errorMessage IS NULL""",
+    )
+    suspend fun failQueuedSubmission(id: String, error: String)
+
     @Query("UPDATE tracks SET progress = :progress, downloadState = 'DOWNLOADING' WHERE id = :id AND downloadState IN ('RESOLVING','DOWNLOADING')")
     suspend fun setProgress(id: String, progress: Float): Int
 
     @Query(
         """UPDATE tracks SET downloadState = 'DONE', progress = 1, localPath = :path, fileSizeBytes = :size,
-           errorMessage = NULL, sourceUsed = :source, mimeType = :mime WHERE id = :id""",
+           errorMessage = NULL, sourceUsed = :source, mimeType = :mime
+           WHERE id = :id AND downloadState = 'DOWNLOADING'""",
     )
-    suspend fun markDone(id: String, path: String, size: Long, source: String, mime: String?)
+    suspend fun markDone(id: String, path: String, size: Long, source: String, mime: String?): Int
 
     @Query("UPDATE tracks SET progress = 0 WHERE id = :id AND downloadState != 'DONE'")
     suspend fun resetProgress(id: String)
@@ -259,7 +314,7 @@ interface TrackDao {
     @Query("UPDATE tracks SET localThumbPath = :path WHERE id = :id")
     suspend fun setLocalThumb(id: String, path: String?)
 
-    @Query("UPDATE tracks SET lastPositionMs = :pos WHERE id = :id")
+    @Query("UPDATE tracks SET lastPositionMs = :pos WHERE id = :id AND lastPositionMs != :pos")
     suspend fun setPosition(id: String, pos: Long)
 
     @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = :at WHERE id = :id")
@@ -282,9 +337,6 @@ interface ChannelDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(channels: List<ChannelEntity>): List<Long>
-
-    @Upsert
-    suspend fun upsert(channel: ChannelEntity)
 
     @Query("DELETE FROM channels WHERE id = :id")
     suspend fun delete(id: String)
@@ -363,6 +415,9 @@ interface RecentSearchDao {
 
     @Query("DELETE FROM recent_searches WHERE `query` NOT IN (SELECT `query` FROM recent_searches ORDER BY at DESC LIMIT 50)")
     suspend fun trim()
+
+    @Query("DELETE FROM recent_searches WHERE `query` = :query")
+    suspend fun delete(query: String)
 
     @Query("DELETE FROM recent_searches")
     suspend fun clear()

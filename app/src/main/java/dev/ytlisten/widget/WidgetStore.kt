@@ -14,14 +14,15 @@ internal class WidgetStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val artFile by lazy { File(File(context.noBackupFilesDir, "widget"), "art.png") }
 
-    /** What was last written, so a playing track's position ticks don't each rewrite the file. */
-    @Volatile private var saved: WidgetState? = null
+    /** The last persisted state, also available to the player without reading preferences on its thread. */
+    @Volatile var saved: WidgetState = load()
+        private set
 
     /**
      * The saved state, always stopped (nothing plays after a restart until asked to). Its position is -1 when
      * none was saved: the process ended while the track played.
      */
-    fun load(): WidgetState {
+    private fun load(): WidgetState {
         val id = prefs.getString(K_ID, null) ?: return WidgetState.EMPTY
         val duration = prefs.getLong(K_DURATION, 0L)
         return WidgetState(
@@ -49,13 +50,11 @@ internal class WidgetStore(context: Context) {
     }
 
     /** The saved track's duration, if the saved state is [mediaId]'s and has one. */
-    fun durationOf(mediaId: String): Long? =
-        prefs.getLong(K_DURATION, 0L).takeIf { it > 0L && prefs.getString(K_ID, null) == mediaId }
+    fun durationOf(mediaId: String): Long? = saved.takeIf { it.track?.mediaId == mediaId }?.progress?.durationMs
 
     fun save(state: WidgetState) {
         val stored = storedForm(state)
         if (stored == saved) return
-        saved = stored
         val t = stored.track
         prefs.edit {
             if (t == null) {
@@ -78,17 +77,18 @@ internal class WidgetStore(context: Context) {
             putInt(K_FAVORITE, when (stored.favorite) { true -> 1; false -> 0; null -> FAVORITE_UNKNOWN })
             remove(K_PLAYING_OLD)
         }
+        saved = stored
     }
 
     /** The saved artwork, if it was saved for [key] in the current format. */
-    fun loadArt(key: String): WidgetArtwork? {
+    @Synchronized fun loadArt(key: String): WidgetArtwork? {
         if (prefs.getString(K_ART_KEY, null) != artKey(key) || !artFile.exists()) return null
         val bitmap = runCatching { BitmapFactory.decodeFile(artFile.path) }.getOrNull() ?: return null
         val hue = if (prefs.contains(K_ART_HUE)) prefs.getInt(K_ART_HUE, 0) else null
         return WidgetArtwork(key, bitmap, hue)
     }
 
-    fun saveArt(art: WidgetArtwork) {
+    @Synchronized fun saveArt(art: WidgetArtwork) {
         try {
             // Forget the old key first, so a half-written file is never taken for the old track's art.
             prefs.edit { remove(K_ART_KEY) }
@@ -140,9 +140,11 @@ internal class WidgetStore(context: Context) {
         fun storedForm(state: WidgetState): WidgetState {
             val p = state.progress
             return state.copy(
+                track = state.track?.let { it.copy(artworkUri = it.storedArtworkUri, localArtwork = null) },
                 playing = false,
                 sounding = false,
                 progress = p?.copy(positionMs = if (p.advancing) -1L else p.positionMs, sampledAt = 0L, advancing = false, speed = 1f),
+                upNextId = null,
             )
         }
     }

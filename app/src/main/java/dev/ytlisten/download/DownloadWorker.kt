@@ -5,9 +5,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -15,6 +17,7 @@ import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.NavidromeId
+import dev.ytlisten.core.hasLocalAudioFile
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.AllSourcesFailedException
@@ -24,6 +27,7 @@ import dev.ytlisten.extract.ResolvedStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -31,6 +35,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Downloads one track's audio: resolve through the extractor chain → ranged download → atomic rename → thumbnail.
@@ -41,12 +46,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val engine = Engine.get(context)
     private val dao get() = engine.db.tracks()
     private val videoId: String? = params.inputData.getString(KEY_VIDEO_ID)
+    private val notificationId = nextNotificationId.getAndIncrement()
 
     override suspend fun doWork(): Result {
         val id = videoId ?: return Result.failure()
+        return workers.withTrack(id) { download(id) }
+    }
+
+    private suspend fun download(id: String): Result {
         val track = dao.get(id) ?: return Result.success() // removed meanwhile
         if (track.downloadState == DownloadState.PAUSED.name) return Result.success() // cancelled by user
-        if (track.downloadState == DownloadState.DONE.name && track.localPath != null && withContext(Dispatchers.IO) { File(track.localPath).exists() }) {
+        if (track.downloadState == DownloadState.DONE.name && withContext(Dispatchers.IO) { track.toTrack().hasLocalAudioFile() }) {
             return Result.success()
         }
         val active = listOf(DownloadState.QUEUED.name, DownloadState.RESOLVING.name, DownloadState.DOWNLOADING.name, DownloadState.FAILED.name, DownloadState.DONE.name)
@@ -88,22 +98,33 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val failures = ArrayList<Pair<String, Throwable>>()
         var progressTitle = track.title
 
-        // Thumbnail in parallel with nothing blocking on it (best-effort).
-        val thumbJob = engine.scope.launchThumb(id, track.thumbnailUrl)
+        val session = if (NavidromeId.isSong(id)) ServerDownloadSession(engine.navidromeStore.sessions) else null
+        val legacyOrigin = if (session != null) {
+            val account = engine.navidromeStore.forSong(id)
+            session.checkCurrent()
+            checkNotNull(account) { "Connect to the original server account and retry." }
+            account.requireSong(id)
+            account.origin.takeIf { NavidromeId.origin(id) == null }
+        } else null
+        // Only the resolver has the current sign-in's artwork URL for a server song.
+        var thumbJob = if (session == null) engine.scope.launchThumb(id, track.thumbnailUrl) else null
 
         for (round in 0 until MAX_RESOLVE_ROUNDS) {
-            dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.DOWNLOADING.name, DownloadState.RESOLVING.name), DownloadState.RESOLVING.name, null)
+            if (dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.DOWNLOADING.name, DownloadState.RESOLVING.name), DownloadState.RESOLVING.name, null) == 0) return
             val stream: ResolvedStream = try {
-                engine.resolver.resolve(id, exclude = excluded, useCache = excluded.isEmpty())
+                val resolve = suspend { engine.resolver.resolve(id, exclude = excluded, useCache = excluded.isEmpty()) }
+                if (session != null) session.whileCurrent(block = resolve) else resolve()
             } catch (e: AllSourcesFailedException) {
                 failures += e.failures
                 return finishWithFallback(track, settings.enableYtDlpFallback, failures)
             }
+            session?.checkCurrent()
+            if (session != null && thumbJob == null) thumbJob = engine.scope.launchThumb(id, stream.thumbnailUrl, session)
             dao.backfill(id, stream.title, stream.channelName, stream.channelId, stream.durationSec)
             stream.title?.let { progressTitle = it }
             try {
-                downloadStream(id, progressTitle, stream)
-                thumbJob.join()
+                downloadStream(id, progressTitle, stream, legacyOrigin, session)
+                thumbJob?.join()
                 return
             } catch (e: StreamRejectedException) {
                 Log.w(TAG, "$id: ${stream.source} URL rejected (${e.code}); trying next backend")
@@ -125,22 +146,21 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             throw Chain.failed("download", failures.distinctBy { it.first })
         }
         try {
-            dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.RESOLVING.name), DownloadState.DOWNLOADING.name, null)
+            if (dao.transition(id, listOf(DownloadState.RESOLVING.name, DownloadState.DOWNLOADING.name), DownloadState.DOWNLOADING.name, null) == 0) return
             val quality = engine.settings.settings.first().audioQuality
             var lastWrite = 0L
-            val file = engine.ytDlp.download(id, quality, engine.storage.audioDir) { p ->
-                val now = System.currentTimeMillis()
-                if (now - lastWrite > PROGRESS_INTERVAL_MS) {
-                    lastWrite = now
-                    engine.scope.launchIO { dao.setProgress(id, p) }
+            val file = coroutineScope {
+                engine.ytDlp.download(id, quality, engine.storage.audioDir) { p ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastWrite > PROGRESS_INTERVAL_MS) {
+                        lastWrite = now
+                        launchIO { dao.setProgress(id, p) }
+                    }
                 }
             }
             val ext = file.extension.ifEmpty { "m4a" }
-            val dest = engine.storage.audioFile(id, ext)
-            withContext(Dispatchers.IO) {
-                if (!file.renameTo(dest)) { file.copyTo(dest, overwrite = true); file.delete() }
-            }
-            dao.markDone(id, dest.absolutePath, dest.length(), engine.ytDlp.name, if (ext == "webm") "audio/webm" else "audio/mp4")
+            val mime = if (ext == "webm") "audio/webm" else "audio/mp4"
+            if (!finishDownload(id, file, ext, engine.ytDlp.name, mime)) return
             Thumbnails.cache(engine.storage, id, track.thumbnailUrl)?.let { dao.setLocalThumb(id, it.absolutePath) }
         } catch (e: CancellationException) {
             throw e
@@ -149,14 +169,21 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private suspend fun downloadStream(id: String, title: String, stream: ResolvedStream) {
+    private suspend fun downloadStream(
+        id: String,
+        title: String,
+        stream: ResolvedStream,
+        legacyOrigin: String?,
+        session: ServerDownloadSession?,
+    ) {
         val storage = engine.storage
         val part = storage.partFile(id)
         val meta = storage.partMetaFile(id)
-        dao.transition(id, listOf(DownloadState.RESOLVING.name), DownloadState.DOWNLOADING.name, null)
+        if (dao.transition(id, listOf(DownloadState.RESOLVING.name), DownloadState.DOWNLOADING.name, null) == 0) return
         var lastDb = 0L
         var lastNotif = 0L
         val onProgress: suspend (Float) -> Unit = { p ->
+            session?.checkCurrent()
             val now = System.currentTimeMillis()
             if (now - lastDb >= PROGRESS_INTERVAL_MS) {
                 lastDb = now
@@ -167,29 +194,53 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 foreground(title, p, indeterminate = false)
             }
         }
-        val size = if (stream.isHls) HlsDownloader().download(stream, part, onProgress)
-        else ChunkedDownloader().download(stream, part, meta, onProgress)
+        val size = if (stream.isHls) HlsDownloader().download(stream, part, meta, onProgress)
+        else ChunkedDownloader().download(stream, part, meta, legacyOrigin, session, onProgress)
         if (size <= 0) throw IOException("Downloaded file is empty")
-        val dest = storage.audioFile(id, stream.ext)
-        withContext(Dispatchers.IO) {
-            // Remove any older copy in another format, then atomically move the part into place.
-            storage.audioDir.listFiles { f -> f.name.startsWith("$id.") && f != part && f != meta && f.name != dest.name }
-                ?.forEach { it.delete() }
-            if (!part.renameTo(dest)) throw IOException("Couldn't move finished download into place")
-            meta.delete()
-        }
-        // If the user cancelled at the very last moment, respect it.
-        val current = dao.get(id)
-        if (current == null || current.downloadState == DownloadState.PAUSED.name) {
-            withContext(Dispatchers.IO) { dest.delete() }
-            return
-        }
-        dao.markDone(id, dest.absolutePath, dest.length(), stream.source, stream.mimeType)
+        if (!finishDownload(id, part, stream.ext, stream.source, stream.mimeType, session)) return
         if (stream.chapters.isNotEmpty()) engine.chapters.save(id, stream.chapters)
     }
 
-    private fun kotlinx.coroutines.CoroutineScope.launchThumb(id: String, url: String?) = launchIO {
-        Thumbnails.cache(engine.storage, id, url)?.let { dao.setLocalThumb(id, it.absolutePath) }
+    /** Serialize the final rename with pause, removal and clear. Both downloaders write in the destination directory. */
+    private suspend fun finishDownload(
+        id: String,
+        file: File,
+        ext: String,
+        source: String,
+        mime: String,
+        session: ServerDownloadSession? = null,
+    ): Boolean {
+        val storage = engine.storage
+        val dest = storage.audioFile(id, ext)
+        return withContext(Dispatchers.IO + NonCancellable) {
+            val commit = suspend {
+                engine.db.withTransaction {
+                    val size = file.length()
+                    if (dao.markDone(id, dest.absolutePath, size, source, mime) == 0) return@withTransaction false
+                    // A failed move rolls back the state change. No observer sees DONE before the file exists.
+                    if (size == 0L || !file.renameTo(dest)) throw IOException("Couldn't move finished download into place")
+                    true
+                }
+            }
+            val saved = if (session == null) commit() else session.commitIfCurrent(commit)
+            if (saved) {
+                storage.removeAudioFiles(id, keep = dest)
+            } else {
+                file.delete()
+            }
+            saved
+        }
+    }
+
+    private fun kotlinx.coroutines.CoroutineScope.launchThumb(
+        id: String,
+        url: String?,
+        session: ServerDownloadSession? = null,
+    ) = launchIO {
+        Thumbnails.cache(engine.storage, id, url, session)?.let {
+            session?.checkCurrent()
+            dao.setLocalThumb(id, it.absolutePath)
+        }
     }
 
     private fun kotlinx.coroutines.CoroutineScope.launchIO(block: suspend () -> Unit) =
@@ -215,11 +266,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun foregroundInfo(title: String, progress: Float, indeterminate: Boolean): ForegroundInfo {
         val id = videoId ?: ""
         val notification = buildNotification(applicationContext, id, title, progress, indeterminate)
-        val notifId = NOTIFICATION_BASE + (id.hashCode() and 0xffff)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(notifId, notification)
+            ForegroundInfo(notificationId, notification)
         }
     }
 
@@ -230,11 +280,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         private const val MAX_RESOLVE_ROUNDS = 4
         /** Each write re-runs every query on the tracks table, up to [MAX_PARALLEL] times over; the UI animates between them. */
         private const val PROGRESS_INTERVAL_MS = 1_000L
-        private const val NOTIFICATION_BASE = 0x4000
         private const val MAX_PARALLEL = 3
+
+        // Start above the updater's notification ID (0x5550).
+        private val nextNotificationId = AtomicInteger(0x6000)
 
         /** Process-wide cap on parallel downloads. Waiting workers stay QUEUED. */
         private val limiter = Semaphore(MAX_PARALLEL)
+        private val workers = TrackDownloadLock()
 
         fun buildNotification(context: Context, videoId: String, title: String, progress: Float, indeterminate: Boolean): Notification {
             val open = PendingIntent.getActivity(
@@ -242,8 +295,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val cancel = PendingIntent.getBroadcast(
-                context, videoId.hashCode(),
+                context, 0,
                 Intent(context, DownloadActionReceiver::class.java).setAction(DownloadActionReceiver.ACTION_CANCEL)
+                    .setData(Uri.fromParts("ytlisten-download", videoId, null))
                     .putExtra(DownloadActionReceiver.EXTRA_VIDEO_ID, videoId),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )

@@ -123,20 +123,17 @@ fun shareTracks(context: Context, all: List<Track>) {
 }
 
 /**
- * Sends a downloaded track's audio to another app. The file is copied under its title first, so the
- * receiver sees "Title.m4a" rather than the video id. Returns false when there is no audio on the device.
+ * Sends a downloaded track's audio to another app. FileProvider presents the track title to the receiver.
+ * Returns false when there is no audio on the device.
  */
 suspend fun shareAudioFile(context: Context, track: Track): Boolean {
-    val source = track.localPath?.let(::File)?.takeIf { it.isFile } ?: return false
+    val source = track.localPath?.let(::File) ?: return false
     val ext = source.extension.ifEmpty { "m4a" }
     val shared = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, SHARED_DIR)
-        dir.deleteRecursively() // only ever keep the file being shared
-        dir.mkdirs()
-        val safe = track.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex("\\s+"), " ").trim().take(80)
-        source.copyTo(File(dir, "${safe.ifEmpty { track.id }}.$ext"), overwrite = true)
-    }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", shared)
+        copyForSharing(source, File(context.cacheDir, SHARED_DIR), track.fileSizeBytes)
+    } ?: return false
+    val safe = track.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex("\\s+"), " ").trim().take(80)
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", shared, "${safe.ifEmpty { track.id }}.$ext")
     val send = Intent(Intent.ACTION_SEND).apply {
         type = audioMimeType(ext)
         putExtra(Intent.EXTRA_STREAM, uri)
@@ -149,6 +146,28 @@ suspend fun shareAudioFile(context: Context, track: Track): Boolean {
 }
 
 private const val SHARED_DIR = "shared"
+
+/** A receiver may still be opening the previous URI when the listener shares another track. */
+internal fun copyForSharing(source: File, dir: File, recordedBytes: Long = 0): File? {
+    if (!source.isFile) return null
+    val expected = source.length()
+    if (expected <= 0 || (recordedBytes > 0 && expected != recordedBytes)) return null
+    dir.mkdirs()
+    val staleBefore = System.currentTimeMillis() - 60 * 60_000L
+    dir.listFiles()?.filter { it.lastModified() < staleBefore }?.forEach { it.delete() }
+    val copy = File.createTempFile("track-", ".${source.extension.ifEmpty { "m4a" }}", dir)
+    try {
+        val copied = source.inputStream().use { input -> copy.outputStream().use { output -> input.copyTo(output) } }
+        if (copied != expected) {
+            copy.delete()
+            return null
+        }
+        return copy
+    } catch (e: Exception) {
+        copy.delete()
+        throw e
+    }
+}
 
 private fun audioMimeType(ext: String) = when (ext.lowercase()) {
     "m4a", "mp4", "aac" -> "audio/mp4"

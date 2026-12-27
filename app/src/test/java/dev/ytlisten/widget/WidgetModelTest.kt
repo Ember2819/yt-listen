@@ -1,6 +1,13 @@
 package dev.ytlisten.widget
 
 import androidx.media3.common.Player
+import dev.ytlisten.core.RepeatMode
+import dev.ytlisten.data.PlaybackSnapshot
+import dev.ytlisten.data.QueuedStream
+import dev.ytlisten.data.TrackEntity
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +15,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class WidgetModelTest {
 
@@ -72,6 +80,26 @@ class WidgetModelTest {
         assertNotEquals(a, b.copy(playing = false))
     }
 
+    @Test fun libraryRenamesShowOnTheCurrentAndNextTrack() {
+        val queued = playing.copy(upNextId = "next")
+        val shown = queued.withLibrary(
+            WidgetLibraryMark("abc", "Renamed song", false),
+            WidgetLibraryMark("next", "Renamed next song", null),
+        )
+        assertEquals("Renamed song", shown.track!!.title)
+        assertEquals("Renamed next song", shown.upNext)
+        assertEquals(false, shown.favorite)
+    }
+
+    @Test fun libraryRemovalClearsTheHeartAndKeepsTheQueueMetadata() {
+        val queued = playing.copy(upNextId = "next")
+        val shown = queued.withLibrary(WidgetLibraryMark("abc", null, null), WidgetLibraryMark("old", "Old next", true))
+        assertEquals(queued.track, shown.track)
+        assertEquals(queued.upNext, shown.upNext)
+        assertNull(shown.favorite)
+        assertEquals(queued, queued.withLibrary(WidgetLibraryMark("old", "Old title", false), null))
+    }
+
     @Test fun serverCoverAddressesAreNeverPersisted() {
         val t = WidgetTrack("nd.123", "Song", "Artist", "https://example.org/cover?t=secret")
         assertNull(t.storedArtworkUri)
@@ -85,6 +113,50 @@ class WidgetModelTest {
         assertNotEquals(t.artKey, t.copy(artworkUri = "content://dev.ytlisten.artwork/abc").artKey)
         assertNotEquals(t.artKey, t.copy(mediaId = "abd").artKey)
         assertNotEquals(t.artKey, t.copy(artworkUri = null).artKey)
+    }
+
+    @Test fun aDownloadedCoverChangesThePausedTracksArtworkKey() = runBlocking {
+        val signed = "https://music.example.org/rest/getCoverArt?t=secret"
+        val row = entity("nd.song", "Song").copy(thumbnailUrl = signed)
+        val downloaded = row.copy(localThumbPath = "/thumbs/nd.song.jpg")
+        val cover = File("/thumbs/nd.song.sq.jpg")
+        var lookups = 0
+        val marks = flowOf(row, row.copy(progress = 0.5f), downloaded, downloaded.copy(lastPositionMs = 60_000L))
+            .widgetLibraryMarks(row.id, includeArtwork = true) {
+                lookups++
+                cover
+            }.toList()
+
+        assertEquals(1, lookups)
+        assertEquals(2, marks.size)
+        val paused = WidgetState(WidgetTrack(row.id, row.title, row.channelName, signed), playing = false)
+        val before = paused.withLibrary(marks.first(), null).track!!
+        val after = paused.withLibrary(marks.last(), null).track!!
+        assertNull(before.localArtwork)
+        assertEquals(cover, after.localArtwork)
+        assertNotEquals(before.artKey, after.artKey)
+        assertFalse(after.artKey.contains("secret"))
+        val stored = WidgetStore.storedForm(paused.withLibrary(marks.last(), null))
+        assertNull(stored.track?.artworkUri)
+        assertNull(stored.track?.localArtwork)
+    }
+
+    @Test fun anUpNextDownloadDoesNotChangeItsLibraryMark() = runBlocking {
+        val row = entity("next", "Next song")
+        val downloaded = row.copy(localThumbPath = "/thumbs/next.jpg")
+        val marks = flowOf(row, downloaded, downloaded.copy(title = "Renamed next song"))
+            .widgetLibraryMarks(row.id, includeArtwork = false) { error("Up next has no artwork") }.toList()
+
+        assertEquals(listOf("Next song", "Renamed next song"), marks.map { it.title })
+        assertTrue(marks.all { it.localArtwork == null })
+    }
+
+    @Test fun aMissingCachedCoverLeavesTheCurrentLibraryMarkUnchanged() = runBlocking {
+        val row = entity("abc", "Song")
+        val marks = flowOf(row, row.copy(localThumbPath = "/thumbs/missing.jpg"))
+            .widgetLibraryMarks(row.id, includeArtwork = true) { null }.toList()
+
+        assertEquals(listOf(WidgetLibraryMark(row.id, row.title, row.favorite)), marks)
     }
 
     // ---- artwork cropping ----
@@ -160,6 +232,15 @@ class WidgetModelTest {
         val p = progress(advancing = false)
         assertEquals(60_000, p.positionAt(500_000))
         assertFalse(p.countsAlone)
+    }
+
+    @Test fun pausedSamplesOnlyChangeOnASeekOrDurationChange() {
+        val paused = WidgetModel.sampleProgress(60_000, 200_000, 1_000, advancing = false, speed = 1f)
+        assertEquals(paused, WidgetModel.sampleProgress(60_000, 200_000, 2_000, advancing = false, speed = 2f))
+        val seek = WidgetModel.sampleProgress(90_000, 200_000, 3_000, advancing = false, speed = 1f)
+        assertNotEquals(paused, seek)
+        assertEquals(90_000L, seek.positionAt(5_000))
+        assertNotEquals(seek, WidgetModel.sampleProgress(90_000, 210_000, 3_000, advancing = false, speed = 1f))
     }
 
     @Test fun thePositionFollowsThePlaybackSpeed() {
@@ -255,6 +336,93 @@ class WidgetModelTest {
         assertNotEquals(stored, WidgetStore.storedForm(playing.copy(favorite = false)))
         assertNotEquals(stored, WidgetStore.storedForm(playing.copy(favorite = null)))
     }
+
+    @Test fun aClearedRestoredQueueOverridesTheCachedTrack() = runBlocking {
+        val snapshot = PlaybackSnapshot(emptyList(), 0, 0, false, RepeatMode.OFF, 1f)
+        val restored = playing.restoreFromQueue(snapshot, { error("No current track") }, { error("No queue to load") })
+        assertEquals(WidgetState.EMPTY, restored)
+    }
+
+    @Test fun restoringAServerTrackDiscardsSignedArtworkFromBothCaches() = runBlocking {
+        for (id in listOf("nd.song", "nd.${"a".repeat(32)}~song")) {
+            val signed = "https://music.example.org/rest/getCoverArt?t=secret"
+            val current = entity(id, "Server song").copy(thumbnailUrl = signed)
+            val snapshot = PlaybackSnapshot(listOf(id), 0, 0, false, RepeatMode.OFF, 1f)
+            val cached = WidgetState(WidgetTrack(id, "Cached", "Artist", signed), playing = false)
+            for (state in listOf(WidgetState.EMPTY, cached)) {
+                val restored = state.restoreFromQueue(snapshot, { current }) { error("Only one track") }
+                assertEquals("Server song", restored.track?.title)
+                assertNull(restored.track?.artworkUri)
+            }
+        }
+    }
+
+    @Test fun aRestoredQueueTakesItsPositionAndNextTrackFromPlayback() = runBlocking {
+        val cached = WidgetStore.storedForm(playing.stopped())
+        val current = entity("abc", "Renamed song")
+        val next = entity("next", "New next")
+        val snapshot = PlaybackSnapshot(listOf(current.id, next.id), 0, 90_000, false, RepeatMode.OFF, 1f)
+        val tracks = listOf(current, next).associateBy { it.id }
+        val restored = cached.restoreFromQueue(snapshot, tracks::get) { error("Only the shown tracks are needed") }
+        assertEquals(90_000L, restored.progress!!.positionMs)
+        assertEquals(200_000L, restored.progress!!.durationMs)
+        assertEquals("Renamed song", restored.track!!.title)
+        assertEquals("New next", restored.upNext)
+        assertEquals("next", restored.upNextId)
+        assertEquals(false, restored.favorite)
+        assertFalse(restored.shuffle)
+        assertFalse(restored.playing)
+    }
+
+    @Test fun aRestoredStreamShowsItsNameAndTheNextTrackWithoutFakeLibraryActions() = runBlocking {
+        val next = entity("next", "Saved next")
+        val id = "fixture0001"
+        val snapshot = PlaybackSnapshot(
+            listOf(id, next.id), 0, 7_123, false, RepeatMode.OFF, 1f,
+            streams = mapOf(id to QueuedStream("Transient", "Performer", 60)),
+        )
+        val restored = playing.restoreFromQueue(snapshot, { if (it == next.id) next else null }) {
+            error("The next title should be available without rebuilding the entire queue")
+        }
+        assertEquals("Transient", restored.track?.title)
+        assertEquals(7_123L, restored.progress?.positionMs)
+        assertEquals("Saved next", restored.upNext)
+        assertNull(restored.favorite)
+    }
+
+    @Test fun aRemovedCurrentTrackRestoresTheNextSurvivorFromTheBeginning() = runBlocking {
+        val previous = entity("prev", "Previous song")
+        val next = entity("next", "New song").copy(durationSec = 180L)
+        val snapshot = PlaybackSnapshot(listOf(previous.id, "abc", next.id), 1, 10_000, true, RepeatMode.ALL, 1f)
+        val restored = playing.restoreFromQueue(snapshot, { null }, { listOf(previous, next) })
+        assertEquals(next.id, restored.track!!.mediaId)
+        assertEquals(0L, restored.progress!!.positionMs)
+        assertEquals(180_000L, restored.progress!!.durationMs)
+        assertEquals(previous.id, restored.upNextId)
+        assertEquals(false, restored.favorite)
+    }
+
+    private fun entity(id: String, title: String) = TrackEntity(
+        id = id,
+        title = title,
+        channelName = "Artist",
+        channelId = null,
+        durationSec = -1,
+        thumbnailUrl = null,
+        localThumbPath = null,
+        addedAt = 0,
+        downloadState = "STREAMING",
+        progress = 0f,
+        localPath = null,
+        fileSizeBytes = 0,
+        errorMessage = null,
+        lastPlayedAt = null,
+        playCount = 0,
+        lastPositionMs = 0,
+        favorite = false,
+        sourceUsed = null,
+        mimeType = null,
+    )
 
     private fun assertClose(message: String, expected: Int, actual: Int, delta: Int) =
         assertTrue("$message: expected $expected, got $actual", kotlin.math.abs(expected - actual) <= delta)

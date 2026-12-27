@@ -44,6 +44,29 @@ class ChapterStoreTest {
         assertEquals(0, lookups)
     }
 
+    @Test fun anEmptyStreamResultDoesNotHideSavedChapters() = runBlocking {
+        val track = track(local = true)
+        store().save(track.id, list)
+
+        val reopened = store()
+        reopened.remember(track.id, emptyList())
+
+        assertEquals(list, reopened.found(local = true))
+        assertEquals(0, lookups)
+    }
+
+    @Test fun anEmptyStreamResultDoesNotClearLoadedChapters() = runBlocking {
+        val track = track(local = true)
+        store().save(track.id, list)
+        val reopened = store()
+        assertEquals(list, reopened.found(local = true))
+
+        reopened.remember(track.id, emptyList())
+
+        assertEquals(list, reopened.chapters(track).first())
+        assertEquals(0, lookups)
+    }
+
     @Test fun anOlderDownloadIsLookedUpOnce() = runBlocking {
         assertEquals(list, store().found(local = true))
         assertEquals(list, store().found(local = true))

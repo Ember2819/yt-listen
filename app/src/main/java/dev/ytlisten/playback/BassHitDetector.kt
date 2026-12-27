@@ -1,6 +1,7 @@
 package dev.ytlisten.playback
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.log10
@@ -57,6 +58,10 @@ internal class BassHitDetector(sampleRate: Int) {
         seen++
         if (++inBlock < block) return 0f
         inBlock = 0
+        // Decaying IIR state can get stuck at subnormal values and slow every sample of silence.
+        lowA.clearQuietTail()
+        lowB.clearQuietTail()
+        if (envelope < TAIL_FLOOR) envelope = 0.0
         return onBlock(10f * log10((envelope + 1e-12).toFloat()))
     }
 
@@ -110,6 +115,13 @@ internal class BassHitDetector(sampleRate: Int) {
             return y
         }
 
+        fun clearQuietTail() {
+            if (abs(y1) < TAIL_FLOOR && abs(y2) < TAIL_FLOOR) {
+                y1 = 0.0
+                y2 = 0.0
+            }
+        }
+
         companion object {
             fun lowPass(sampleRate: Int, hz: Double, q: Double): Biquad {
                 val w = 2 * PI * hz / sampleRate
@@ -142,5 +154,7 @@ internal class BassHitDetector(sampleRate: Int) {
         private const val STRENGTH_RANGE_DB = 15f
         private const val MIN_STRENGTH = 0.15f
         private const val SILENT_DB = -120f
+        /** Far below the envelope's 1e-12 measurement floor. */
+        private const val TAIL_FLOOR = 1e-24
     }
 }

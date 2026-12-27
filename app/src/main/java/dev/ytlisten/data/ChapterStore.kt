@@ -39,8 +39,12 @@ class ChapterStore(
         known.map { it[track.id].orEmpty() }.distinctUntilChanged().collect { send(it) }
     }
 
-    /** Keeps what a stream said about its chapters for as long as the app runs. */
-    fun remember(id: String, chapters: List<Chapter>) = known.update { map ->
+    /** Keeps chapters found in a stream. A source can omit chapters that a download already has. */
+    fun remember(id: String, chapters: List<Chapter>) {
+        if (chapters.isNotEmpty()) cache(id, chapters)
+    }
+
+    private fun cache(id: String, chapters: List<Chapter>) = known.update { map ->
         val room = if (map.size >= MAX_KNOWN) map.entries.drop(MAX_KNOWN / 4).associate { it.toPair() } else map
         room + (id to chapters)
     }
@@ -55,7 +59,7 @@ class ChapterStore(
             }.onFailure { Log.w(TAG, "Couldn't keep chapters: ${it.message}") }
         }
         // Last, as whoever was waiting for them may stop listening (and cancel this) once they're there.
-        remember(id, chapters)
+        cache(id, chapters)
     }
 
     private suspend fun load(track: Track) {
@@ -64,7 +68,7 @@ class ChapterStore(
         val saved = withContext(Dispatchers.IO) {
             runCatching { Http.json.decodeFromString(FORMAT, file(id).readText()).map { Chapter(it.startMs, it.title) } }.getOrNull()
         }
-        if (saved != null) return remember(id, saved)
+        if (saved != null) return cache(id, saved)
         // A track that isn't downloaded brings its chapters with the stream.
         if (track.localPath == null || track.durationSec < MIN_LOOKUP_SEC) return
         try {

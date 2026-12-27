@@ -6,6 +6,13 @@ import org.junit.Test
 class QueueStartTest {
     private val queue = listOf("a", "b", "c", "b")
 
+    @Test fun finishedQueuesReplayFromTheBeginningAfterRestart() {
+        assertEquals(QueueStart(0, 0), QueueStart.forSave(0, 150_000, ended = true))
+        assertEquals(QueueStart(0, 0), QueueStart.forSave(3, 150_000, ended = true))
+        assertEquals(QueueStart(3, 150_000), QueueStart.forSave(3, 150_000, ended = false))
+        assertEquals(QueueStart(1, 0), QueueStart.forSave(1, -1, ended = false))
+    }
+
     @Test fun keepsThePlaceWhenNothingIsGone() {
         assertEquals(QueueStart(2, 5_000), QueueStart.after(queue, 2, 5_000, queue.toSet()))
     }

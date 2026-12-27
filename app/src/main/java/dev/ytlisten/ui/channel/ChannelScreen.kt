@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,7 +117,7 @@ private val BannerHeight = 124.dp
 @Composable
 fun ChannelScreen(channelId: String) {
     val model = depsViewModel(key = "channel:$channelId") { deps, app -> ChannelViewModel(channelId, deps, app) }
-    val saved by model.saved.collectAsStateWithLifecycle()
+    val savedChannels by model.savedChannels.collectAsStateWithLifecycle()
     val app = LocalApp.current
     val nav = LocalNav.current
     val context = LocalContext.current
@@ -135,7 +136,14 @@ fun ChannelScreen(channelId: String) {
     }
 
     BackHandler(model.selecting) { model.stopSelecting() }
-    OnNearEnd(state, model.videos.size) { if (model.videos.isNotEmpty()) model.loadMore() }
+    val nextPage = model.nextPage
+    if (nextPage != null && !model.loading && !model.loadingMore && model.moreError == null && !model.pagingPaused) {
+        if (model.videos.isEmpty()) {
+            LaunchedEffect(nextPage) { model.loadMore() }
+        } else {
+            OnNearEnd(state, model.videos.size) { model.loadMore() }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -153,13 +161,16 @@ fun ChannelScreen(channelId: String) {
                 }
             } else {
                 item(key = "header") {
+                    val channels = savedChannels
+                    val saved = channels?.firstOrNull { it.id == details.channel.id }
                     ChannelHeader(
                         details = details,
                         saved = saved,
+                        membershipLoaded = channels != null,
                         status = status,
                         onToggleSave = {
                             haptics.toggle(saved == null)
-                            model.toggleSaved()
+                            model.setSaved(shouldSave = saved == null)
                         },
                         onAutoAdd = {
                             haptics.toggle(it)
@@ -186,9 +197,6 @@ fun ChannelScreen(channelId: String) {
                         }
                     }
                 }
-                if (model.videos.isEmpty()) {
-                    item(key = "noVideos") { EmptyState(Illustration.Wave, "No videos", "This channel hasn't published anything we can play.") }
-                }
                 items(model.videos, key = { it.id }) { video ->
                     VideoRow(
                         video,
@@ -207,9 +215,21 @@ fun ChannelScreen(channelId: String) {
                         selected = video.id in model.selection,
                     )
                 }
-                if (model.loadingMore) item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
-                model.moreError?.let { message ->
-                    item(key = "moreError") { InlineError(message, { model.loadMore(retry = true) }) }
+                val moreError = model.moreError
+                when {
+                    model.loadingMore -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    moreError != null -> item(key = "moreError") {
+                        InlineError(moreError, { model.loadMore(retry = true) })
+                    }
+                    model.pagingPaused -> item(key = "continue") {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            PillButton("Load more", { model.loadMore(retry = true) })
+                        }
+                    }
+                    model.videos.isEmpty() && nextPage != null -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    model.videos.isEmpty() -> item(key = "noVideos") {
+                        EmptyState(Illustration.Wave, "No videos", "This channel hasn't published anything we can play.")
+                    }
                 }
             }
         }
@@ -293,6 +313,7 @@ private fun Modifier.pullUp(by: Dp): Modifier = layout { measurable, constraints
 private fun ChannelHeader(
     details: ChannelDetails,
     saved: SavedChannel?,
+    membershipLoaded: Boolean,
     status: Dp,
     onToggleSave: () -> Unit,
     onAutoAdd: (Boolean) -> Unit,
@@ -337,14 +358,16 @@ private fun ChannelHeader(
                 }
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillButton(
-                        if (saved == null) "Save channel" else "Saved",
-                        onToggleSave,
-                        style = if (saved == null) PillStyle.Primary else PillStyle.Secondary,
-                        icon = if (saved == null) Icons.Rounded.Add else Icons.Rounded.Check,
-                        haptic = false,
-                    )
-                    Spacer(Modifier.width(4.dp))
+                    if (membershipLoaded) {
+                        PillButton(
+                            if (saved == null) "Save channel" else "Saved",
+                            onToggleSave,
+                            style = if (saved == null) PillStyle.Primary else PillStyle.Secondary,
+                            icon = if (saved == null) Icons.Rounded.Add else Icons.Rounded.Check,
+                            haptic = false,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
                     CircleIconButton(Icons.Rounded.Share, "Share channel", onShare, style = CircleStyle.Tonal)
                 }
             }

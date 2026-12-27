@@ -92,9 +92,7 @@ class StreamResolver(
     /** Told the chapters of every stream resolved, none included. */
     private val onChapters: (id: String, chapters: List<Chapter>) -> Unit = { _, _ -> },
 ) {
-    private class Cached(val stream: ResolvedStream, val quality: AudioQuality)
-
-    private val cache = ConcurrentHashMap<String, Cached>()
+    private val cache = ResolvedStreamCache()
 
     suspend fun resolve(
         videoId: String,
@@ -106,10 +104,9 @@ class StreamResolver(
     ): ResolvedStream {
         val s = settings.settings.first()
         val q = quality ?: s.audioQuality
+        val sessionId = if (NavidromeId.isSong(videoId)) navidrome?.sessionId else null
         if (useCache) {
-            cache[videoId]?.takeIf { it.quality == q }?.stream?.let { c ->
-                if (c.backend !in exclude && c.expiresAt > System.currentTimeMillis()) return c
-            }
+            cache.get(videoId, q, sessionId, exclude)?.let { return it }
         }
         // SoundCloud tracks and server songs have one source, so a rejected URL is retried there with a fresh one
         // rather than excluded.
@@ -126,7 +123,7 @@ class StreamResolver(
                 else -> 40_000L // instance rotation tries several instances
             }
         }) { it.resolve(videoId, q) }
-        cache[videoId] = Cached(stream, q)
+        cache.put(videoId, stream, q, sessionId)
         onChapters(videoId, stream.chapters)
         return stream
     }

@@ -86,7 +86,6 @@ import dev.ytlisten.core.VideoItem
 import dev.ytlisten.ui.common.ClipboardMemory
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
-import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.OnNearEnd
 import dev.ytlisten.ui.common.OnReselect
@@ -277,20 +276,34 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
             item(key = "header") {
                 SectionHeader("Recent", Modifier.padding(top = 6.dp), actionLabel = "Clear", onAction = { model.clearRecents() })
             }
-            items(list, key = { it }) { text ->
+            items(list, key = { "recent:$it" }) { text ->
                 Row(
                     Modifier
                         .animateItem()
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .tappable({ onPick(text) }, scale = 0.98f)
-                        .padding(start = 20.dp, end = 6.dp),
+                        .padding(end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.History, null, Modifier.size(19.dp), tint = colors.textTertiary)
-                    Spacer(Modifier.width(16.dp))
-                    Text(text, Modifier.weight(1f), style = Slate.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .tappable({ onPick(text) }, scale = 0.98f)
+                            .padding(start = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.History, null, Modifier.size(19.dp), tint = colors.textTertiary)
+                        Spacer(Modifier.width(16.dp))
+                        Text(text, style = Slate.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     CircleIconButton(Icons.Rounded.NorthWest, "Edit this search", { model.onQueryChange("$text ") }, tint = colors.textTertiary, iconSize = 17.dp)
+                    CircleIconButton(
+                        Icons.Rounded.Close,
+                        "Remove “$text” from recent searches",
+                        { model.removeRecent(text) },
+                        tint = colors.textTertiary,
+                        iconSize = 17.dp,
+                    )
                 }
             }
         }
@@ -299,7 +312,7 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
 
 @Composable
 private fun Suggestions(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit) {
-    val suggestions by model.suggestions.collectAsStateWithLifecycle()
+    val suggestions = model.suggestions
     val colors = Slate.colors
     val typed = model.query.trim()
     val rows = remember(typed, suggestions) { (listOf(typed) + suggestions).filter { it.isNotEmpty() }.distinct() }
@@ -342,9 +355,7 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
     val state = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val haptics = rememberHaptics()
-    val library = LocalDeps.current.library
-    val saved by remember(library) { library.channels() }.collectAsStateWithLifecycle(emptyList())
-    val savedIds = remember(saved) { saved.mapTo(HashSet()) { it.id } }
+    val savedIds by model.savedChannelIds.collectAsStateWithLifecycle()
 
     TopThenFocus(state)
     LaunchedEffect(state) {
@@ -352,13 +363,19 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
     }
     // A fresh query or filter starts at the top.
     LaunchedEffect(results.loading) { if (results.loading) state.scrollToItem(0) }
-    OnNearEnd(state, results.items.size) { if (results.items.isNotEmpty()) model.loadMore() }
+    if (model.query.trim() == model.submitted && results.nextPage != null) {
+        if (results.items.isEmpty()) {
+            LaunchedEffect(results.nextPage) { model.loadMore() }
+        } else {
+            OnNearEnd(state, results.items.size) { model.loadMore() }
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(state), state, PaddingValues(top = 4.dp, bottom = bottom + 16.dp)) {
         when {
             results.loading -> item(key = "loading") { SkeletonRows(SkeletonKind.Video, 8) }
-            results.error != null -> item(key = "error") { ErrorState(results.error, model::load, Modifier.padding(top = 20.dp), "Search didn't go through") }
-            results.items.isEmpty() -> item(key = "none") {
+            results.error != null -> item(key = "error") { ErrorState(results.error, model::retrySearch, Modifier.padding(top = 20.dp), "Search didn't go through") }
+            results.items.isEmpty() && results.nextPage == null -> item(key = "none") {
                 EmptyState(
                     Illustration.Search,
                     "No matches",
@@ -379,15 +396,26 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
                                 modifier = enter,
                             )
                         }
-                        is SearchItem.Channel -> ChannelResult(item.channel, item.channel.id in savedIds, enter)
+                        is SearchItem.Channel -> ChannelResult(
+                            item.channel,
+                            saved = savedIds?.contains(item.channel.id),
+                            onSave = { model.saveChannel(item.channel) },
+                            modifier = enter,
+                        )
                     }
                 }
-                if (results.loadingMore) item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
-                results.moreError?.let { message ->
-                    item(key = "moreError") { InlineError(message, { model.loadMore(retry = true) }) }
-                }
-                if (results.nextPage == null) {
-                    item(key = "end") {
+                when {
+                    results.loadingMore -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    results.moreError != null -> item(key = "moreError") {
+                        InlineError(results.moreError, { model.loadMore(manual = true) })
+                    }
+                    results.pagingPaused -> item(key = "continue") {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            PillButton("Load more", { model.loadMore(manual = true) })
+                        }
+                    }
+                    results.items.isEmpty() -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    results.nextPage == null -> item(key = "end") {
                         Text(
                             "End of results",
                             Modifier.fillMaxWidth().padding(24.dp),
@@ -403,15 +431,16 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
 }
 
 @Composable
-private fun ChannelResult(channel: ChannelItem, saved: Boolean, modifier: Modifier = Modifier) {
+private fun ChannelResult(channel: ChannelItem, saved: Boolean?, onSave: () -> Unit, modifier: Modifier = Modifier) {
     val nav = LocalNav.current
-    val app = LocalApp.current
     val subtitle = buildList {
         if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")
         if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
     }.joinToString(" · ").ifEmpty { "Channel" }
     ChannelRow(channel.name, channel.avatarUrl, subtitle, { nav.openChannel(channel.id) }, modifier) {
-        SaveChannelPill(saved, { if (saved) nav.openChannel(channel.id) else app.saveChannel(channel) }, Modifier.padding(end = 6.dp))
+        if (saved != null) {
+            SaveChannelPill(saved, { if (saved) nav.openChannel(channel.id) else onSave() }, Modifier.padding(end = 6.dp))
+        }
     }
 }
 

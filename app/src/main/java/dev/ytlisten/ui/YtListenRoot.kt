@@ -83,6 +83,7 @@ import dev.ytlisten.ui.dither.DitherIllustration
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.player.MiniPlayerHeight
 import dev.ytlisten.ui.player.PlayerHost
+import dev.ytlisten.ui.player.PlayerOverlay
 import dev.ytlisten.ui.player.PlayerSheetState
 import dev.ytlisten.ui.player.rememberPlayerSheetState
 import dev.ytlisten.ui.share.SharedLinkSheet
@@ -97,7 +98,6 @@ import dev.ytlisten.ui.theme.SlateTheme
 import dev.ytlisten.ui.theme.WallpaperBackground
 import dev.ytlisten.ui.theme.rememberWallpaper
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
@@ -111,13 +111,13 @@ fun YtListenRoot(
     container: AppContainer,
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
-    openSettings: Boolean = false,
-    onOpenSettingsConsumed: () -> Unit = {},
+    updatesRequest: String? = null,
+    onUpdatesRequestRouted: (String) -> Unit = {},
     openPlayer: Boolean = false,
     onOpenPlayerConsumed: () -> Unit = {},
 ) {
     val deps = remember(container) { container.toUiDeps() }
-    ListenApp(deps, sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, openPlayer = openPlayer, onOpenPlayerConsumed = onOpenPlayerConsumed)
+    ListenApp(deps, sharedText, onSharedTextConsumed, updatesRequest, onUpdatesRequestRouted, openPlayer = openPlayer, onOpenPlayerConsumed = onOpenPlayerConsumed)
 }
 
 /** The whole app over any [UiDeps], real or fake. */
@@ -126,8 +126,8 @@ fun ListenApp(
     deps: UiDeps,
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
-    openSettings: Boolean = false,
-    onOpenSettingsConsumed: () -> Unit = {},
+    updatesRequest: String? = null,
+    onUpdatesRequestRouted: (String) -> Unit = {},
     /** Debug/demo only: a route to open first, and whether to open the player over it. */
     startRoute: Any? = null,
     startExpanded: Boolean = false,
@@ -158,7 +158,7 @@ fun ListenApp(
             LocalWallpaper provides wallpaper,
             LocalVisualizerEnabled provides settings.visualizer,
         ) {
-            Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, startRoute, startExpanded, openPlayer, onOpenPlayerConsumed)
+            Shell(sharedText, onSharedTextConsumed, updatesRequest, onUpdatesRequestRouted, startRoute, startExpanded, openPlayer, onOpenPlayerConsumed)
         }
     }
 }
@@ -167,8 +167,8 @@ fun ListenApp(
 private fun Shell(
     sharedText: String?,
     onSharedTextConsumed: () -> Unit,
-    openSettings: Boolean,
-    onOpenSettingsConsumed: () -> Unit,
+    updatesRequest: String?,
+    onUpdatesRequestRouted: (String) -> Unit,
     startRoute: Any?,
     startExpanded: Boolean,
     openPlayer: Boolean,
@@ -178,6 +178,7 @@ private fun Shell(
     val app = LocalApp.current
     val controller = rememberNavController()
     val sheet = rememberPlayerSheetState()
+    val playerOverlay = rememberSaveable { mutableStateOf(PlayerOverlay.None) }
     val focus = LocalFocusManager.current
     val colors = Slate.colors
     val server by app.serverStatus.collectAsStateWithLifecycle()
@@ -248,11 +249,20 @@ private fun Shell(
 
     // Tapping the "update available" notification lands on Settings → Updates.
     val graphReady = entry != null
-    LaunchedEffect(openSettings, graphReady) {
-        if (openSettings && graphReady) {
+    LaunchedEffect(updatesRequest, graphReady) {
+        if (updatesRequest != null && graphReady) {
+            playerOverlay.value = PlayerOverlay.None
             sheet.collapse()
-            nav.openSettings()
-            onOpenSettingsConsumed()
+            focus.clearFocus()
+            if (controller.currentDestination?.hasRoute<SettingsRoute>() != true) {
+                nav.openSettings()
+                // Switching tabs can restore Listening stats on top of Settings.
+                controller.popBackStack(SettingsRoute, inclusive = false)
+            }
+            val settings = controller.currentBackStackEntry ?: return@LaunchedEffect
+            if (!settings.destination.hasRoute<SettingsRoute>()) return@LaunchedEffect
+            settings.requestUpdatesFocus(updatesRequest)
+            onUpdatesRequestRouted(updatesRequest)
         }
     }
 
@@ -326,23 +336,17 @@ private fun Shell(
     // The nav has to clear the screen edge, not just move down by its own height.
     val navHidePx = navBottomPx + with(density) { (Dock.NavHeight + 4.dp).toPx() }
 
-    val toasts = remember { ToastState() }
-    LaunchedEffect(app) {
-        // A newer message replaces the one showing and restarts the clock.
-        app.messages.collectLatest { message ->
-            val toast = toasts.show(message)
-            delay(message.durationMs)
-            toasts.dismiss(toast)
-        }
-    }
-
     CompositionLocalProvider(LocalNav provides nav) {
         Box(Modifier.fillMaxSize().background(colors.bg)) {
             LocalWallpaper.current?.let { WallpaperBackground(it) }
             OverlayScaffold(
                 // Above sheets and modals, so a message is never hidden by what caused it.
                 foreground = { blocked ->
-                    Toasts(toasts, sheet, miniBottom, navTravel, hasPlayer, blocked) { navShown.value }
+                    Toasts(
+                        app.toasts, sheet, miniBottom, navTravel, hasPlayer, blocked,
+                        onOpenQueue = { playerOverlay.value = PlayerOverlay.Queue },
+                        navShown = { navShown.value },
+                    )
                 },
             ) {
                 CompositionLocalProvider(LocalBottomInset provides bottomInset) {
@@ -361,6 +365,7 @@ private fun Shell(
                     sheet,
                     dockBottom = { navBottomPx + navShown.value * navTravelPx },
                     restingDockBottom = restingMiniBottomPx,
+                    overlayState = playerOverlay,
                 )
                 FloatingNav(
                     selected = tab,
@@ -409,10 +414,11 @@ private fun BoxScope.Toasts(
     navTravel: Dp,
     hasPlayer: Boolean,
     blocked: Boolean,
+    onOpenQueue: () -> Unit,
     navShown: () -> Float,
 ) {
     if (blocked) {
-        ToastHost(state, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
+        ToastHost(state, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp), onOpenQueue)
         return
     }
     val app = LocalApp.current
@@ -429,6 +435,7 @@ private fun BoxScope.Toasts(
             .padding(bottom = bottom.coerceAtLeast(0.dp))
             // Follows the dock down when the nav tucks itself away.
             .graphicsLayer { translationY = if (sheet.expanded || raised) 0f else (1f - navShown()) * navTravel.toPx() },
+        onOpenQueue = onOpenQueue,
     )
 }
 

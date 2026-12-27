@@ -10,7 +10,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServerMixTest {
-    private val server = NavidromeAccount("https://music.example.org", "sam", "salt", "test")
+    private val server = NavidromeAccount("https://music.example.org", "sam", "salt", "test").let {
+        it.copy(legacyOwner = it.origin, legacySongs = setOf("nd.first", "nd.second"))
+    }
     private fun song(id: Int, artist: String = "Artist $id") =
         VideoItem("nd.$id", "Song $id", artist, null, 120, null)
 
@@ -46,7 +48,27 @@ class ServerMixTest {
     }
 
     @Test(expected = IllegalArgumentException::class)
+    fun rejectsUnlinkedSongBeforeMakingAServerRequest() {
+        Subsonic.newPlaylistUrl(server, "Mix", listOf("nd.first", "nd.unlinked"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
     fun rejectsYoutubeIdsBeforeMakingAServerRequest() {
         Subsonic.newPlaylistUrl(server, "Mix", listOf("nd.first", "abcdefghijk"))
+    }
+
+    @Test fun saveUsesRawSongIdsAfterRelogin() {
+        val ids = listOf("second", "first").map { requireNotNull(NavidromeId.of(it, server.origin)) }
+        val relogin = server.copy(salt = "new-salt", token = "new-token")
+        val url = Subsonic.newPlaylistUrl(relogin, "Mix", ids)
+        assertEquals(listOf("second", "first"), url.queryParameterValues("songId"))
+        assertEquals("new-token", url.queryParameter("t"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsAMixContainingAnotherAccountsSong() {
+        val first = requireNotNull(NavidromeId.of("s1", server.origin))
+        val other = requireNotNull(NavidromeId.of("s1", server.copy(user = "another").origin))
+        Subsonic.newPlaylistUrl(server, "Mix", listOf(first, other))
     }
 }

@@ -116,4 +116,20 @@ class LrcTest {
         assertEquals(499, Lrc.activeIndex(lines, 499_500))
         assertEquals(999, Lrc.activeIndex(lines, Long.MAX_VALUE))
     }
+
+    @Test fun allRowsAtTheActiveTimestampStayCurrentUntilTheNextTimestamp() {
+        val lines = Lrc.parse("[00:02]Start\n[00:04]North entrance\n[00:04]Ground floor\n[00:08]Exit")
+        assertEquals(IntRange.EMPTY, Lrc.activeRows(lines, 1_999))
+        assertEquals(0..0, Lrc.activeRows(lines, 3_999))
+        assertEquals(1..2, Lrc.activeRows(lines, 4_000))
+        assertEquals(1..2, Lrc.activeRows(lines, 7_999))
+        assertEquals(3..3, Lrc.activeRows(lines, 8_000))
+        assertEquals(IntRange.EMPTY, Lrc.activeRows(emptyList(), 4_000))
+    }
+
+    @Test fun offsetCanMakeSeveralRowsCurrentAtTheStart() {
+        val lines = Lrc.parse("[offset:2000]\n[00:01]North entrance\n[00:02]Ground floor\n[00:03]Exit")
+        assertEquals(0..1, Lrc.activeRows(lines, 0))
+        assertEquals(2..2, Lrc.activeRows(lines, 1_000))
+    }
 }

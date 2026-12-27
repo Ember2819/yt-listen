@@ -12,9 +12,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -47,7 +49,7 @@ class PlaylistImportTest {
             }
         }
         deps = UiDeps(base.settings, search, base.library, base.player, hasNetwork = { online })
-        app = AppViewModel(deps)
+        app = AppViewModel(deps, StandardTestDispatcher())
     }
 
     @After fun teardown() {
@@ -129,14 +131,17 @@ class PlaylistImportTest {
         assertTrue(app.hidden.value.isEmpty())
     }
 
-    @Test fun mixedPlaylistStreamsInOrderAndFiltersToDownloadsWhenOffline() {
+    @Test fun mixedPlaylistStreamsInOrderAndFiltersToDownloadsWhenOffline() = runTest {
         val stream = videos.first().asStreamTrack().copy(downloadState = DownloadState.STREAMING)
-        val local = videos.last().asStreamTrack().copy(downloadState = DownloadState.DONE)
-        val tracks = listOf(stream, local, stream.copy(id = "01234567890", downloadState = DownloadState.QUEUED))
+        val local = videos.last().asStreamTrack().copy(downloadState = DownloadState.DONE, localPath = "/preview/local.m4a")
+        val missing = stream.copy(id = "01234567890", downloadState = DownloadState.DONE)
+        val queued = stream.copy(id = "23456789012", downloadState = DownloadState.QUEUED)
+        val tracks = listOf(stream, local, missing, queued)
         app.playAll(tracks)
         assertEquals(tracks, deps.player.state.value.queue)
         online = false
         app.playAll(tracks)
+        runCurrent()
         assertEquals(listOf(local), deps.player.state.value.queue)
     }
 }

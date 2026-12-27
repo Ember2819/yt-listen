@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.data.LibraryBackupException
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.components.PillButton
@@ -35,16 +36,18 @@ import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.dither.DitherProgressBar
 import dev.ytlisten.ui.theme.Slate
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.OutputStream
 import java.time.LocalDate
 
 /** Where a library export or import stands. */
@@ -59,6 +62,12 @@ sealed interface BackupState {
     data class Failed(val message: String) : BackupState
 }
 
+private val BackupState.transferring: Boolean
+    get() = this == BackupState.Exporting || this == BackupState.Importing
+
+internal val BackupState.canPick: Boolean
+    get() = !transferring && this !is BackupState.ConfirmImport
+
 /** Runs in AppViewModel's scope so leaving Settings does not interrupt a file operation. */
 internal class LibraryTransfer(
     private val library: LibraryRepository,
@@ -67,34 +76,46 @@ internal class LibraryTransfer(
     private val _state = MutableStateFlow<BackupState>(BackupState.Idle)
     val state: StateFlow<BackupState> = _state.asStateFlow()
 
-    private val busy: Boolean get() = _state.value.let { it == BackupState.Exporting || it == BackupState.Importing }
+    private val busy: Boolean get() = _state.value.transferring
 
     /** The name offered in the system "save as" screen. */
     fun suggestedFileName(): String = "Listen library ${LocalDate.now()}.$EXTENSION"
 
-    fun export(resolver: ContentResolver, uri: Uri) {
+    fun export(resolver: ContentResolver, uri: Uri) = export(
+        displayName = { displayName(resolver, uri) },
+        openOutput = { resolver.openOutputStream(uri, "wt") },
+        discard = { DocumentsContract.deleteDocument(resolver, uri) },
+    )
+
+    internal fun export(
+        displayName: suspend () -> String?,
+        openOutput: () -> OutputStream?,
+        discard: () -> Unit,
+    ) {
         if (busy) return
         _state.value = BackupState.Exporting
         scope.launch {
-            var incomplete = false
+            // CreateDocument has already created the destination before returning its URI.
+            var saved = false
             try {
-                val name = displayName(resolver, uri)
+                val name = displayName()
                 withContext(Dispatchers.IO) {
-                    // Finish and validate the size before opening the new document. Some providers write over a network.
+                    // Finish and validate the size before opening the output stream.
                     val bytes = ByteArrayOutputStream()
                     library.exportLibrary(bytes)
-                    val output = resolver.openOutputStream(uri, "wt") ?: throw FileNotFoundException("No output stream")
-                    incomplete = true
+                    val output = openOutput() ?: throw FileNotFoundException("No output stream")
                     output.use { bytes.writeTo(it) }
-                    incomplete = false
+                    saved = true
                 }
                 _state.value = BackupState.Exported(name)
-            } catch (e: CancellationException) {
-                if (incomplete) discard(resolver, uri)
-                _state.value = BackupState.Idle
-                throw e
             } catch (e: Exception) {
-                if (incomplete) discard(resolver, uri)
+                if (!saved) withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) { runCatching { discard() } }
+                }
+                if (e is CancellationException) {
+                    _state.value = BackupState.Idle
+                    throw e
+                }
                 _state.value = BackupState.Failed((e as? LibraryBackupException)?.message
                     ?: "Couldn’t save the backup. Check the destination and available space.")
             }
@@ -112,14 +133,19 @@ internal class LibraryTransfer(
         }
     }
 
-    fun confirmImport(resolver: ContentResolver) {
+    fun confirmImport(resolver: ContentResolver, uri: Uri, legacyServer: NavidromeServer?) {
         val pending = _state.value as? BackupState.ConfirmImport ?: return
-        _state.value = BackupState.Importing
+        if (pending.uri != uri || !_state.compareAndSet(pending, BackupState.Importing)) return
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val input = resolver.openInputStream(pending.uri) ?: throw FileNotFoundException("No input stream")
-                    input.use { library.importLibrary(it) }
+                    val input = resolver.openInputStream(uri) ?: throw FileNotFoundException("No input stream")
+                    try {
+                        library.importLibrary(input, legacyServer)
+                    } finally {
+                        // Closing the read stream cannot undo the import transaction.
+                        runCatching { input.close() }
+                    }
                 }
                 _state.value = BackupState.Imported(result)
             } catch (e: CancellationException) {
@@ -132,6 +158,11 @@ internal class LibraryTransfer(
         }
     }
 
+    /** The dialog also closes after confirmation. Leave a fast import's result visible. */
+    fun closeConfirmation(uri: Uri) {
+        _state.update { if (it is BackupState.ConfirmImport && it.uri == uri) BackupState.Idle else it }
+    }
+
     fun dismiss() {
         if (!busy) _state.value = BackupState.Idle
     }
@@ -142,11 +173,6 @@ internal class LibraryTransfer(
                 if (c.moveToFirst()) c.getString(0)?.take(100) else null
             }
         }.getOrNull()
-    }
-
-    /** Removes a half-written export so a broken backup isn't left behind. */
-    private suspend fun discard(resolver: ContentResolver, uri: Uri) = withContext(NonCancellable + Dispatchers.IO) {
-        runCatching { DocumentsContract.deleteDocument(resolver, uri) }
     }
 
     companion object {
@@ -172,19 +198,21 @@ internal fun LibraryImportResult.summary(): String {
         if (tracksUpdated > 0) add("Updated ${plural(tracksUpdated, "existing track")}.")
         if (playlistsUpdated > 0) add("Added songs to ${plural(playlistsUpdated, "existing playlist")}.")
         if (skippedTracks > 0) add("Skipped ${plural(skippedTracks, "unsupported track")}.")
-        if (serverTracksAdded > 0) add("Server tracks need the original Navidrome server.")
+        if (serverTracksAdded > 0) add("Stream server tracks with the original Navidrome account.")
         if (isEmpty()) add("Everything in this backup is already in your library.")
     }.joinToString(" ")
 }
 
 internal const val IMPORT_CONSEQUENCES =
     "Merge tracks, favourites, playlists and channels. Existing downloads and titles stay in place. " +
-        "New tracks stream until you download them. Play history and channel auto-download preferences are included."
+        "New tracks stream until you download them. Play history and channel auto-download preferences are included.\n\n" +
+        "Older server songs without an account stay unlinked by default. Use Link server account from a song’s menu to link it later."
 
 /** The rows inside the "Library backup" settings group. */
 @Composable
 internal fun LibraryBackupContent(
     state: BackupState,
+    pickerOpen: Boolean,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onDismiss: () -> Unit,
@@ -214,7 +242,7 @@ internal fun LibraryBackupContent(
                 Text("Export or import your library", style = Slate.type.bodyStrong)
                 Text(
                     "Save tracks, favourites, playlists, channels and per-track play history in a small .${LibraryTransfer.EXTENSION} file. " +
-                        "Audio, sign-in details and daily listening stats stay on this device.",
+                        "Audio, playlist pins, sign-in details and daily listening stats stay on this device.",
                     style = Slate.type.small,
                     color = colors.textSecondary,
                 )
@@ -231,8 +259,9 @@ internal fun LibraryBackupContent(
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Export", onExport, style = PillStyle.Secondary, compact = true)
-                    PillButton("Import", onImport, style = PillStyle.Secondary, compact = true)
+                    val canPick = !pickerOpen && state.canPick
+                    PillButton("Export", onExport, style = PillStyle.Secondary, enabled = canPick, compact = true)
+                    PillButton("Import", onImport, style = PillStyle.Secondary, enabled = canPick, compact = true)
                 }
             }
         }

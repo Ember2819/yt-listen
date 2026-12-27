@@ -9,7 +9,9 @@ import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.OfflineDownloadStatus
 import dev.ytlisten.core.LyricLine
+import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.Chapter
 import dev.ytlisten.core.ChaptersRepository
 import dev.ytlisten.core.Lyrics
@@ -33,11 +35,15 @@ import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.YouTubePlaylist
+import dev.ytlisten.core.offlineDownloadStatus
+import dev.ytlisten.core.sameQueueAs
+import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.common.findYouTubeLink
 import java.io.File
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +52,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -206,6 +213,7 @@ class FakeLibraryRepository(
     override fun trackIds(): Flow<Set<String>> = trackState.map { list -> list.mapTo(HashSet()) { it.id } }
     override fun recentSearches(): Flow<List<String>> = recentState
     override fun storageUsed(): Flow<Long> = trackState.map { list -> list.sumOf { it.fileSizeBytes } }
+    override fun hasOfflineAudio(track: Track): Boolean = track.downloadState == DownloadState.DONE && track.localPath != null
 
     private fun edit(id: String, change: (Track) -> Track) =
         trackState.update { list -> list.map { if (it.id == id) change(it) else it } }
@@ -229,23 +237,38 @@ class FakeLibraryRepository(
 
     override suspend fun addVideo(video: VideoItem) {
         if (trackState.value.any { it.id == video.id }) return
-        trackState.update { it + video.asStreamTrack() }
+        trackState.update { it + video.asStreamTrack().copy(addedAt = System.currentTimeMillis(), downloadState = DownloadState.QUEUED) }
         if (simulate) download(video.id)
     }
 
     override suspend fun addVideos(videos: List<VideoItem>) = videos.forEach { addVideo(it) }
     override suspend fun removeTrack(id: String) = trackState.update { list -> list.filterNot { it.id == id } }
     override suspend fun retryDownload(id: String) {
-        edit(id) { it.copy(downloadState = DownloadState.QUEUED, errorMessage = null) }
-        if (simulate) download(id)
+        enqueueDownloads(setOf(id))
+    }
+
+    private fun enqueueDownloads(ids: Set<String>): Int {
+        fun canQueue(track: Track) = track.id in ids && track.offlineDownloadStatus(::hasOfflineAudio) == OfflineDownloadStatus.MISSING
+        val previous = trackState.getAndUpdate { list ->
+            list.map { if (canQueue(it)) it.copy(downloadState = DownloadState.QUEUED, progress = 0f, errorMessage = null) else it }
+        }
+        val queued = previous.filter(::canQueue)
+        if (simulate) queued.forEach { download(it.id) }
+        return queued.size
     }
     override suspend fun cancelDownload(id: String) = edit(id) { it.copy(downloadState = DownloadState.PAUSED) }
     override suspend fun clearDownload(id: String) = edit(id) { it.copy(downloadState = DownloadState.PAUSED, localPath = null, fileSizeBytes = 0, progress = 0f) }
     override suspend fun setFavorite(id: String, favorite: Boolean) = edit(id) { it.copy(favorite = favorite) }
     override suspend fun renameTrack(id: String, title: String) = edit(id) { it.copy(title = title.trim().ifEmpty { it.title }) }
+    override suspend fun linkServerTrack(id: String, server: NavidromeServer): Boolean {
+        if (snapshot.none { it.id == id && it.needsServerLink }) return false
+        edit(id) { it.copy(needsServerLink = false) }
+        return true
+    }
 
     override suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean) = channelState.update { list ->
-        list.filterNot { it.id == channel.id } + SavedChannel(channel.id, channel.name, channel.avatarUrl, System.currentTimeMillis(), autoDownload)
+        if (list.any { it.id == channel.id }) list
+        else list + SavedChannel(channel.id, channel.name, channel.avatarUrl, System.currentTimeMillis(), autoDownload)
     }
     override suspend fun removeChannel(id: String) = channelState.update { list -> list.filterNot { it.id == id } }
     override suspend fun setChannelAutoDownload(id: String, enabled: Boolean) =
@@ -263,7 +286,8 @@ class FakeLibraryRepository(
     override suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long {
         val ids = videos.map { it.id }.distinct()
         if (download) addVideos(videos) else trackState.update { existing ->
-            (existing + videos.map { it.asStreamTrack().copy(downloadState = DownloadState.STREAMING) }).distinctBy { it.id }
+            val now = System.currentTimeMillis()
+            (existing + videos.map { it.asStreamTrack().copy(addedAt = now) }).distinctBy { it.id }
         }
         playlistState.value.firstOrNull { it.name == name && it.trackIds == ids }?.let { return it.id }
         val id = createPlaylist(name)
@@ -271,12 +295,18 @@ class FakeLibraryRepository(
         return id
     }
 
+    override suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int {
+        val members = playlistState.value.firstOrNull { it.id == id }?.trackIds.orEmpty()
+        return enqueueDownloads(members.filterTo(mutableSetOf(), confirmedTrackIds::contains))
+    }
+
     override suspend fun exportLibrary(output: java.io.OutputStream): Unit = error("Preview library")
-    override suspend fun importLibrary(input: java.io.InputStream): LibraryImportResult = error("Preview library")
+    override suspend fun importLibrary(input: java.io.InputStream, legacyServer: NavidromeServer?): LibraryImportResult = error("Preview library")
     override suspend fun deletePlaylist(id: Long) = playlistState.update { list -> list.filterNot { it.id == id } }
     private fun editPlaylist(id: Long, change: (Playlist) -> Playlist) =
         playlistState.update { list -> list.map { if (it.id == id) change(it) else it } }
     override suspend fun renamePlaylist(id: Long, name: String) = editPlaylist(id) { it.copy(name = name) }
+    override suspend fun playlistTrackIds(id: Long): List<String>? = playlistState.value.firstOrNull { it.id == id }?.trackIds
     override suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int?) = editPlaylist(playlistId) {
         val others = it.trackIds - trackId
         val at = (index ?: others.size).coerceIn(0, others.size)
@@ -286,11 +316,12 @@ class FakeLibraryRepository(
         editPlaylist(playlistId) { it.copy(trackIds = it.trackIds - trackId) }
 
     override suspend fun addRecentSearch(query: String) = recentState.update { (listOf(query) + (it - query)).take(12) }
+    override suspend fun removeRecentSearch(query: String) = recentState.update { it - query }
     override suspend fun clearRecentSearches() = recentState.update { emptyList() }
 
     private val listenState = MutableStateFlow(
         if (tracks.isEmpty()) emptyList() else {
-            val today = java.time.LocalDate.now().toEpochDay()
+            val today = LocalDate.now().toEpochDay()
             val random = java.util.Random(7)
             (0L until 40L).filter { it < 9 || random.nextInt(3) > 0 }.flatMap { ago ->
                 tracks.shuffled(random).take(1 + random.nextInt(4)).map { t ->
@@ -300,17 +331,21 @@ class FakeLibraryRepository(
         },
     )
 
-    override fun listeningStats(): Flow<ListeningStats> =
-        listenState.map { ListeningStats.from(it, java.time.LocalDate.now().toEpochDay()) }
+    override fun listeningStats(today: LocalDate): Flow<ListeningStats> =
+        listenState.map { ListeningStats.from(it, today.toEpochDay()) }
 
     override suspend fun clearListeningStats() = listenState.update { emptyList() }
 }
 
 class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerController {
+    private var lastOccurrence = 0L
+    private fun occurrences(count: Int) = List(count) { ++lastOccurrence }
+
     private val value = MutableStateFlow(
         if (initial.isEmpty()) PlayerState() else PlayerState(
             current = initial.first(),
             queue = initial,
+            queueOccurrences = occurrences(initial.size),
             currentIndex = 0,
             isPlaying = true,
             positionMs = 1_620_000,
@@ -335,14 +370,18 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
         }
     }
 
-    private fun show(queue: List<Track>, index: Int, playing: Boolean = true) {
+    private fun show(queue: List<Track>, index: Int, newQueueShuffle: Boolean? = null) {
         val track = queue.getOrNull(index)
+        val newOccurrences = newQueueShuffle?.let { occurrences(queue.size) }
         value.update {
             it.copy(
                 current = track,
                 queue = queue,
+                queueOccurrences = newOccurrences ?: it.queueOccurrences,
+                queueRevision = if (newOccurrences != null) it.queueRevision + 1 else it.queueRevision,
+                shuffle = newQueueShuffle ?: it.shuffle,
                 currentIndex = if (track == null) -1 else index,
-                isPlaying = playing && track != null,
+                isPlaying = track != null,
                 positionMs = 0,
                 durationMs = (track?.durationSec ?: 0) * 1000,
                 bufferedMs = (track?.durationSec ?: 0) * 600,
@@ -351,8 +390,7 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
     }
 
     override fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
-        value.update { it.copy(shuffle = shuffle) }
-        show(tracks, startIndex)
+        show(tracks, startIndex, newQueueShuffle = shuffle)
     }
     override fun playPause() = value.update { it.copy(isPlaying = !it.isPlaying) }
     override fun next() {
@@ -365,18 +403,60 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
     }
     override fun seekTo(positionMs: Long) = value.update { it.copy(positionMs = positionMs) }
     override fun skipToQueueIndex(index: Int) = show(value.value.queue, index)
-    override fun playNext(track: Track) = value.update {
-        it.copy(queue = it.queue.toMutableList().apply { add((it.currentIndex + 1).coerceIn(0, size), track) })
+    override fun playNext(track: Track) = addTracks(listOf(track), playNext = true)
+    override fun addToQueue(tracks: List<Track>) = addTracks(tracks, playNext = false)
+
+    private fun addTracks(tracks: List<Track>, playNext: Boolean) {
+        if (tracks.isEmpty()) return
+        val added = occurrences(tracks.size)
+        value.update { s ->
+            val index = if (playNext) (s.currentIndex + 1).coerceIn(0, s.queue.size) else s.queue.size
+            val queue = s.queue.toMutableList().apply { addAll(index, tracks) }
+            val updated = s.copy(
+                queue = queue,
+                queueOccurrences = s.queueOccurrences.toMutableList().apply { addAll(index, added) },
+                queueRevision = s.queueRevision + 1,
+            )
+            if (s.queue.isNotEmpty()) updated else {
+                val first = queue.first()
+                updated.copy(
+                    current = first,
+                    currentIndex = 0,
+                    isPlaying = true,
+                    positionMs = 0,
+                    durationMs = first.durationSec * 1000,
+                    bufferedMs = first.durationSec * 600,
+                )
+            }
+        }
     }
-    override fun addToQueue(track: Track) = value.update { it.copy(queue = it.queue + track) }
-    override fun removeFromQueue(index: Int) = value.update {
-        if (index !in it.queue.indices || index == it.currentIndex) it
-        else it.copy(queue = it.queue.filterIndexed { i, _ -> i != index }, currentIndex = if (index < it.currentIndex) it.currentIndex - 1 else it.currentIndex)
+    override fun removeFromQueue(index: Int, expected: PlayerState) = value.update { s ->
+        if (!s.sameQueueAs(expected) || index !in s.queue.indices || index == s.currentIndex) s
+        else s.copy(
+            queue = s.queue.filterIndexed { i, _ -> i != index },
+            queueOccurrences = s.queueOccurrences.filterIndexed { i, _ -> i != index },
+            queueRevision = s.queueRevision + 1,
+            currentIndex = if (index < s.currentIndex) s.currentIndex - 1 else s.currentIndex,
+        )
     }
-    override fun moveInQueue(from: Int, to: Int) = value.update { s ->
-        if (from !in s.queue.indices || to !in s.queue.indices) s else {
+    override fun clearUpNext(expected: PlayerState) = value.update { s ->
+        val upcoming = upNextIndices(s.queue.size, s.currentIndex)
+        if (!s.sameQueueAs(expected) || upcoming.isEmpty()) s
+        else s.copy(
+            queue = s.queue.take(upcoming.first),
+            queueOccurrences = s.queueOccurrences.take(upcoming.first),
+            queueRevision = s.queueRevision + 1,
+        )
+    }
+    override fun moveInQueue(from: Int, to: Int, expected: PlayerState) = value.update { s ->
+        if (!s.sameQueueAs(expected) || from !in s.queue.indices || to !in s.queue.indices || from == to) s else {
             val order = s.queue.indices.toMutableList().apply { add(to, removeAt(from)) }
-            s.copy(queue = order.map { s.queue[it] }, currentIndex = order.indexOf(s.currentIndex))
+            s.copy(
+                queue = order.map { s.queue[it] },
+                queueOccurrences = order.map { s.queueOccurrences[it] },
+                currentIndex = order.indexOf(s.currentIndex),
+                queueRevision = s.queueRevision + 1,
+            )
         }
     }
     override fun setShuffle(enabled: Boolean) = value.update { it.copy(shuffle = enabled) }

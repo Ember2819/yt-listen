@@ -2,6 +2,7 @@
 
 package dev.ytlisten.ui.library
 
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,22 +25,20 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-data class TrackList(
-    /** Everything in the library, ignoring the filters. */
-    val total: List<Track>,
-    val visible: List<Track>,
-)
+import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
 
 class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) : ViewModel() {
     private val sortState = MutableStateFlow(SortOrder.RECENTLY_ADDED)
     private val queryState = MutableStateFlow("")
     private val favouritesState = MutableStateFlow(false)
+    private val projectionScope = viewModelScope + Dispatchers.Default
 
     val sort: StateFlow<SortOrder> = sortState.asStateFlow()
     val favouritesOnly: StateFlow<Boolean> = favouritesState.asStateFlow()
@@ -48,18 +47,19 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
 
     private val sorted = sortState.flatMapLatest { deps.library.tracks(it) }
 
-    private val present = combine(sorted, app.hidden) { all, hidden -> all.filterNot { it.id in hidden } }
+    private val present: StateFlow<List<Track>?> = combine(sorted, app.hidden) { all, hidden ->
+        if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
+    }.stateIn(projectionScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val tracks: StateFlow<TrackList?> = combine(present, queryState, favouritesState) { all, text, favourites ->
-        val needle = text.trim()
-        TrackList(
-            all,
-            all.filter {
-                (!favourites || it.favorite) &&
-                    (needle.isEmpty() || it.title.contains(needle, true) || it.channelName.contains(needle, true))
-            },
-        )
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val tracks: StateFlow<TrackList?> = combine(present.filterNotNull(), queryState, favouritesState, ::filterLibraryTracks)
+        .stateIn(projectionScope, SharingStarted.WhileSubscribed(), null)
+
+    internal val overview = present.filterNotNull()
+        .map { all -> LibraryOverview(all.size, all.count { it.downloadState.showInDownloadStatus }) }
+        .stateIn(projectionScope, SharingStarted.WhileSubscribed(), LibraryOverview(0, 0))
+
+    internal val downloads: StateFlow<LibraryDownloads?> = present.filterNotNull().map(::groupLibraryDownloads)
+        .stateIn(projectionScope, SharingStarted.WhileSubscribed(), null)
 
     val channels: StateFlow<List<SavedChannel>?> = deps.library.channels()
         .map<List<SavedChannel>, List<SavedChannel>?> { it }
@@ -68,6 +68,18 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
     val playlists: StateFlow<List<Playlist>?> = deps.library.playlists()
         .map<List<Playlist>, List<Playlist>?> { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val playlistSummaries = combine(
+        present.filterNotNull().distinctUntilChanged(::samePlaylistMetadata),
+        playlists.filterNotNull(),
+        ::summarizePlaylists,
+    )
+
+    internal val playlistRows: StateFlow<List<LibraryPlaylist>?> = combine(
+        playlistSummaries,
+        deps.settings.settings.map { it.pinnedPlaylistIds }.distinctUntilChanged(),
+        ::orderLibraryPlaylists,
+    ).stateIn(projectionScope, SharingStarted.WhileSubscribed(), null)
 
     val storage: StateFlow<Long> = deps.library.storageUsed()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
@@ -84,7 +96,7 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
 
     fun onQueryChange(value: String) {
         query = value
-        queryState.value = value
+        queryState.value = value.trim()
     }
 
     fun toggleFavouritesOnly() {
@@ -107,6 +119,11 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
     /** Selected tracks in the order they are listed. */
     fun selectedTracks(): List<Track> = tracks.value?.total.orEmpty().filter { it.id in selection }
 
+    internal suspend fun playlistTracks(playlist: Playlist): List<Track> = withContext(Dispatchers.Default) {
+        val byId = present.value.orEmpty().associateBy { it.id }
+        playlist.trackIds.mapNotNull(byId::get)
+    }
+
     fun deleteSelected() {
         app.removeTracks(selectedTracks())
         clearSelection()
@@ -114,6 +131,13 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
 
     fun retryAll(failed: List<Track>) = app.perform("Couldn't retry") {
         failed.forEach { deps.library.retryDownload(it.id) }
+    }
+
+    internal fun refreshDownloads() {
+        viewModelScope.launch {
+            attempt { deps.library.reconcileCompletedDownloads() }
+                .onFailure { Log.w("Library", "Couldn't reconcile completed downloads", it) }
+        }
     }
 
     fun refreshChannels() {
@@ -150,9 +174,28 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
         deps.library.renamePlaylist(id, name)
     }
 
+    fun setPlaylistPinned(id: Long, pinned: Boolean) = app.perform(
+        if (pinned) "Couldn't pin the playlist" else "Couldn't unpin the playlist",
+    ) {
+        updatePlaylistPin(id, pinned)
+    }
+
     fun deletePlaylist(id: Long) = app.perform("Couldn't delete the playlist") {
         deps.library.deletePlaylist(id)
+        // Deletion succeeded even if removing the now-unused preference fails.
+        attempt { updatePlaylistPin(id, false) }
         app.message("Playlist deleted")
+    }
+
+    private suspend fun updatePlaylistPin(id: Long, pinned: Boolean) {
+        deps.settings.update { settings ->
+            val ids = settings.pinnedPlaylistIds
+            when {
+                pinned == (id in ids) -> settings
+                pinned -> settings.copy(pinnedPlaylistIds = listOf(id) + ids)
+                else -> settings.copy(pinnedPlaylistIds = ids - id)
+            }
+        }
     }
 
     fun isReady(track: Track) = track.downloadState == DownloadState.DONE

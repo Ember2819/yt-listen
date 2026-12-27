@@ -111,7 +111,7 @@ fun SlateTheme(
         LocalDitherAccents provides if (ditherAccents) intensity else 0f,
         LocalReduceMotion provides reduceMotion,
     ) {
-        val scheme = remember(colors) { colors.toMaterial() }
+        val scheme = remember(colors, palette) { colors.toMaterial(palette) }
         MaterialTheme(
             colorScheme = scheme,
             typography = type.toMaterial(),
@@ -133,7 +133,7 @@ fun SlateTheme(
     }
 }
 
-private fun SlateColors.toMaterial() =
+internal fun SlateColors.toMaterial(palette: ColorPalette) =
     (if (isDark) darkColorScheme() else lightColorScheme()).copy(
         primary = accent,
         onPrimary = onAccent,
@@ -161,7 +161,7 @@ private fun SlateColors.toMaterial() =
         surfaceContainerHighest = high,
         inverseSurface = text,
         inverseOnSurface = bg,
-        inversePrimary = accent,
+        inversePrimary = palette.variant(dark = !isDark).accent,
         outline = hairlineStrong,
         outlineVariant = hairline,
         error = danger,

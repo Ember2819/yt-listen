@@ -7,18 +7,24 @@ import android.media.MediaMuxer
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.HttpStatusException
 import dev.ytlisten.extract.ResolvedStream
-import dev.ytlisten.extract.await
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
@@ -34,9 +40,15 @@ internal object HlsPlaylist {
         val base = URI(url)
         var init: String? = null
         val segments = ArrayList<String>()
+        var awaitingSegment = false
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-KEY:") && "METHOD=NONE" !in line -> throw IOException("The stream is encrypted")
+                line == "#EXT-X-GAP" || line.startsWith("#EXT-X-SKIP:") -> throw IOException("Incomplete HLS playlist")
+                line.startsWith("#EXTINF:") -> {
+                    if (awaitingSegment) throw IOException("Missing HLS segment")
+                    awaitingSegment = true
+                }
                 line.startsWith("#EXT-X-STREAM-INF:") || line.startsWith("#EXT-X-BYTERANGE:") || "BYTERANGE=" in line && line.startsWith("#EXT-X-MAP:") ->
                     throw IOException("Unsupported HLS playlist")
                 line.startsWith("#EXT-X-MAP:") -> {
@@ -44,9 +56,13 @@ internal object HlsPlaylist {
                     if (init != null && init != map) throw IOException("Unsupported HLS playlist")
                     init = map
                 }
-                !line.startsWith("#") -> segments += base.resolve(line).toString()
+                !line.startsWith("#") -> {
+                    segments += base.resolve(line).toString()
+                    awaitingSegment = false
+                }
             }
         }
+        if (awaitingSegment) throw IOException("Missing HLS segment")
         if (segments.isEmpty()) throw IOException("The HLS playlist is empty")
         if ("#EXT-X-ENDLIST" !in lines) throw IOException("Live streams can't be saved")
         return listOfNotNull(init) + segments
@@ -57,11 +73,16 @@ internal object HlsPlaylist {
  * Downloads an HLS stream into one audio file. MP3 segments simply follow each other; AAC ones are fragments, which
  * are rewritten into an ordinary MP4 so the file can be seeked and other apps can open it.
  */
-internal class HlsDownloader(private val parallel: Int = 4) {
+internal class HlsDownloader(
+    private val parallel: Int = 4,
+    private val client: OkHttpClient = Http.downloadClient,
+) {
 
     /** Downloads into [part] from the start, reporting progress 0..1. Returns the number of bytes in it. */
-    suspend fun download(stream: ResolvedStream, part: File, onProgress: suspend (Float) -> Unit): Long = withContext(Dispatchers.IO) {
+    suspend fun download(stream: ResolvedStream, part: File, meta: File, onProgress: suspend (Float) -> Unit): Long = withContext(Dispatchers.IO) {
         part.parentFile?.mkdirs()
+        // The same .part can have a progressive download's resume metadata from an earlier attempt.
+        if (meta.exists() && !meta.delete()) throw IOException("Couldn't clear partial download metadata")
         join(stream, part, onProgress)
         if (stream.ext == "m4a") {
             val remuxed = File(part.path + ".m4a")
@@ -77,37 +98,138 @@ internal class HlsDownloader(private val parallel: Int = 4) {
 
     /** Writes every segment into [out], in order. */
     internal suspend fun join(stream: ResolvedStream, out: File, onProgress: suspend (Float) -> Unit) {
-        val files = HlsPlaylist.parse(stream.url, String(fetch(stream.url, stream.headers)))
-        var done = 0
-        out.outputStream().use { sink ->
+        // Relative URIs are based on the final playlist address, which can be on a different CDN.
+        val (url, playlist) = fetch(stream.url, stream.headers) { response, body ->
+            val source = body.source()
+            if (body.contentLength() > MAX_PLAYLIST_BYTES || source.request(MAX_PLAYLIST_BYTES + 1)) {
+                throw PermanentFailure("HLS playlist is too large")
+            }
+            val bytes = source.readByteArray()
+            checkBodySize(body, bytes.size.toLong())
+            response.request.url.toString() to bytes.decodeToString()
+        }
+        val files = HlsPlaylist.parse(url, playlist)
+        RandomAccessFile(out, "rw").use { sink ->
+            sink.setLength(0)
+            val writer = SegmentWriter(sink)
+            var done = 0
             for (batch in files.chunked(parallel)) {
-                val parts = coroutineScope { batch.map { async { fetch(it, stream.headers) } }.awaitAll() }
-                parts.forEach { sink.write(it) }
+                coroutineScope {
+                    var tail: Deferred<Unit>? = null
+                    for (segment in batch) {
+                        val previous = tail
+                        tail = async(start = CoroutineStart.UNDISPATCHED) {
+                            writer.downloadSegment(segment, stream.headers, previous)
+                        }
+                    }
+                }
                 done += batch.size
                 onProgress(done.toFloat() / files.size)
             }
         }
     }
 
-    private suspend fun fetch(url: String, headers: Map<String, String>): ByteArray {
+    private inner class SegmentWriter(private val sink: RandomAccessFile) {
+        private val buffer = ByteArray(64 * 1024)
+        @Volatile private var writing = false
+
+        suspend fun downloadSegment(url: String, headers: Map<String, String>, previous: Deferred<Unit>?) {
+            val appended = fetch(url, headers, previous) { _, body ->
+                // Start requests in parallel, but let only the next writer read its body. A slow
+                // writer can take as long as it needs without discarding the responses behind it.
+                if (previous != null) {
+                    while (withTimeoutOrNull(ORDER_WAIT_MS) { previous.await() } == null) {
+                        // On a serial server this response can hold up the earlier request. Close
+                        // it only if there is no active writer and retry in turn.
+                        if (!writing && !previous.isCompleted) return@fetch false
+                    }
+                }
+                appendSegment(body)
+                true
+            }
+            if (!appended) {
+                previous?.await()
+                fetch(url, headers) { _, body -> appendSegment(body) }
+            }
+        }
+
+        private suspend fun appendSegment(body: ResponseBody) {
+            val start = writeFile { sink.filePointer }
+            writing = true
+            try {
+                val input = body.byteStream()
+                var size = 0L
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    coroutineContext.ensureActive()
+                    writeFile { sink.write(buffer, 0, count) }
+                    size += count
+                }
+                checkBodySize(body, size)
+            } catch (e: Throwable) {
+                // A retry must begin after the last complete segment.
+                writeFile {
+                    sink.setLength(start)
+                    sink.seek(start)
+                }
+                throw e
+            } finally {
+                writing = false
+            }
+        }
+    }
+
+    private class PermanentFailure(message: String, cause: IOException? = null) : IOException(message, cause)
+
+    private inline fun <T> writeFile(block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        // A full disk can't be fixed by requesting the same audio from the server again.
+        throw PermanentFailure(e.message ?: "Couldn't write the download", e)
+    }
+
+    private fun checkBodySize(body: ResponseBody, size: Long) {
+        if (size == 0L) throw IOException("Empty response body")
+        val declaredSize = body.contentLength()
+        if (declaredSize >= 0 && size != declaredSize) throw IOException("Incomplete response body")
+    }
+
+    private suspend fun <T> fetch(
+        url: String,
+        headers: Map<String, String>,
+        previous: Deferred<Unit>? = null,
+        read: suspend (Response, ResponseBody) -> T,
+    ): T {
         var delayMs = 1_000L
-        for (attempt in 1..ATTEMPTS) {
+        var failures = 0
+        while (true) {
             try {
                 val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-                return Http.downloadClient.newCall(request).await().use { r ->
+                return client.newCall(request).useDownloadResponse { r ->
                     if (r.code in REJECTED) throw StreamRejectedException(r.code, "HTTP ${r.code}")
-                    if (!r.isSuccessful) throw HttpStatusException(r.code, url)
-                    withContext(Dispatchers.IO) { r.body?.bytes() } ?: throw IOException("Empty response body")
+                    // Only a whole resource can be joined. A 202 response may just describe a pending job.
+                    if (r.code != 200) throw HttpStatusException(r.code, url)
+                    if (r.header("Content-Range") != null) throw IOException("Incomplete HLS response")
+                    val body = r.body ?: throw IOException("Empty response body")
+                    withContext(Dispatchers.IO) { read(r, body) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
-                if (e is StreamRejectedException || attempt == ATTEMPTS) throw e
+                if (e is StreamRejectedException || e is PermanentFailure) throw e
+                // A serial server may be busy sending the previous segment. A speculative
+                // request must not exhaust its retries or cancel that working transfer.
+                if (e is SocketTimeoutException && previous != null && !previous.isCompleted) {
+                    previous.await()
+                    continue
+                }
+                if (++failures == ATTEMPTS) throw e
                 delay(delayMs)
                 delayMs *= 2
             }
         }
-        error("unreachable")
     }
 
     private suspend fun remux(input: File, output: File) {
@@ -146,6 +268,8 @@ internal class HlsDownloader(private val parallel: Int = 4) {
 
     private companion object {
         const val ATTEMPTS = 4
+        const val ORDER_WAIT_MS = 1_000L
+        const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
         val REJECTED = setOf(401, 403, 404, 410)
     }
 }

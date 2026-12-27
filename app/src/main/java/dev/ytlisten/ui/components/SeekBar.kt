@@ -27,12 +27,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -46,6 +48,7 @@ import dev.ytlisten.ui.dither.rememberProgressDots
 import dev.ytlisten.ui.dither.tileBrush
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.ui.theme.SlateColors
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -59,6 +62,27 @@ private val PLAYED_TAIL = 36.dp
 /** The gap that parts two chapters, and the least there has to be between two gaps. */
 private val GAP = 2.5.dp
 private val MIN_PART = 6.dp
+
+internal fun SlateColors.seekBarTrackColor(): Color =
+    if (isDark) hairlineStrong else textTertiary.copy(alpha = 0.82f).compositeOver(surface)
+
+internal fun SemanticsPropertyReceiver.seekBarSemantics(
+    description: String,
+    fraction: Float,
+    enabled: Boolean,
+    onSeek: (Float) -> Unit,
+) {
+    contentDescription = description
+    progressBarRangeInfo = ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+    if (enabled) {
+        setProgress {
+            onSeek(it.coerceIn(0f, 1f))
+            true
+        }
+    } else {
+        disabled()
+    }
+}
 
 private fun marksPath(marks: List<Float>, left: Float, span: Float, height: Float, gap: Float, minPart: Float): Path? {
     val path = Path()
@@ -88,6 +112,9 @@ fun SeekBar(
     marks: List<Float> = emptyList(),
 ) {
     val colors = Slate.colors
+    val trackColor = colors.seekBarTrackColor()
+    // The thinner light track stays distinct from the accent even when their luminance is close.
+    val trackThickness = if (colors.isDark) 4.dp else 2.dp
     val dots = if (dither > 0f) rememberProgressDots(accent) else null
     val haptics = rememberHaptics()
     var held by remember { mutableStateOf(false) }
@@ -113,9 +140,7 @@ fun SeekBar(
             .fillMaxWidth()
             .height(40.dp)
             .semantics {
-                contentDescription = description
-                progressBarRangeInfo = ProgressBarRangeInfo(current().coerceIn(0f, 1f), 0f..1f)
-                if (enabled) setProgress { seek(it.coerceIn(0f, 1f)); true } else disabled()
+                seekBarSemantics(description, current(), enabled) { seek(it) }
             }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
@@ -172,6 +197,7 @@ fun SeekBar(
                     addRoundRect(RoundRect(insetPx - cap, size.height / 2 - cap, size.width - insetPx + cap, size.height / 2 + cap, CornerRadius(cap)))
                 }
                 val gaps = marksPath(marks, insetPx, size.width - insetPx * 2, size.height, GAP.toPx(), MIN_PART.toPx())
+                val trackStroke = trackThickness.toPx()
                 onDrawBehind {
                     val pad = inset.toPx()
                     val span = size.width - pad * 2
@@ -182,7 +208,7 @@ fun SeekBar(
                     val played = if (enabled) accent else colors.textTertiary
                     val radius = (5.5.dp + 3.dp * grow.value).toPx()
                     val line: DrawScope.() -> Unit = {
-                        drawLine(colors.hairlineStrong, Offset(pad, mid), Offset(pad + span, mid), thickness, StrokeCap.Round)
+                        drawLine(trackColor, Offset(pad, mid), Offset(pad + span, mid), trackStroke, StrokeCap.Round)
                         val loaded = buffered().coerceIn(0f, 1f)
                         if (loaded > value) {
                             val end = pad + loaded * span

@@ -3,6 +3,10 @@ package dev.ytlisten.playback
 /** Where playback starts in a restored queue. */
 internal data class QueueStart(val index: Int, val positionMs: Long) {
     companion object {
+        /** A finished queue should replay from the beginning, just like the Play button. */
+        fun forSave(index: Int, positionMs: Long, ended: Boolean): QueueStart =
+            if (ended) QueueStart(0, 0) else QueueStart(index, positionMs.coerceAtLeast(0))
+
         /**
          * The place in a saved queue once the tracks that are no longer in the library have been dropped, leaving only
          * those in [kept]. If the track that was playing is itself gone, the next one starts from its beginning.

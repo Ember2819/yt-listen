@@ -1,8 +1,10 @@
 package dev.ytlisten.playback
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
@@ -10,14 +12,17 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
+import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -39,12 +44,18 @@ import com.google.common.util.concurrent.ListenableFuture
 import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.Engine
+import dev.ytlisten.data.ListeningClockSample
+import dev.ytlisten.data.ListeningSession
 import dev.ytlisten.data.PlaybackSnapshot
+import dev.ytlisten.data.QueuedStream
+import dev.ytlisten.data.restoredTracks
 import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.AllSourcesFailedException
 import dev.ytlisten.extract.ErrorText
 import dev.ytlisten.extract.Http
 import dev.ytlisten.widget.PlaybackWidgetBridge
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,7 +67,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZonedDateTime
 
 /**
  * Media3 library service hosting the ExoPlayer. Media3's default notification provides the native media
@@ -72,13 +86,17 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var trackResolver: TrackResolver
     private var session: MediaLibrarySession? = null
     private val scope: CoroutineScope = MainScope()
+    private var stopObservingServer: (() -> Unit)? = null
+    private val playerReleased = CompletableDeferred<Unit>()
 
     private var loudness: LoudnessEnhancer? = null
     private var normalize = false
 
     private var sleepJob: Job? = null
     private var sleepEndsAt: Long? = null
-    private var sleepAtEndOfTrack = false
+    private var sleepOccurrence: Long? = null
+    private val sleepAtEndOfTrack get() = sleepOccurrence != null
+    private var queueRevision = 0L
     /** "Loop playlists": with repeat off, a finished queue starts over from its first track. */
     private var loopQueue = false
 
@@ -86,17 +104,30 @@ class PlaybackService : MediaLibraryService() {
     private var errorRetries = 0
     private var consecutiveSkips = 0
     private var restoring: Job? = null
+    private var applyingRestore = false
+    private var pendingSave: Job? = null
     private var currentFavorite = false
     private var favoriteJob: Job? = null
     /** The volume to return to while the sleep timer is fading out. */
     private var fadingFrom: Float? = null
-    /** Looking up where a long track was left; its saved position must not be overwritten until that's done. */
-    private var resumeLookup: Job? = null
+    private val bookmarks by lazy {
+        val appEngine = engine
+        PlaybackBookmarks(
+            scope, appEngine.playbackSaves,
+            readPosition = { id -> appEngine.library.getEntity(id)?.let(::resumePositionFor) ?: 0L },
+            writePosition = { id, position -> appEngine.library.savePosition(id, position) },
+        )
+    }
     /** elapsedRealtime when playback last started, or 0 while it isn't running. */
     private var playingSince = 0L
     private val spectrum = SpectrumTap()
     private lateinit var haptics: HapticBass
     private var widgets: PlaybackWidgetBridge? = null
+    private val listeningClockChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            flushListening()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -136,7 +167,7 @@ class PlaybackService : MediaLibraryService() {
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(30_000)
             .build()
-        player = ShufflingPlayer(exo)
+        player = ShufflingPlayer(exo) { it.queueOccurrence.takeIf { token -> token != 0L } }
         exo.addListener(listener)
 
         val sessionActivity = PendingIntent.getActivity(
@@ -153,6 +184,8 @@ class PlaybackService : MediaLibraryService() {
         widgets = PlaybackWidgetBridge(this, exo)
 
         observeSettings()
+        val clockChanges = IntentFilter(Intent.ACTION_TIME_CHANGED).apply { addAction(Intent.ACTION_TIMEZONE_CHANGED) }
+        ContextCompat.registerReceiver(this, listeningClockChanges, clockChanges, ContextCompat.RECEIVER_NOT_EXPORTED)
         restoreIfEmpty()
         startPeriodicSave()
     }
@@ -165,6 +198,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(listeningClockChanges)
+        stopObservingServer?.invoke()
         saveState()
         widgets?.release()
         widgets = null
@@ -178,13 +213,54 @@ class PlaybackService : MediaLibraryService() {
         stopListening()
         exo.removeListener(listener)
         exo.release()
+        playerReleased.complete(Unit)
         haptics.release()
         super.onDestroy()
     }
 
     // ---- settings: skip silence, volume normalisation, looping and haptic bass ----
 
+    private fun closeRemoteSource(id: String) {
+        // Keep the queue and position, so the listener can reconnect and resume.
+        exo.pause()
+        exo.stop()
+        trackResolver.invalidate(id, rejected = false)
+    }
+
+    private fun discardStaleServerBuffers() {
+        val current = exo.currentMediaItem
+        if (current != null && trackResolver.hasStaleServerBuffer(current.serverSourceKey)) {
+            closeRemoteSource(current.mediaId)
+            return
+        }
+        val currentIndex = exo.currentMediaItemIndex
+        for (index in 0 until exo.mediaItemCount) {
+            if (index == currentIndex) continue
+            val item = exo.getMediaItemAt(index)
+            if (trackResolver.hasStaleServerBuffer(item.serverSourceKey)) {
+                // Recreate this occurrence's source in place, keeping the playing source and its position.
+                exo.replaceMediaItem(index, item.withFreshServerSource())
+            }
+        }
+    }
+
+    /** Flush buffered audio on Media3's playback thread before the new account becomes visible. */
+    private suspend fun beforeServerChange() = withContext(Dispatchers.Main.immediate) {
+        if (!scope.isActive) return@withContext
+        discardStaleServerBuffers()
+        // The application thread may already see an all-local queue while the renderer is still
+        // processing a removal of the old server item. Wait for those earlier edits as well.
+        val flushed = CompletableDeferred<Unit>()
+        if (Handler(exo.playbackLooper).post { flushed.complete(Unit) }) {
+            select<Unit> {
+                flushed.onAwait { }
+                playerReleased.onAwait { }
+            }
+        }
+    }
+
     private fun observeSettings() {
+        stopObservingServer = engine.navidromeStore.sessions.beforeChange(::beforeServerChange)
         scope.launch {
             engine.settings.settings.map { it.skipSilence to it.normalizeVolume }.distinctUntilChanged().collect { (skip, norm) ->
                 exo.skipSilenceEnabled = skip
@@ -221,30 +297,66 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- state persistence ----
 
-    private fun snapshot(): PlaybackSnapshot? {
-        if (exo.mediaItemCount == 0) return null
+    private class StoredQueue(
+        val ids: List<String>,
+        val streams: Map<String, QueuedStream>,
+        val occurrences: LongArray,
+    )
+    private var storedQueue: StoredQueue? = null
+
+    /** Capture the queue once per structural change, not on every seek and ten-second position save. */
+    private fun queueForSave(): StoredQueue {
+        storedQueue?.let { return it }
+        val streams = mutableMapOf<String, QueuedStream>()
+        val occurrences = LongArray(exo.mediaItemCount)
+        val ids = List(exo.mediaItemCount) { index ->
+            val item = exo.getMediaItemAt(index)
+            occurrences[index] = item.queueOccurrence
+            if (item.isQueuedStream) {
+                val metadata = item.mediaMetadata
+                streams[item.mediaId] = QueuedStream(
+                    metadata.title?.toString().orEmpty().take(512),
+                    metadata.artist?.toString().orEmpty().take(256),
+                    metadata.durationMs?.div(1000) ?: -1,
+                )
+            }
+            item.mediaId
+        }
+        return StoredQueue(ids, streams, occurrences).also { storedQueue = it }
+    }
+
+    private fun snapshot(ended: Boolean): PlaybackSnapshot {
+        val queue = queueForSave()
+        val start = QueueStart.forSave(exo.currentMediaItemIndex, exo.currentPosition, ended)
         return PlaybackSnapshot(
-            queueIds = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId },
-            index = exo.currentMediaItemIndex,
-            positionMs = exo.currentPosition.coerceAtLeast(0),
+            queueIds = queue.ids,
+            streams = queue.streams,
+            index = start.index,
+            positionMs = start.positionMs,
             shuffle = exo.shuffleModeEnabled,
             repeat = when (exo.repeatMode) { Player.REPEAT_MODE_ALL -> RepeatMode.ALL; Player.REPEAT_MODE_ONE -> RepeatMode.ONE; else -> RepeatMode.OFF },
             speed = exo.playbackParameters.speed,
+            originalOrderIndices = if (queue.ids.isEmpty()) null else player.snapshotOriginalOrder(queueRevision),
         )
     }
 
     /** Persists queue/position and the current track's resume position. Uses the app scope so it outlives the service. */
-    private fun saveState() {
+    private fun saveState(allowEmpty: Boolean = false) {
         if (!::exo.isInitialized || restoring?.isActive == true) return
-        val snap = snapshot() ?: return
-        val id = exo.currentMediaItem?.mediaId
+        if (!allowEmpty && exo.mediaItemCount == 0) return
+        val ended = exo.playbackState == Player.STATE_ENDED
+        val snap = snapshot(ended)
+        val occurrences = queueForSave().occurrences
+        val current = exo.currentMediaItem
+        val id = current?.mediaId
         val pos = exo.currentPosition
         val dur = exo.duration
-        val settled = resumeLookup?.isActive != true
-        engine.scope.launch {
-            engine.playbackState.save(snap)
+        // The queued write only needs captured playback data and the process-wide engine.
+        val appEngine = engine
+        bookmarks.enqueueQueueSave(current?.bookmarkItem()?.takeUnless { ended }, snap.positionMs) { position, settled ->
+            appEngine.playbackState.save(snap.copy(positionMs = position), occurrences)
             if (settled && id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
-                engine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
+                appEngine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
             }
         }
     }
@@ -263,20 +375,30 @@ class PlaybackService : MediaLibraryService() {
 
     private fun restoreIfEmpty() {
         if (exo.mediaItemCount > 0) return
+        val revision = queueRevision
+        val previousSave = engine.playbackSaves.lastSave
         restoring = scope.launch {
             try {
-                val snap = engine.playbackState.load() ?: return@launch
-                val items = withContext(Dispatchers.IO) { buildItems(snap.queueIds) }
-                if (items.isEmpty() || exo.mediaItemCount > 0) return@launch
+                // The previous service may still be persisting its final snapshot.
+                previousSave?.join()
+                val (snap, items) = engine.playbackState.loadForRestore { snapshot ->
+                    withContext(Dispatchers.IO) { buildItems(snapshot) }
+                } ?: return@launch
+                if (items.isEmpty() || exo.mediaItemCount > 0 || revision != queueRevision) return@launch
                 val start = snap.startIn(items)
+                applyingRestore = true
                 exo.setMediaItems(items, start.index, start.positionMs)
-                player.restoreShuffleFlag(snap.shuffle)
+                player.restoreShuffleFlag(snap.shuffle, snap.originalOrder, snap.originalOrderIndices, snap.queueIds)
                 exo.repeatMode = snap.repeat.toPlayer()
                 exo.setPlaybackSpeed(snap.speed.coerceIn(0.25f, 3f))
                 // Not prepared: avoids network use and a notification until the user presses play
                 // (Media3 prepares automatically on play).
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 Log.w(TAG, "Restore failed", e)
+            } finally {
+                applyingRestore = false
             }
         }
     }
@@ -284,8 +406,14 @@ class PlaybackService : MediaLibraryService() {
     private fun PlaybackSnapshot.startIn(items: List<MediaItem>) =
         QueueStart.after(queueIds, index, positionMs, items.mapTo(HashSet()) { it.mediaId })
 
-    private suspend fun buildItems(ids: List<String>): List<MediaItem> =
-        engine.library.getEntities(ids).map { MediaItems.fromEntity(this, engine.storage, it) }
+    private suspend fun buildItems(snapshot: PlaybackSnapshot): List<MediaItem> {
+        val rows = engine.library.getEntities(snapshot.queueIds)
+        val saved = if (snapshot.streams.isEmpty()) emptySet() else rows.mapTo(HashSet()) { it.id }
+        return snapshot.restoredTracks(rows).map {
+            val stream = it.id in snapshot.streams && it.id !in saved
+            MediaItems.fromEntity(this, engine.storage, it).asNewOccurrence(stream)
+        }
+    }
 
     /** Media3 turns Android Auto's playFromSearch and prepareFromSearch into an item with a query and no id. */
     private suspend fun resolveSearch(
@@ -295,15 +423,19 @@ class PlaybackService : MediaLibraryService() {
         if (request.resume) {
             restoring?.join()
             if (exo.mediaItemCount > 0) {
-                val queue = List(exo.mediaItemCount) { exo.getMediaItemAt(it) }
+                val queue = player.itemsForResumption()
                 val ended = exo.playbackState == Player.STATE_ENDED
                 return MediaSession.MediaItemsWithStartPosition(
                     queue, if (ended) 0 else exo.currentMediaItemIndex, if (ended) 0L else exo.currentPosition,
                 )
             }
         }
-        val tracks = withContext(Dispatchers.IO) {
-            if (request.resume) return@withContext engine.db.tracks().recent(50)
+        val (tracks, occurrences) = withContext(Dispatchers.IO) {
+            if (request.resume) {
+                val limit = 50
+                val reserved = QueueOccurrences(limit)
+                return@withContext engine.db.tracks().recent(limit) to reserved
+            }
             val playlists = engine.db.playlists()
             val playlistId = request.playlistId(playlists.playlists())
             val ids = when {
@@ -311,7 +443,8 @@ class PlaybackService : MediaLibraryService() {
                 request.playlistOnly -> emptyList()
                 else -> request.trackIds(engine.db.tracks().searchable())
             }
-            engine.library.getEntities(ids)
+            val reserved = QueueOccurrences(ids.size)
+            engine.library.getEntities(ids) to reserved
         }
         if (tracks.isEmpty()) {
             val message = "No matching music in your library."
@@ -319,37 +452,80 @@ class PlaybackService : MediaLibraryService() {
             // A failed request leaves the existing queue intact. Returning an empty list would clear it.
             throw UnsupportedOperationException(message)
         }
-        val items = withContext(Dispatchers.IO) { tracks.map { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) } }
-        return MediaSession.MediaItemsWithStartPosition(items, 0, resumePositionFor(tracks.first()))
+        val items = withContext(Dispatchers.IO) {
+            tracks.mapIndexed { index, track ->
+                MediaItems.fromEntity(this@PlaybackService, engine.storage, track)
+                    .asNewOccurrence(occurrence = occurrences[index])
+            }
+        }
+        return MediaSession.MediaItemsWithStartPosition(items, 0, bookmarks.resumePosition(tracks.first().id))
     }
 
     // ---- player events ----
 
     private val listener = object : Player.Listener {
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                queueRevision++
+                storedQueue = null
+                // An explicit playlist wins even if it is cleared again before the database read finishes.
+                if (!applyingRestore) restoring?.cancel()
+                bookmarks.onPlaylistChanged(exo.currentMediaItem?.bookmarkItem())
+                publishExtras()
+            }
+        }
+
+        override fun onEvents(player: Player, events: Player.Events) {
+            bookmarks.finishEventBatch()
+            // The periodic save only runs while playing. Persist edits made while paused too.
+            if (events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
+                    Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+                )
+            ) {
+                pendingSave?.cancel()
+                pendingSave = scope.launch {
+                    delay(250) // coalesce the moves in a shuffle or a series of seeks
+                    saveState()
+                }
+            }
+        }
+
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             spectrum.speed = playbackParameters.speed
             haptics.speed = playbackParameters.speed
         }
 
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            bookmarks.onDiscontinuity(reason, oldPosition.mediaItem?.mediaId, oldPosition.windowUid != newPosition.windowUid)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (mediaItem != null && trackResolver.hasStaleServerBuffer(mediaItem.serverSourceKey)) {
+                closeRemoteSource(mediaItem.mediaId)
+            }
+            // Skipping or replacing the armed occurrence must not put a later track to sleep.
+            if (sleepAtEndOfTrack && sleepOccurrence != mediaItem?.queueOccurrence) setSleepAtEndOfTrack(false)
             countedCurrent = false
             errorRetries = 0
             // Credit the time so far to the track that just ended, then start timing the new one.
             stopListening()
             if (exo.isPlaying) startListening()
-            val id = mediaItem?.mediaId ?: return
+            // Playlist starts and service restore already provide their own starting position.
+            bookmarks.onTransition(mediaItem?.bookmarkItem(), reason, exo.playerError != null) { item, resume ->
+                if (exo.currentMediaItem?.bookmarkItem() == item && exo.currentPosition < BOOKMARK_SEEK_WINDOW_MS) exo.seekTo(resume)
+            }
+            if (mediaItem == null) {
+                favoriteJob?.cancel()
+                trackResolver.retainOnly(emptySet())
+                saveState(allowEmpty = true)
+                return
+            }
+            val id = mediaItem.mediaId
             trackResolver.retainOnly(setOf(id))
             updateWakeMode(mediaItem)
             if (exo.isPlaying) countPlay()
-            // Resume long tracks where the user left off (playlist changes are handled in onSetMediaItems).
-            resumeLookup?.cancel()
-            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
-                resumeLookup = scope.launch {
-                    val e = engine.library.getEntity(id) ?: return@launch
-                    val resume = resumePositionFor(e)
-                    if (resume > 0 && exo.currentMediaItem?.mediaId == id && exo.currentPosition < 5_000) exo.seekTo(resume)
-                }
-            }
             refreshFavorite(id)
             saveState()
         }
@@ -378,7 +554,9 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
-                exo.currentMediaItem?.mediaId?.let { id -> engine.scope.launch { engine.library.savePosition(id, 0) } }
+                // Replaying a single item may seek within the same window without a transition.
+                countedCurrent = false
+                bookmarks.onQueueEnded(exo.currentMediaItem?.mediaId, exo.currentPosition, exo.duration)
                 if (sleepAtEndOfTrack) setSleepAtEndOfTrack(false)
                 // playWhenReady is false when a sleep timer paused at the end, which must not loop.
                 else if (wrapsQueue() && exo.playWhenReady) {
@@ -395,9 +573,14 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val id = exo.currentMediaItem?.mediaId
+            val item = exo.currentMediaItem
+            val id = item?.mediaId
             Log.w(TAG, "Playback error on $id: ${error.errorCodeName}", error)
             if (id == null) return
+            if (trackResolver.hasStaleServerBuffer(item.serverSourceKey)) {
+                closeRemoteSource(id)
+                return
+            }
             forgiveErrors()
             val httpRejected = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                 (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode in listOf(401, 403, 404, 410)
@@ -449,9 +632,11 @@ class PlaybackService : MediaLibraryService() {
         val meta = exo.currentMediaItem?.mediaMetadata
         val title = meta?.title?.toString().orEmpty()
         val channel = meta?.artist?.toString().orEmpty()
+        val day = LocalDate.now().toEpochDay()
+        val playSequence = engine.library.captureListeningPlay()
         engine.scope.launch {
             engine.library.markPlayed(id)
-            runCatching { engine.library.recordListening(id, title, channel, ms = 0, plays = 1) }
+            runCatching { engine.library.recordPlay(id, title, channel, day, playSequence) }
                 .onFailure { Log.w(TAG, "Couldn't record a play", it) }
             // Songs from the listener's server count there too.
             engine.navidromeBackend.scrobble(id)
@@ -460,38 +645,35 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- listening stats: wall-clock time spent actually playing, credited per track and day ----
 
-    private var listenId: String? = null
-    private var listenTitle = ""
-    private var listenChannel = ""
-    private var listenSince = 0L // elapsedRealtime of the last flush
+    private var listening: ListeningSession? = null
+
+    private fun listeningClockSample() = ListeningClockSample(SystemClock.elapsedRealtime(), ZonedDateTime.now())
 
     private fun startListening() {
-        if (listenId != null) return
+        if (listening != null) return
         val item = exo.currentMediaItem ?: return
-        listenId = item.mediaId
-        listenTitle = item.mediaMetadata.title?.toString().orEmpty()
-        listenChannel = item.mediaMetadata.artist?.toString().orEmpty()
-        listenSince = SystemClock.elapsedRealtime()
+        listening = ListeningSession(
+            item.mediaId,
+            item.mediaMetadata.title?.toString().orEmpty(),
+            item.mediaMetadata.artist?.toString().orEmpty(),
+            listeningClockSample(),
+        )
     }
 
     /** Records the time since the last flush; keeps timing. Called often so a killed process loses little. */
     private fun flushListening() {
-        val id = listenId ?: return
-        val now = SystemClock.elapsedRealtime()
-        val ms = now - listenSince
-        listenSince = now
-        if (ms <= 0) return
-        val title = listenTitle
-        val channel = listenChannel
-        engine.scope.launch {
-            runCatching { engine.library.recordListening(id, title, channel, ms, plays = 0) }
+        val current = listening ?: return
+        val interval = current.flush(listeningClockSample()) ?: return
+        val appEngine = engine
+        appEngine.scope.launch {
+            runCatching { appEngine.library.recordListening(current.id, current.title, current.channel, interval) }
                 .onFailure { Log.w(TAG, "Couldn't record listening time", it) }
         }
     }
 
     private fun stopListening() {
         flushListening()
-        listenId = null
+        listening = null
     }
 
     private fun updateWakeMode(item: MediaItem) {
@@ -499,10 +681,7 @@ class PlaybackService : MediaLibraryService() {
         exo.setWakeMode(if (downloaded) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
     }
 
-    private fun resumePositionFor(e: TrackEntity): Long {
-        val durMs = e.durationSec * 1000
-        return if (durMs > LONG_TRACK_MS && e.lastPositionMs in 5_000 until (durMs - 15_000)) e.lastPositionMs else 0
-    }
+    private fun MediaItem.bookmarkItem() = PlaybackBookmarks.Item(mediaId, queueOccurrence)
 
     /**
      * Follows whether the current track is a favourite, so the notification's heart also reflects changes made
@@ -585,8 +764,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun setSleepAtEndOfTrack(enabled: Boolean) {
-        sleepAtEndOfTrack = enabled
-        exo.pauseAtEndOfMediaItems = enabled
+        sleepOccurrence = if (enabled) exo.currentMediaItem?.queueOccurrence?.takeIf { it != 0L } else null
+        exo.pauseAtEndOfMediaItems = sleepAtEndOfTrack
         publishExtras()
     }
 
@@ -594,7 +773,28 @@ class PlaybackService : MediaLibraryService() {
         session?.sessionExtras = Bundle().apply {
             putLong(Commands.EXTRA_SLEEP_ENDS_AT, sleepEndsAt ?: 0L)
             putBoolean(Commands.EXTRA_SLEEP_END_OF_TRACK, sleepAtEndOfTrack)
+            putLong(Commands.EXTRA_QUEUE_REVISION, queueRevision)
         }
+    }
+
+    /** Validate and edit on the player thread so a second controller cannot intervene. */
+    private fun editQueue(action: String, args: Bundle): Boolean {
+        val size = exo.mediaItemCount
+        val current = exo.currentMediaItemIndex
+        if (current !in 0 until size || args.getInt(Commands.ARG_INDEX, -1) != current ||
+            args.getLong(Commands.EXTRA_QUEUE_REVISION, -1L) != queueRevision
+        ) return false
+        val signature = queueSignature(size) { exo.getMediaItemAt(it).queueOccurrence } ?: return false
+        if (!signature.contentEquals(args.getByteArray(Commands.ARG_OCCURRENCES))) return false
+        val from = args.getInt(Commands.ARG_FROM, -1)
+        val to = args.getInt(Commands.ARG_TO, -1)
+        when {
+            action == Commands.CLEAR_UP_NEXT && current < size - 1 -> exo.removeMediaItems(current + 1, size)
+            action == Commands.REMOVE_FROM_QUEUE && from in 0 until size && from != current -> exo.removeMediaItem(from)
+            action == Commands.MOVE_IN_QUEUE && from in 0 until size && to in 0 until size -> exo.moveMediaItem(from, to)
+            else -> return false
+        }
+        return true
     }
 
     // ---- session callback ----
@@ -607,6 +807,13 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(Commands.TOGGLE_FAVORITE, Bundle.EMPTY))
                 .add(SessionCommand(Commands.SET_SLEEP_TIMER, Bundle.EMPTY))
                 .add(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY))
+                .apply {
+                    if (controller.packageName == packageName) {
+                        add(SessionCommand(Commands.CLEAR_UP_NEXT, Bundle.EMPTY))
+                        add(SessionCommand(Commands.REMOVE_FROM_QUEUE, Bundle.EMPTY))
+                        add(SessionCommand(Commands.MOVE_IN_QUEUE, Bundle.EMPTY))
+                    }
+                }
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -636,8 +843,20 @@ class PlaybackService : MediaLibraryService() {
                     // The heart follows the library (see refreshFavorite), so it only fills in for a track that's saved there.
                     engine.scope.launch { engine.library.getEntity(id)?.let { engine.library.setFavorite(id, !it.favorite) } }
                 }
+                Commands.CLEAR_UP_NEXT, Commands.REMOVE_FROM_QUEUE, Commands.MOVE_IN_QUEUE -> {
+                    if (!editQueue(customCommand.customAction, args)) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+                    }
+                }
                 Commands.SET_SLEEP_TIMER -> setSleepTimer(args.getInt(Commands.ARG_MINUTES, 0))
-                Commands.SET_SLEEP_END_OF_TRACK -> setSleepAtEndOfTrack(args.getBoolean(Commands.ARG_ENABLED, false))
+                Commands.SET_SLEEP_END_OF_TRACK -> {
+                    val enabled = args.getBoolean(Commands.ARG_ENABLED, false)
+                    val expected = args.getLong(Commands.ARG_OCCURRENCE, 0L)
+                    if (enabled && expected != 0L && expected != exo.currentMediaItem?.queueOccurrence) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+                    }
+                    setSleepAtEndOfTrack(enabled)
+                }
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -649,13 +868,23 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
-            withContext(Dispatchers.IO) {
+            val occurrences = QueueOccurrences(mediaItems.size)
+            val playNext = if (controller.packageName == packageName) mediaItems.firstOrNull()?.queueRequest else null
+            if (playNext != null) restoring?.join()
+            val items = withContext(Dispatchers.IO) {
                 val byId = engine.library.getEntities(mediaItems.map { it.mediaId }.distinct()).associateBy { it.id }
-                mediaItems.map { item ->
-                    byId[item.mediaId]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
+                mediaItems.mapIndexed { index, item ->
+                    val resolved = byId[item.mediaId]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
                         ?: item.buildUpon().setUri(MediaItems.trackUri(item.mediaId)).build()
+                    resolved.asNewOccurrence(stream = item.mediaId !in byId, occurrence = occurrences[index])
                 }.toMutableList()
             }
+            if (playNext != null && items.isNotEmpty()) {
+                val first = items.first()
+                val startMs = if (exo.mediaItemCount == 0) bookmarks.resumePosition(first.mediaId) else 0L
+                items[0] = first.buildUpon().setTag(QueueAddition(playNext, startMs)).build()
+            }
+            items
         }
 
         override fun onSetMediaItems(
@@ -670,19 +899,20 @@ class PlaybackService : MediaLibraryService() {
             val ids = mediaItems.map { it.mediaId }
             // Expand a browsed folder (e.g. Android Auto tapping a playlist) into its tracks.
             val expanded = if (mediaItems.size == 1 && BrowseTree.isFolder(ids[0])) BrowseTree.tracksIn(engine, ids[0]).map { it.id } else ids
+            val occurrences = QueueOccurrences(expanded.size)
             val items = withContext(Dispatchers.IO) {
                 val byId = engine.library.getEntities(expanded.distinct()).associateBy { it.id }
                 val sent = mediaItems.associateBy { it.mediaId }
-                expanded.mapNotNull { id ->
-                    byId[id]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
+                expanded.mapIndexedNotNull { index, id ->
+                    val resolved = byId[id]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
                         ?: sent[id]?.buildUpon()?.setUri(MediaItems.trackUri(id))?.build()
+                    resolved?.asNewOccurrence(stream = id !in byId, occurrence = occurrences[index])
                 }
             }
             val idx = if (expanded === ids) startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else 0
             var pos = startPositionMs
             if (pos == C.TIME_UNSET) {
-                val e = items.getOrNull(idx)?.mediaId?.let { engine.library.getEntity(it) }
-                pos = e?.let { resumePositionFor(it) }?.takeIf { it > 0 } ?: C.TIME_UNSET
+                pos = items.getOrNull(idx)?.mediaId?.let { bookmarks.resumePosition(it) }?.takeIf { it > 0 } ?: C.TIME_UNSET
             }
             MediaSession.MediaItemsWithStartPosition(items, if (startIndex == C.INDEX_UNSET) C.INDEX_UNSET else idx, pos)
         }
@@ -691,11 +921,12 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            val snap = engine.playbackState.load()
-            val items = snap?.let { withContext(Dispatchers.IO) { buildItems(it.queueIds) } }.orEmpty()
-            if (snap == null || items.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
-            val start = snap.startIn(items)
-            MediaSession.MediaItemsWithStartPosition(items, start.index, start.positionMs)
+            // Startup owns the single database lookup and installs the saved shuffle order. A second
+            // lookup here could finish later and replace a queue the listener has just chosen.
+            restoring?.join()
+            val items = player.itemsForResumption()
+            if (items.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
+            MediaSession.MediaItemsWithStartPosition(items, exo.currentMediaItemIndex, exo.currentPosition)
         }
 
         // ---- browse tree (Android Auto / Wear / Bluetooth browsers) ----
@@ -735,12 +966,18 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         private const val TAG = "PlaybackService"
-        private const val LONG_TRACK_MS = 10 * 60_000L
         private const val MAX_ERROR_RETRIES = 2
         private const val RECOVERED_MS = 30_000L
         private const val FADE_MS = 8_000L
         private const val NORMALIZE_GAIN_MB = 600
     }
+}
+
+private const val LONG_TRACK_MS = 10 * 60_000L
+
+private fun resumePositionFor(e: TrackEntity): Long {
+    val durMs = e.durationSec * 1000
+    return if (durMs > LONG_TRACK_MS && e.lastPositionMs in BOOKMARK_SEEK_WINDOW_MS until (durMs - 15_000)) e.lastPositionMs else 0
 }
 
 private fun RepeatMode.toPlayer() = when (this) {
@@ -756,6 +993,15 @@ object Commands {
     const val TOGGLE_FAVORITE = "dev.ytlisten.TOGGLE_FAVORITE"
     const val SET_SLEEP_TIMER = "dev.ytlisten.SET_SLEEP_TIMER"
     const val SET_SLEEP_END_OF_TRACK = "dev.ytlisten.SET_SLEEP_END_OF_TRACK"
+    const val CLEAR_UP_NEXT = "dev.ytlisten.CLEAR_UP_NEXT"
+    const val REMOVE_FROM_QUEUE = "dev.ytlisten.REMOVE_FROM_QUEUE"
+    const val MOVE_IN_QUEUE = "dev.ytlisten.MOVE_IN_QUEUE"
+    const val ARG_OCCURRENCES = "occurrences"
+    const val ARG_OCCURRENCE = "occurrence"
+    const val ARG_FROM = "from"
+    const val ARG_TO = "to"
+    const val EXTRA_QUEUE_REVISION = "queue_revision"
+    const val ARG_INDEX = "index"
     const val ARG_MINUTES = "minutes"
     const val ARG_ENABLED = "enabled"
     const val EXTRA_SLEEP_ENDS_AT = "sleep_ends_at"

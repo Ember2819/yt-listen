@@ -2,8 +2,10 @@ package dev.ytlisten.ui.player
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,11 +22,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,13 +46,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.canSaveQueue
+import dev.ytlisten.core.upNextIndices
+import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
+import dev.ytlisten.ui.common.QueuePlaylistDraft
 import dev.ytlisten.ui.common.formatDuration
 import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.Artwork
+import dev.ytlisten.ui.components.CircleIconButton
+import dev.ytlisten.ui.components.CircleSize
+import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.Equalizer
+import dev.ytlisten.ui.components.NameDialog
+import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SwipeToRemove
 import dev.ytlisten.ui.components.tappable
@@ -63,7 +76,10 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 private data class QueueEntry(val key: String, val track: Track)
 
 /** The same track may be queued twice, so keys carry an occurrence number. */
-private fun entriesOf(queue: List<Track>): List<QueueEntry> {
+private fun entriesOf(queue: List<Track>, occurrences: List<Long>): List<QueueEntry> {
+    if (occurrences.size == queue.size && 0L !in occurrences) {
+        return queue.mapIndexed { index, track -> QueueEntry(occurrences[index].toString(), track) }
+    }
     val seen = HashMap<String, Int>()
     return queue.map { track ->
         val n = seen.merge(track.id, 1, Int::plus)
@@ -74,26 +90,59 @@ private fun entriesOf(queue: List<Track>): List<QueueEntry> {
 @Composable
 internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     val player = LocalDeps.current.player
+    val app = LocalApp.current
     val haptics = rememberHaptics()
     val colors = Slate.colors
-    var entries by remember { mutableStateOf(entriesOf(state.queue)) }
+    val published = remember(state.queue, state.queueOccurrences) { entriesOf(state.queue, state.queueOccurrences) }
+    val entryKeys = remember(published) { published.map { it.key } }
+    var dragEntries by remember { mutableStateOf(published) }
     var dragged by remember { mutableStateOf<String?>(null) }
     var dragFrom by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(state.queue, dragged) { if (dragged == null) entries = entriesOf(state.queue) }
+    var dragQueue by remember { mutableStateOf<PlayerState?>(null) }
+    val entries = if (dragged != null) dragEntries else published
+    var confirmingClear by remember(entryKeys, state.currentIndex, state.queueRevision) {
+        mutableStateOf<PlayerState?>(null)
+    }
+    var savingAsPlaylist by remember { mutableStateOf<QueuePlaylistDraft?>(null) }
 
     val listState = rememberLazyListState((state.currentIndex - 1).coerceAtLeast(0))
     val reorder = rememberReorderableLazyListState(listState) { from, to ->
-        entries = entries.toMutableList().apply { add(to.index, removeAt(from.index)) }
-        haptics.tick()
+        if (from.index in entries.indices && to.index in entries.indices) {
+            dragEntries = entries.toMutableList().apply { add(to.index, removeAt(from.index)) }
+            haptics.tick()
+        }
     }
-    val currentKey = remember(state.queue, state.currentIndex) { entriesOf(state.queue).getOrNull(state.currentIndex)?.key }
+    val currentKey = entryKeys.getOrNull(state.currentIndex)
+    val upcoming = upNextIndices(state.queue.size, state.currentIndex)
+    val canSave = remember(state.queue.size, state.queueOccurrences, state.queueRevision) { state.canSaveQueue() }
+    val ahead = remember(state.queue, upcoming) {
+        upcoming.sumOf { state.queue[it].durationSec.coerceAtLeast(0) }
+    }
 
     SlateSheet(onDismiss) { _ ->
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f)) {
-            val ahead = remember(state.queue, state.currentIndex) {
-                state.queue.drop(state.currentIndex.coerceAtLeast(0)).sumOf { it.durationSec.coerceAtLeast(0) }
+            PlayerSheetHeader("Queue", plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} up next" else "") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircleIconButton(
+                        Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        "Save queue as playlist",
+                        {
+                            if (savingAsPlaylist == null) savingAsPlaylist = app.draftQueuePlaylist(state)
+                        },
+                        size = CircleSize.S,
+                        enabled = canSave && dragged == null,
+                    )
+                    if (!upcoming.isEmpty()) {
+                        PillButton(
+                            "Clear up next",
+                            { confirmingClear = state },
+                            style = PillStyle.Ghost,
+                            enabled = dragged == null,
+                            compact = true,
+                        )
+                    }
+                }
             }
-            PlayerSheetHeader("Queue", plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} ahead" else "")
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().ditherScrollEdges(listState, top = 28.dp, bottom = 28.dp, color = colors.surface),
                 listState,
@@ -103,10 +152,10 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                     ReorderableItem(reorder, key = entry.key) { isDragging ->
                         val isCurrent = entry.key == currentKey
                         // Tracks already played step back, so the eye lands on what's playing and what's next.
-                        val played = !isCurrent && state.currentIndex >= 0 && index < state.currentIndex
+                        val played = !isCurrent && index < state.currentIndex && !isDragging
                         val lift by animateFloatAsState(if (isDragging) 1f else 0f, Motion.snappy(), label = "lift")
                         SwipeToRemove(
-                            onRemove = { player.removeFromQueue(index) },
+                            onRemove = { player.removeFromQueue(index, state) },
                             enabled = !isCurrent && !isDragging,
                             modifier = Modifier.graphicsLayer {
                                 scaleX = 1f + 0.015f * lift
@@ -130,19 +179,22 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                     .semantics {
                                         if (isCurrent) selected = true
                                         customActions = buildList {
-                                            if (index > 0) add(CustomAccessibilityAction("Move up") { player.moveInQueue(index, index - 1); true })
-                                            if (index < entries.lastIndex) add(CustomAccessibilityAction("Move down") { player.moveInQueue(index, index + 1); true })
+                                            if (index > 0) add(CustomAccessibilityAction("Move up") { player.moveInQueue(index, index - 1, state); true })
+                                            if (index < entries.lastIndex) add(CustomAccessibilityAction("Move down") { player.moveInQueue(index, index + 1, state); true })
                                         }
                                     }
                                     .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Row(
-                                    Modifier.weight(1f).graphicsLayer { alpha = if (played && !isDragging) 0.5f else 1f },
+                                    Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                                        Artwork(entry.track.thumbnailUrl, Modifier.fillMaxSize())
+                                        Artwork(
+                                            entry.track.thumbnailUrl,
+                                            Modifier.fillMaxSize().graphicsLayer { alpha = if (played) 0.5f else 1f },
+                                        )
                                         if (isCurrent) {
                                             Box(
                                                 Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.s)).background(colors.bg.copy(alpha = 0.72f)),
@@ -155,14 +207,18 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                         Text(
                                             entry.track.title,
                                             style = Slate.type.bodyStrong,
-                                            color = if (isCurrent) colors.accent else colors.text,
+                                            color = when {
+                                                isCurrent -> colors.accent
+                                                played -> colors.textSecondary
+                                                else -> colors.text
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
                                             entry.track.channelName,
                                             style = Slate.type.small,
-                                            color = colors.textSecondary,
+                                            color = if (played) colors.textTertiary else colors.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -180,13 +236,19 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                         .size(48.dp)
                                         .draggableHandle(
                                             onDragStarted = {
+                                                dragEntries = published
+                                                dragQueue = state
                                                 dragged = entry.key
                                                 dragFrom = entries.indexOfFirst { it.key == entry.key }
                                                 haptics.longPress()
                                             },
                                             onDragStopped = {
                                                 val to = entries.indexOfFirst { it.key == dragged }
-                                                if (dragFrom >= 0 && to >= 0 && to != dragFrom) player.moveInQueue(dragFrom, to)
+                                                val expected = dragQueue
+                                                if (expected != null && dragFrom >= 0 && to >= 0 && to != dragFrom) {
+                                                    player.moveInQueue(dragFrom, to, expected)
+                                                }
+                                                dragQueue = null
                                                 dragged = null
                                                 haptics.confirm()
                                             },
@@ -203,6 +265,32 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
             Box(Modifier.navigationBarsPadding())
         }
     }
+    confirmingClear?.let { expected ->
+        val count = state.queue.size - upcoming.first
+        ConfirmDialog(
+            title = "Clear up next?",
+            body = "Remove ${plural(count, "track")} after the current track?",
+            confirmLabel = "Clear",
+            onConfirm = { player.clearUpNext(expected) },
+            onDismiss = { confirmingClear = null },
+            danger = true,
+        )
+    }
+    savingAsPlaylist?.let { draft ->
+        DisposableEffect(app, draft) {
+            onDispose { app.dismissQueuePlaylist(draft) }
+        }
+        val queueChanged = !draft.matches(state)
+        NameDialog(
+            title = "Save queue as playlist",
+            confirmLabel = "Save",
+            onConfirm = { app.saveQueueAsPlaylist(draft, it) },
+            onDismiss = { savingAsPlaylist = null },
+            placeholder = "Playlist name",
+            hint = "Saves the whole queue in order. Repeated tracks appear once.",
+            error = { if (queueChanged) "Queue changed. Open the save dialog again." else null },
+        )
+    }
 }
 
 /**
@@ -211,14 +299,15 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
  */
 @Composable
 internal fun PlayerSheetHeader(title: String, detail: String?, action: (@Composable () -> Unit)? = null) {
-    Row(
+    FlowRow(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 20.dp, end = 8.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, Modifier.semantics { heading() }, style = Slate.type.title, color = Slate.colors.text, maxLines = 1)
             if (!detail.isNullOrEmpty()) {
-                Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         action?.invoke()

@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.ui.common.UiMessage
+import dev.ytlisten.ui.common.UiMessageAction
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
@@ -65,11 +66,21 @@ class ToastState {
     fun dismiss(toast: Toast) {
         if (current === toast) current = null
     }
+
+    internal fun activate(toast: Toast, onOpenQueue: () -> Unit) {
+        if (current !== toast) return
+        dismiss(toast)
+        when (val action = toast.message.action) {
+            UiMessageAction.OpenQueue -> onOpenQueue()
+            is UiMessageAction.Callback -> action.onAction?.invoke()
+            null -> Unit
+        }
+    }
 }
 
 /** A floating capsule above the dock. Swipe it sideways or down to be rid of it. */
 @Composable
-fun ToastHost(state: ToastState, modifier: Modifier = Modifier) {
+fun ToastHost(state: ToastState, modifier: Modifier = Modifier, onOpenQueue: () -> Unit) {
     val still = LocalReduceMotion.current
     AnimatedContent(
         state.current,
@@ -84,12 +95,14 @@ fun ToastHost(state: ToastState, modifier: Modifier = Modifier) {
         label = "toast",
     ) { toast ->
         if (toast == null) Box(Modifier.fillMaxWidth())
-        else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) { ToastPill(toast, state) }
+        else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+            ToastPill(toast, state, onOpenQueue)
+        }
     }
 }
 
 @Composable
-private fun ToastPill(toast: Toast, state: ToastState) {
+private fun ToastPill(toast: Toast, state: ToastState, onOpenQueue: () -> Unit) {
     val colors = Slate.colors
     val density = LocalDensity.current
     var x by remember { mutableFloatStateOf(0f) }
@@ -99,7 +112,7 @@ private fun ToastPill(toast: Toast, state: ToastState) {
     val farX = with(density) { 96.dp.toPx() }
     val farY = with(density) { 28.dp.toPx() }
     val shape = RoundedCornerShape(26.dp)
-    val action = toast.message.actionLabel
+    val action = toast.message.action
     Row(
         Modifier
             .padding(horizontal = 16.dp)
@@ -155,13 +168,8 @@ private fun ToastPill(toast: Toast, state: ToastState) {
         if (action != null) {
             Spacer(Modifier.width(10.dp))
             PillButton(
-                action,
-                {
-                    if (state.current === toast) {
-                        state.dismiss(toast)
-                        toast.message.onAction?.invoke()
-                    }
-                },
+                action.label,
+                { state.activate(toast, onOpenQueue) },
                 compact = true,
             )
         }

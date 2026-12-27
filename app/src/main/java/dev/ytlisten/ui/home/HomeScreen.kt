@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -87,6 +86,7 @@ import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.dither.ditherShelfEdges
 import dev.ytlisten.ui.library.PlaylistArt
+import dev.ytlisten.ui.library.PlaylistPin
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 import java.util.Calendar
@@ -176,7 +176,13 @@ fun HomeScreen() {
                                     PlaylistArt(entry.covers, Modifier.size(60.dp))
                                     Column(Modifier.padding(start = 14.dp)) {
                                         Text(entry.playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(plural(entry.count, "track"), style = Slate.type.small, color = Slate.colors.textSecondary)
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (entry.pinned) PlaylistPin()
+                                            Text(plural(entry.count, "track"), style = Slate.type.small, color = Slate.colors.textSecondary)
+                                        }
                                     }
                                 }
                             }
@@ -192,16 +198,17 @@ fun HomeScreen() {
                                     actionLabel = "Open Library", onAction = { nav.openLibrary(if (offline) 3 else 0) },
                                 )
                             } else {
-                                item { ShelfTitle(plural(tracks.size, "track"), "Shuffle") { app.play(tracks, shuffle = true) } }
-                                itemsIndexed(tracks, key = { _, it -> it.id }, contentType = { _, _ -> "track" }) { index, track ->
-                                    TrackRow(track, { app.play(tracks, index) }, onMore = { menu = track },
-                                        onLongClick = { menu = track }, isCurrent = playing.id == track.id, isPlaying = playing.playing)
+                                item { ShelfTitle(plural(tracks.size, "track"), "Shuffle") { app.playAll(tracks, shuffle = true) } }
+                                items(tracks, key = { it.id }, contentType = { "track" }) { track ->
+                                    val current = playing.id == track.id
+                                    TrackRow(track, { app.playAvailable(tracks, track.id, shuffle = false) }, onMore = { menu = track },
+                                        onLongClick = { menu = track }, isCurrent = current, isPlaying = current && playing.playing)
                                 }
                             }
                         }
                         else -> {
                             if (home.shortcuts.isNotEmpty() || home.playlistShortcuts.isNotEmpty()) {
-                                item("shortcuts") { Shortcuts(home, playing, showMenu) }
+                                item("shortcuts") { Shortcuts(home.shortcuts, home.playlistShortcuts, playing, showMenu) }
                             }
                             if (home.continueListening.isNotEmpty()) {
                                 item("resume") {
@@ -213,6 +220,16 @@ fun HomeScreen() {
                                 item("recent") {
                                     ShelfTitle("Recently added", "Library") { nav.openLibrary(0) }
                                     TrackShelf(home.recent, playing, showMenu)
+                                }
+                            }
+                            if (home.rediscover.isNotEmpty()) {
+                                item("rediscover") {
+                                    ShelfTitle("Rediscover", "Shuffle") { model.playRediscover(home.rediscover) }
+                                    TrackShelf(
+                                        home.rediscover, playing, showMenu,
+                                        localArtworkOnly = true,
+                                        onPlay = { model.playRediscover(home.rediscover, it.id) },
+                                    )
                                 }
                             }
                             if (home.channels.isNotEmpty()) {
@@ -239,7 +256,11 @@ fun HomeScreen() {
                             if (home.downloads.isNotEmpty()) {
                                 item("downloads") { ShelfTitle("Downloads", "See all") { nav.openLibrary(3) } }
                                 items(home.downloads.take(3), key = { "dl-" + it.id }) { track ->
-                                    TrackRow(track, { app.play(listOf(track)) }, onLongClick = { menu = track })
+                                    TrackRow(
+                                        track,
+                                        onClick = { app.playAvailable(listOf(track), track.id, shuffle = false) },
+                                        onLongClick = { menu = track },
+                                    )
                                 }
                             }
                         }
@@ -320,10 +341,12 @@ private fun FilterRow(filter: Filter, select: (Filter) -> Unit, narrow: Boolean)
 }
 
 @Composable
-private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) -> Unit) {
+private fun Shortcuts(tracks: List<Track>, playlists: List<HomePlaylist>, playing: PlaybackMarker, onMenu: (Track) -> Unit) {
     val nav = LocalNav.current
     val app = LocalApp.current
-    val total = home.shortcuts.size + home.playlistShortcuts.size
+    val total = tracks.size + playlists.size
+    // The shortcut projection puts pinned playable playlists at the front of its playlist list.
+    val pinnedCount = playlists.count { it.pinned && it.count > 0 }
     val colors = Slate.colors
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         val columns = when {
@@ -341,8 +364,13 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(columns) { offset ->
                         val index = start + offset
-                        val track = home.shortcuts.getOrNull(index)
-                        val entry = home.playlistShortcuts.getOrNull(index - home.shortcuts.size)
+                        val trackIndex = index - pinnedCount
+                        val track = tracks.getOrNull(trackIndex)
+                        val entry = when {
+                            index < pinnedCount -> playlists[index]
+                            track == null -> playlists.getOrNull(index - tracks.size)
+                            else -> null
+                        }
                         if (track == null && entry == null) {
                             Spacer(Modifier.weight(1f))
                             return@repeat
@@ -355,8 +383,9 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
                                     onClick = {
                                         when {
                                             entry != null -> nav.openPlaylist(entry.playlist.id)
-                                            track != null && track.isResumable() -> app.resume(track)
-                                            else -> app.play(home.shortcuts, index)
+                                            track == null -> Unit
+                                            track.isResumable() -> app.resume(track)
+                                            else -> app.playAvailable(tracks, track.id, shuffle = false)
                                         }
                                     },
                                     onLongClick = track?.let { { onMenu(it) } },
@@ -373,9 +402,15 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
                                     color = if (current) colors.accent else colors.text,
                                     maxLines = if (entry != null) 1 else 2, overflow = TextOverflow.Ellipsis)
                                 if (entry != null) {
-                                    Text("Playlist", Modifier.padding(top = 1.dp),
-                                        style = Slate.type.small.copy(fontSize = 12.sp, lineHeight = 15.sp),
-                                        color = colors.textSecondary, maxLines = 1)
+                                    Row(
+                                        Modifier.padding(top = 1.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (entry.pinned) PlaylistPin()
+                                        Text("Playlist", style = Slate.type.small.copy(fontSize = 12.sp, lineHeight = 15.sp),
+                                            color = colors.textSecondary, maxLines = 1)
+                                    }
                                 }
                             }
                             if (current) Equalizer(playing.playing, Modifier.padding(end = 7.dp), size = 14.dp)
@@ -426,23 +461,39 @@ private fun HomeShelf(content: LazyListScope.() -> Unit) {
 }
 
 @Composable
-private fun TrackShelf(tracks: List<Track>, playing: PlaybackMarker, onMenu: (Track) -> Unit, resume: Boolean = false) {
+private fun TrackShelf(
+    tracks: List<Track>,
+    playing: PlaybackMarker,
+    onMenu: (Track) -> Unit,
+    resume: Boolean = false,
+    localArtworkOnly: Boolean = false,
+    onPlay: ((Track) -> Unit)? = null,
+) {
     val app = LocalApp.current
     val colors = Slate.colors
     val shape = RoundedCornerShape(Radius.s)
     HomeShelf {
-        itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
+        items(tracks, key = { it.id }) { track ->
             val width = if (resume) 212.dp else 148.dp
             val current = track.id == playing.id
             Column(
                 Modifier.width(width).tappable(
-                    onClick = { if (resume) app.resume(track) else app.play(tracks, index) },
+                    onClick = {
+                        when {
+                            onPlay != null -> onPlay(track)
+                            resume -> app.resume(track)
+                            else -> app.playAvailable(tracks, track.id, shuffle = false)
+                        }
+                    },
                     onLongClick = { onMenu(track) }, onClickLabel = if (resume) "Resume" else "Play",
                     onLongClickLabel = "Track options",
                 ),
             ) {
                 Box(Modifier.fillMaxWidth().height(if (resume) 120.dp else width)) {
-                    Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), shape, trimLetterbox = !resume)
+                    val artwork = track.thumbnailUrl?.takeIf {
+                        !localArtworkOnly || it.startsWith("file://") || it.startsWith('/')
+                    }
+                    Artwork(artwork, Modifier.fillMaxSize(), shape, trimLetterbox = !resume)
                     if (resume) {
                         Box(
                             Modifier.align(Alignment.BottomEnd).padding(8.dp).size(32.dp).background(colors.bg, CircleShape),

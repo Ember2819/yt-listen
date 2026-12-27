@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -48,7 +46,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +68,7 @@ import dev.ytlisten.ui.shapes.Shapes
 import dev.ytlisten.ui.theme.Motion
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
@@ -78,6 +76,7 @@ import dev.ytlisten.ui.common.ClipboardMemory
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
+import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.common.asVideo
 import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.formatDuration
@@ -87,11 +86,11 @@ import dev.ytlisten.ui.common.shareAudioFile
 import dev.ytlisten.ui.common.shareLink
 import dev.ytlisten.ui.common.url
 import dev.ytlisten.ui.dither.ditherScrollEdges
+import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.Slate
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 @Composable
 fun SheetAction(
@@ -206,15 +205,45 @@ fun TrackActionsSheet(
     val nav = LocalNav.current
     val library = LocalDeps.current.library
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
-    val saved = rememberInLibrary(track.id)
-    val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(track)
-    val current = live ?: track
+    // The link action needs the current library row, even when the menu opens from a stale snapshot.
+    val initial = remember(track) { track.copy(needsServerLink = false) }
+    val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(initial)
+    val saved = rememberInLibrary(track.id) && live != null
+    val current = remember(track, live, saved) {
+        // An entry can outlive its library row. Keep its identity without the old file and download status.
+        live?.takeIf { saved } ?: track.asVideo().asStreamTrack()
+    }
     var picking by rememberSaveable { mutableStateOf(false) }
     var details by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
+    var pendingServerLink by remember(track.id) { mutableStateOf<Pair<Track, NavidromeServer>?>(null) }
 
+    val link = pendingServerLink
+    if (link != null) {
+        val (target, server) = link
+        ConfirmDialog(
+            title = "Link server account?",
+            body = "“${target.title}” will use ${server.user} on ${server.url} for future streaming. " +
+                "Confirm only if this is the original account. Any local downloads will stay on this device.",
+            confirmLabel = "Link account",
+            onConfirm = confirm@{
+                if (pendingServerLink != link) return@confirm
+                app.perform("Couldn't link the server account") {
+                    if (library.linkServerTrack(target.id, server)) {
+                        app.message("Server account linked")
+                    } else {
+                        app.message("The track or server account changed. Reopen the track menu to try again.", durationMs = 4800)
+                    }
+                }
+            },
+            onDismiss = {
+                pendingServerLink = null
+                onDismiss()
+            },
+        )
+        return
+    }
     if (renaming) {
         NameDialog(
             title = "Rename track",
@@ -283,12 +312,36 @@ fun TrackActionsSheet(
                 }))
             }
             if (downloaded) {
-                add(SongAction(Icons.Rounded.MusicNote, "Share audio file", { close { scope.launch { shareAudioFile(context, current) } } }))
+                add(SongAction(Icons.Rounded.MusicNote, "Share audio file", {
+                    close {
+                        // The sheet is gone by the time a large file finishes copying.
+                        app.perform("Couldn't share the audio file") {
+                            if (!shareAudioFile(context, current)) app.message("This track is no longer downloaded.")
+                        }
+                    }
+                }))
             }
             if (saved && (downloaded || streaming)) {
                 add(SongAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { renaming = true }))
             }
             add(SongAction(Icons.Rounded.Info, "Details", { details = true }))
+            if (saved && current.needsServerLink) {
+                add(SongAction(Icons.Rounded.Link, "Link server account", linkAccount@{
+                    if (pendingServerLink != null) return@linkAccount
+                    when (val status = app.serverStatus.value) {
+                        is ServerStatus.Connected -> pendingServerLink = current to status.server
+                        ServerStatus.None -> close {
+                            app.message(
+                                "In Settings, go to Navidrome and connect to the original account, then try again.",
+                                durationMs = 5500,
+                            )
+                        }
+                        ServerStatus.Unknown -> close {
+                            app.message("Wait for your Navidrome sign-in to load, then try again.")
+                        }
+                    }
+                }, short = "Link"))
+            }
             if (onSelect != null) add(SongAction(Icons.Rounded.CheckCircle, "Select", { close(onSelect) }))
         }
         val danger = buildList {
@@ -379,6 +432,7 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     danger: Boolean = false,
+    options: (@Composable () -> Unit)? = null,
 ) {
     SlateModal(
         onDismiss,
@@ -396,7 +450,8 @@ fun ConfirmDialog(
             )
         },
     ) {
-        Text(body, Modifier.verticalScroll(rememberScrollState()), style = Slate.type.body, color = Slate.colors.textSecondary)
+        Text(body, style = Slate.type.body, color = Slate.colors.textSecondary)
+        options?.invoke()
     }
 }
 
@@ -461,7 +516,7 @@ fun TrackDetailsDialog(track: Track, onDismiss: () -> Unit) {
         "Details",
         buttons = { PillButton("Close", onDismiss, Modifier.weight(1f), PillStyle.Secondary) },
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        Column {
             Text(track.title, style = Slate.type.bodyStrong, color = Slate.colors.text)
             Spacer(Modifier.height(12.dp))
             rows.forEach { (label, value, figure) ->

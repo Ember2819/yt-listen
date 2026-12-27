@@ -45,7 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -126,9 +126,11 @@ import dev.ytlisten.ui.theme.isBright
 import dev.ytlisten.ui.theme.variant
 import kotlin.math.roundToInt
 
+private const val UPDATES_TITLE = "Updates"
+
 @Composable
-fun SettingsScreen() {
-    val model = depsViewModel { deps, app -> SettingsViewModel(deps, app) }
+fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (String) -> Unit = {}) {
+    val model = depsViewModel { deps, app -> SettingsViewModel(deps, app, updatesFocusRequest) }
     val settings by model.settings.collectAsStateWithLifecycle()
     val storage by model.storage.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
@@ -144,12 +146,26 @@ fun SettingsScreen() {
     val backup = app.backup
     val resolver = context.applicationContext.contentResolver
     val backupState by backup.state.collectAsStateWithLifecycle()
-    val exportPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(LibraryTransfer.EXPORT_TYPE),
-    ) { uri -> if (uri != null) backup.export(resolver, uri) }
-    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    var backupPickerOpen by rememberSaveable { mutableStateOf(false) }
+    val exportContract = remember { ActivityResultContracts.CreateDocument(LibraryTransfer.EXPORT_TYPE) }
+    val importContract = remember { ActivityResultContracts.OpenDocument() }
+    val exportPicker = rememberLauncherForActivityResult(exportContract) { uri ->
+        backupPickerOpen = false
+        if (uri != null) backup.export(resolver, uri)
+    }
+    val importPicker = rememberLauncherForActivityResult(importContract) { uri ->
+        backupPickerOpen = false
         if (uri != null) backup.pickedImport(resolver, uri)
     }
+    fun launchBackupPicker(failureMessage: String, launch: () -> Unit) {
+        if (backupPickerOpen || !backup.state.value.canPick) return
+        backupPickerOpen = true
+        runCatching(launch).onFailure {
+            backupPickerOpen = false
+            app.message(failureMessage)
+        }
+    }
+
     var editingPiped by rememberSaveable { mutableStateOf(false) }
     var editingRepo by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -168,7 +184,7 @@ fun SettingsScreen() {
         }
         val scroll = rememberLazyListState()
         OnReselect(3) { scroll.animateScrollToItem(0) }
-        LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(scroll), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+        val sections = buildList<SettingsItem> {
             group("Appearance", first = true) {
                 Column(Modifier.padding(horizontal = Inset).padding(top = 8.dp, bottom = 6.dp)) {
                     Text("Theme", style = Slate.type.bodyStrong)
@@ -305,13 +321,30 @@ fun SettingsScreen() {
             group("Library backup") {
                 LibraryBackupContent(
                     state = backupState,
-                    onExport = { runCatching { exportPicker.launch(backup.suggestedFileName()) }.onFailure { app.message("No file manager to save with") } },
-                    onImport = { runCatching { importPicker.launch(LibraryTransfer.IMPORT_TYPES) }.onFailure { app.message("No file manager to open with") } },
+                    pickerOpen = backupPickerOpen,
+                    onExport = {
+                        launchBackupPicker("No file manager to save with") {
+                            exportPicker.launch(backup.suggestedFileName())
+                        }
+                    },
+                    onImport = {
+                        launchBackupPicker("No file manager to open with") {
+                            importPicker.launch(LibraryTransfer.IMPORT_TYPES)
+                        }
+                    },
                     onDismiss = backup::dismiss,
                 )
             }
-            group("Updates") {
+            group(UPDATES_TITLE) {
                 val repo = model.effectiveRepo(current)
+                UpdateStatusCard(
+                    state = update,
+                    repo = repo,
+                    onCheck = model::checkForUpdates,
+                    onInstall = model::install,
+                    onDismiss = model::dismissUpdate,
+                    onEditRepo = { editingRepo = true },
+                )
                 ValueRow("Current version", "The version installed on this device.", null, trailing = model.currentVersion)
                 ValueRow(
                     "GitHub repository",
@@ -322,14 +355,6 @@ fun SettingsScreen() {
                     },
                     { editingRepo = true },
                 )
-                UpdateStatusCard(
-                    state = update,
-                    repo = repo,
-                    onCheck = model::checkForUpdates,
-                    onInstall = model::install,
-                    onDismiss = model::dismissUpdate,
-                    onEditRepo = { editingRepo = true },
-                )
                 ToggleRow("Check automatically", "Looks for a new release once a day and notifies you.", current.autoCheckUpdates) { on ->
                     set { it.copy(autoCheckUpdates = on) }
                 }
@@ -338,13 +363,24 @@ fun SettingsScreen() {
                     model.dismissUpdate()
                 }
             }
-            item("notifications") { NotificationRow() }
+            add(SettingsItem("notifications") { NotificationRow() })
             group("About") {
                 val version = remember {
                     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "—"
                 }
                 ValueRow("Listen", "No account, no API keys. Audio stays on this device.", null, trailing = version)
                 ValueRow("Typefaces", "Geist and Geist Mono, SIL Open Font License 1.1", { license = true })
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(scroll), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+            items(sections, key = { it.key }) { it.content() }
+        }
+        val updatesIndex = sections.indexOfFirst { it.key == UPDATES_TITLE }
+        LaunchedEffect(updatesFocusRequest, updatesIndex) {
+            if (updatesFocusRequest != null && updatesIndex >= 0) {
+                model.onUpdatesFocusRequested(updatesFocusRequest)
+                scroll.scrollToItem(updatesIndex)
+                onUpdatesFocused(updatesFocusRequest)
             }
         }
     }
@@ -378,7 +414,7 @@ fun SettingsScreen() {
     if (confirmDisconnect) {
         ConfirmDialog(
             "Disconnect from the server?",
-            "Its songs stop playing until you connect again. Songs you added to your library stay downloaded.",
+            "Streaming from this server will stop. Downloaded songs will stay on this device and play offline.",
             "Disconnect",
             model::disconnectServer,
             { confirmDisconnect = false },
@@ -386,12 +422,23 @@ fun SettingsScreen() {
         )
     }
     (backupState as? BackupState.ConfirmImport)?.let { pending ->
+        val importServer = (server as? ServerStatus.Connected)?.server
+        var linkOlder by remember(pending.uri, importServer) { mutableStateOf(false) }
         ConfirmDialog(
             "Import library?",
             listOfNotNull(pending.name, IMPORT_CONSEQUENCES).joinToString("\n\n"),
             "Import",
-            { backup.confirmImport(resolver) },
-            backup::dismiss,
+            { backup.confirmImport(resolver, pending.uri, importServer.takeIf { linkOlder }) },
+            { backup.closeConfirmation(pending.uri) },
+            options = {
+                if (importServer != null) {
+                    ToggleRow(
+                        "Link older songs",
+                        "Only turn this on if all new songs without an account came from ${importServer.user} on ${importServer.url}.",
+                        linkOlder,
+                    ) { linkOlder = it }
+                }
+            },
         )
     }
     if (confirmClear) {
@@ -414,8 +461,12 @@ fun SettingsScreen() {
     }
 }
 
-private fun LazyListScope.group(title: String, first: Boolean = false, content: @Composable () -> Unit) = item(title) {
-    Column { SettingsGroup(title, first, content) }
+private class SettingsItem(val key: String, val content: @Composable () -> Unit)
+
+private fun MutableList<SettingsItem>.group(title: String, first: Boolean = false, content: @Composable () -> Unit) {
+    add(SettingsItem(title) {
+        Column { SettingsGroup(title, first, content) }
+    })
 }
 
 /** Where text and controls start inside a settings card. */

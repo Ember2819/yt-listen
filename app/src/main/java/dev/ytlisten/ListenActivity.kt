@@ -14,16 +14,23 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import dev.ytlisten.data.Engine
 import dev.ytlisten.playback.PlaybackSearch
 import dev.ytlisten.playback.PlaybackService
 import dev.ytlisten.ui.YtListenRoot
 import dev.ytlisten.update.UpdateNotifications
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 class ListenActivity : ComponentActivity() {
     /** Text shared into the app and not yet handled by the UI. */
     private var sharedText by mutableStateOf<String?>(null)
-    /** Set when launched from the update notification. */
-    private var openSettings by mutableStateOf(false)
+    /** A tap on an update notification that the UI hasn't routed yet. */
+    private var updatesRequest by mutableStateOf<String?>(null)
     /** Set when launched from the home screen widget, to show Now playing. */
     private var openPlayer by mutableStateOf(false)
     private var searchBrowser: MediaBrowser? = null
@@ -35,21 +42,31 @@ class ListenActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        // A recreated activity still carries the old intent; don't replay its share.
+        // A recreated activity still carries the old intent. Handle it only on a fresh launch.
         if (savedInstanceState == null) {
             sharedText = intent.sharedTextOrNull()
-            openSettings = intent.wantsSettings()
+            updatesRequest = intent.updatesRequestOrNull()
             openPlayer = intent.wantsPlayer()
             handleMediaSearch(intent)
         }
         val container = (application as YtListenApp).container
+        val updates = Engine.get(this).updates
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                updates.confirmations.filterNotNull().collect { confirmation ->
+                    if (!isFinishing && !isDestroyed) {
+                        updates.showConfirmation(confirmation) { startActivity(it) }
+                    }
+                }
+            }
+        }
         setContent {
             YtListenRoot(
                 container,
                 sharedText,
                 onSharedTextConsumed = { sharedText = null },
-                openSettings = openSettings,
-                onOpenSettingsConsumed = { openSettings = false },
+                updatesRequest = updatesRequest,
+                onUpdatesRequestRouted = { if (updatesRequest == it) updatesRequest = null },
                 openPlayer = openPlayer,
                 onOpenPlayerConsumed = { openPlayer = false },
             )
@@ -61,7 +78,7 @@ class ListenActivity : ComponentActivity() {
         setIntent(intent)
         handleMediaSearch(intent)
         intent.sharedTextOrNull()?.let { sharedText = it }
-        if (intent.wantsSettings()) openSettings = true
+        intent.updatesRequestOrNull()?.let { updatesRequest = it }
         if (intent.wantsPlayer()) openPlayer = true
     }
 
@@ -109,9 +126,11 @@ class ListenActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun Intent.wantsSettings(): Boolean =
-        flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0 &&
-            getStringExtra(UpdateNotifications.EXTRA_OPEN_SCREEN) == UpdateNotifications.OPEN_SETTINGS
+    private fun Intent.updatesRequestOrNull(): String? {
+        if (flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        if (getStringExtra(UpdateNotifications.EXTRA_OPEN_SCREEN) != UpdateNotifications.OPEN_SETTINGS) return null
+        return UUID.randomUUID().toString()
+    }
 
     private fun Intent.wantsPlayer(): Boolean =
         action == ACTION_OPEN_PLAYER && flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0

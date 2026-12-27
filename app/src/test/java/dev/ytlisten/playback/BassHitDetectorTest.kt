@@ -99,6 +99,24 @@ class BassHitDetectorTest {
         assertEquals(0, Mix(48_000, 3.0).apply { hiss(0.02f) }.hits().size)
     }
 
+    @Test fun filterAndEnvelopeTailsSettleToZeroAfterAnImpulse() {
+        val rate = 48_000
+        val detector = BassHitDetector(rate)
+        detector.add(0.5f)
+        repeat(2 * rate) { detector.add(0f) }
+
+        // Inspect the state directly to make the regression check independent of CPU timing.
+        fun field(owner: Any, name: String) =
+            owner.javaClass.getDeclaredField(name).apply { isAccessible = true }
+
+        assertEquals(0.0, field(detector, "envelope").getDouble(detector), 0.0)
+        for (name in listOf("lowA", "lowB")) {
+            val filter = checkNotNull(field(detector, name).get(detector))
+            assertEquals(0.0, field(filter, "y1").getDouble(filter), 0.0)
+            assertEquals(0.0, field(filter, "y2").getDouble(filter), 0.0)
+        }
+    }
+
     @Test fun aHeldBassNoteCountsOnceWhenItStarts() {
         val hits = Mix(48_000, 4.0).apply { tone(55.0, 0.35f, from = 0.5) }.hits()
         assertEquals(1, hits.size)

@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
@@ -63,6 +64,7 @@ import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.ui.theme.SlateColors
 
 /** Keep playback controls and the sheet open across track changes, but reset the lookup and scroll position. */
 @Composable
@@ -138,10 +140,18 @@ internal fun LyricsSheet(track: Track, clock: PlaybackClock, playing: Boolean, o
     }
 }
 
+internal fun SlateColors.timedLyricColor(index: Int, active: IntRange) = when {
+    index in active -> accent
+    !active.isEmpty() && index < active.first -> textTertiary
+    else -> textSecondary
+}
+
 @Composable
 private fun TimedLyrics(lines: List<LyricLine>, clock: PlaybackClock) {
     val player = LocalDeps.current.player
-    val active by remember(lines, clock) { derivedStateOf { Lrc.activeIndex(lines, clock.positionMs) } }
+    val active by remember(lines, clock) {
+        derivedStateOf(structuralEqualityPolicy()) { Lrc.activeRows(lines, clock.positionMs) }
+    }
     val list = rememberLazyListState()
     val dragging by list.interactionSource.collectIsDraggedAsState()
     var follow by remember { mutableStateOf(true) }
@@ -152,7 +162,7 @@ private fun TimedLyrics(lines: List<LyricLine>, clock: PlaybackClock) {
         val above = with(LocalDensity.current) { (maxHeight / 3).roundToPx() }
         LaunchedEffect(active, follow, above) {
             if (!follow) return@LaunchedEffect
-            val target = active.coerceAtLeast(0)
+            val target = if (active.isEmpty()) 0 else active.first
             // Jump on a seek or initial open. Animate short advances only.
             if (reduceMotion || target !in list.firstVisibleItemIndex..(list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)) {
                 list.scrollToItem(target, -above)
@@ -166,15 +176,10 @@ private fun TimedLyrics(lines: List<LyricLine>, clock: PlaybackClock) {
             contentPadding = PaddingValues(top = 12.dp, bottom = maxHeight * 0.6f),
         ) {
             itemsIndexed(lines) { index, line ->
-                val current = index == active
-                // The sung line is full size in accent; the rest step back, lines already sung a little further.
-                val colors = Slate.colors
+                val current = index in active
+                // Current lines are full size in accent, with past lines farther back than upcoming ones.
                 val tint by animateColorAsState(
-                    when {
-                        current -> colors.accent
-                        index < active -> colors.textTertiary.copy(alpha = 0.7f)
-                        else -> colors.textTertiary
-                    },
+                    Slate.colors.timedLyricColor(index, active),
                     if (reduceMotion) snap() else tween(240),
                     label = "lyricTint",
                 )

@@ -9,30 +9,73 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PalettesTest {
-    private fun contrast(a: Color, b: Color): Float {
-        val (hi, lo) = listOf(a.luminance(), b.luminance()).sortedDescending()
-        return (hi + 0.05f) / (lo + 0.05f)
+    private fun assertContrast(label: String, foreground: Color, background: Color, minimum: Float = 4.5f) {
+        val fg = foreground.luminance()
+        val bg = background.luminance()
+        val ratio = (maxOf(fg, bg) + 0.05f) / (minOf(fg, bg) + 0.05f)
+        assertTrue("$label contrast is $ratio, expected at least $minimum", ratio >= minimum)
     }
 
-    @Test
-    fun everyPaletteResolvesInEveryMode() {
+    private fun forEachTheme(check: (String, ColorPalette, SlateColors) -> Unit) {
         for (palette in ColorPalette.entries) {
-            assertTrue(slateColors(palette, ThemeMode.DARK, systemDark = false).isDark)
-            assertTrue(!slateColors(palette, ThemeMode.LIGHT, systemDark = true).isDark)
-            assertEquals(true, slateColors(palette, ThemeMode.SYSTEM, systemDark = true).isDark)
-            val black = slateColors(palette, ThemeMode.BLACK, systemDark = false)
-            assertTrue(black.isDark)
-            assertEquals(Color.Black, black.bg)
+            for (mode in ThemeMode.entries) {
+                for (systemDark in listOf(false, true)) {
+                    check("$palette $mode systemDark=$systemDark", palette, slateColors(palette, mode, systemDark))
+                }
+            }
         }
     }
 
     @Test
-    fun textAndAccentAreReadable() {
-        for (palette in ColorPalette.entries) for (dark in listOf(true, false)) {
-            val c = palette.variant(dark)
-            assertTrue("$palette dark=$dark text", contrast(c.text, c.bg) >= 7f)
-            assertTrue("$palette dark=$dark secondary", contrast(c.textSecondary, c.surface) >= 4.5f)
-            assertTrue("$palette dark=$dark onAccent", contrast(c.onAccent, c.accent) >= 4.5f)
+    fun everyPaletteResolvesInEveryMode() {
+        for (palette in ColorPalette.entries) for (systemDark in listOf(false, true)) {
+            val light = palette.variant(dark = false)
+            val dark = palette.variant(dark = true)
+            assertTrue(!light.isDark)
+            assertTrue(dark.isDark)
+            assertEquals(light, slateColors(palette, ThemeMode.LIGHT, systemDark))
+            assertEquals(dark, slateColors(palette, ThemeMode.DARK, systemDark))
+            assertEquals(if (systemDark) dark else light, slateColors(palette, ThemeMode.SYSTEM, systemDark))
+            val black = slateColors(palette, ThemeMode.BLACK, systemDark)
+            assertTrue(black.isDark)
+            assertEquals(Color.Black, black.bg)
+            assertEquals(dark.bg, black.surface)
+            assertEquals(dark.surface, black.raised)
+            assertEquals(dark.raised, black.high)
+            assertEquals(dark.accent, black.accent)
+        }
+    }
+
+    @Test
+    fun textAndPlayerControlsAreReadableOnPaletteSurfaces() {
+        forEachTheme { label, _, c ->
+            val surfaces = listOf(
+                "background" to c.bg,
+                "surface" to c.surface,
+                "raised" to c.raised,
+                "high" to c.high,
+                "selected" to c.accentWash,
+            )
+            for ((name, surface) in surfaces) {
+                assertContrast("$label text on $name", c.text, surface, minimum = 7f)
+                assertContrast("$label secondary text on $name", c.textSecondary, surface)
+                assertContrast("$label tertiary text on $name", c.textTertiary, surface)
+                assertContrast("$label accent on $name", c.accent, surface)
+            }
+            assertContrast("$label play button glyph", c.onAccent, c.accent)
+            assertContrast("$label played vs unplayed seek track", c.accent, c.hairlineStrong, minimum = 3f)
+        }
+    }
+
+    @Test
+    fun materialForegroundsAreReadableOnTheirSurfaces() {
+        forEachTheme { label, palette, c ->
+            val scheme = c.toMaterial(palette)
+            assertContrast("$label onSurface", scheme.onSurface, scheme.surface)
+            assertContrast("$label onSurfaceVariant", scheme.onSurfaceVariant, scheme.surfaceVariant)
+            assertContrast("$label onPrimary", scheme.onPrimary, scheme.primary)
+            assertContrast("$label inverseOnSurface", scheme.inverseOnSurface, scheme.inverseSurface)
+            assertContrast("$label inversePrimary", scheme.inversePrimary, scheme.inverseSurface)
         }
     }
 }

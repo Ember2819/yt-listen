@@ -1,13 +1,14 @@
 package dev.ytlisten.ui.settings
 
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,13 +29,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import dev.ytlisten.core.AppUpdate
 import dev.ytlisten.core.UpdateState
 import dev.ytlisten.ui.common.formatBytes
@@ -45,6 +45,7 @@ import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.DitherProgressBar
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.update.UpdateInstaller
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
@@ -97,12 +98,13 @@ internal fun UpdateStatusCard(
                 PillButton("Check again", onCheck, style = PillStyle.Ghost, compact = true)
             }
             is UpdateState.Available -> {
-                ReleaseSummary(state.update)
+                ReleaseHeader(state.update)
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton("Download & install", { onInstall(state.update) }, compact = true)
                     PillButton("Later", onDismiss, style = PillStyle.Ghost, compact = true)
                 }
+                ReleaseNotes(state.update)
             }
             is UpdateState.Downloading -> {
                 ReleaseHeader(state.update)
@@ -126,15 +128,15 @@ internal fun UpdateStatusCard(
                 ReleaseHeader(state.update)
                 Spacer(Modifier.height(10.dp))
                 if (state.needsPermission) {
-                    InstallPermission(state.update, onInstall)
+                    InstallPermission(state.update, onInstall, onDismiss)
                 } else {
                     Text(
-                        "Downloaded and verified. Confirm the install in the system prompt; Listen restarts on the new version.",
+                        "Downloaded and verified. Confirm the install in the system prompt. Listen will restart on the new version.",
                         style = Slate.type.small,
                         color = colors.textTertiary,
                     )
                     Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PillButton("Install", { onInstall(state.update) }, compact = true)
                         PillButton("Later", onDismiss, style = PillStyle.Ghost, compact = true)
                     }
@@ -143,7 +145,7 @@ internal fun UpdateStatusCard(
             is UpdateState.Failed -> {
                 Status("Update problem", state.message, dot = colors.danger)
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton("Try again", onCheck, style = PillStyle.Secondary, compact = true)
                     PillButton("Dismiss", onDismiss, style = PillStyle.Ghost, compact = true)
                 }
@@ -155,7 +157,7 @@ internal fun UpdateStatusCard(
             Text(
                 "View release on GitHub",
                 Modifier
-                    .tappable({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl))) } }, role = Role.Button)
+                    .tappable({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, update.htmlUrl.toUri())) } }, role = Role.Button)
                     .padding(vertical = 8.dp),
                 style = Slate.type.small,
                 color = colors.accent,
@@ -165,36 +167,33 @@ internal fun UpdateStatusCard(
 }
 
 @Composable
-private fun InstallPermission(update: AppUpdate, onInstall: (AppUpdate) -> Unit) {
+private fun InstallPermission(update: AppUpdate, onInstall: (AppUpdate) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val focused = LocalWindowInfo.current.isWindowFocused
-    var asked by rememberSaveable { mutableStateOf(false) }
-    // Back from the system page with the permission granted: carry on with the install.
-    LaunchedEffect(focused) {
-        if (focused && asked && context.packageManager.canRequestPackageInstalls()) {
-            asked = false
-            onInstall(update)
-        }
+    var unavailable by remember(update) { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (UpdateInstaller.canInstall(context)) onInstall(update)
     }
     Text(
-        "Downloaded and verified. To install it, allow Listen to install apps — Android asks once.",
+        if (unavailable) "Couldn't open Android settings. Search for “Install unknown apps” in Settings and allow Listen."
+        else "Downloaded and verified. To install it, allow Listen to install apps.",
         style = Slate.type.small,
         color = Slate.colors.textTertiary,
     )
     Spacer(Modifier.height(14.dp))
-    PillButton(
-        "Allow installs",
-        {
-            asked = true
-            runCatching {
-                context.startActivity(
-                    Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
-                )
-            }
-        },
-        style = PillStyle.Primary,
-        compact = true,
-    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PillButton(
+            "Allow installs",
+            {
+                if (UpdateInstaller.canInstall(context)) {
+                    onInstall(update)
+                } else {
+                    unavailable = runCatching { permission.launch(UpdateInstaller.permissionSettingsIntent(context)) }.isFailure
+                }
+            },
+            compact = true,
+        )
+        PillButton("Later", onDismiss, style = PillStyle.Ghost, compact = true)
+    }
 }
 
 @Composable
@@ -231,22 +230,29 @@ private fun ReleaseHeader(update: AppUpdate) {
 }
 
 @Composable
-private fun ReleaseSummary(update: AppUpdate) {
-    ReleaseHeader(update)
+private fun ReleaseNotes(update: AppUpdate) {
     val notes = remember(update.notes) { plainReleaseNotes(update.notes) }
     if (notes.isEmpty()) return
-    var expanded by rememberSaveable(update.versionName) { mutableStateOf(false) }
+    var expanded by rememberSaveable(update.apkUrl, update.apkAssetId) { mutableStateOf(false) }
+    var truncated by remember(notes) { mutableStateOf(false) }
+    val canToggle = expanded || truncated
     Spacer(Modifier.height(12.dp))
     Text(
         notes,
-        Modifier.tappable({ expanded = !expanded }, scale = 1f, role = Role.Button),
+        modifier = if (canToggle) Modifier.tappable({ expanded = !expanded }, scale = 1f, role = Role.Button) else Modifier,
         style = Slate.type.small,
         color = Slate.colors.textSecondary,
         maxLines = if (expanded) Int.MAX_VALUE else 6,
         overflow = TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded) truncated = it.hasVisualOverflow },
     )
-    if (!expanded && notes.lines().size > 6) {
-        Text("Show all notes", Modifier.padding(top = 4.dp).tappable({ expanded = true }, role = Role.Button), style = Slate.type.small, color = Slate.colors.accent)
+    if (canToggle) {
+        PillButton(
+            if (expanded) "Show less" else "Show all notes",
+            { expanded = !expanded },
+            style = PillStyle.Ghost,
+            compact = true,
+        )
     }
 }
 

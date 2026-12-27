@@ -16,7 +16,6 @@ import dev.ytlisten.core.Track
 import dev.ytlisten.data.Storage
 import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.YouTubeLinks
-import java.io.File
 import java.io.FileNotFoundException
 
 /**
@@ -36,7 +35,7 @@ object MediaItems {
         .setMediaId(t.id)
         .setUri(trackUri(t.id))
         .setMediaMetadata(
-            metadataBuilder(t.title, t.channelName, t.durationSec, t.thumbnailUrl?.let(Uri::parse))
+            metadataBuilder(t.title, t.channelName, t.durationSec, t.thumbnailUrl?.takeUnless { NavidromeId.isSong(t.id) }?.let(Uri::parse))
                 .setExtras(Bundle().apply { putBoolean(EXTRA_DOWNLOADED, t.downloadState == DownloadState.DONE) })
                 .build(),
         )
@@ -44,9 +43,10 @@ object MediaItems {
 
     /** Full item built in the service (call off the main thread: checks files). */
     fun fromEntity(context: Context, storage: Storage, e: TrackEntity): MediaItem {
-        val downloaded = e.downloadState == DownloadState.DONE.name && e.localPath != null && File(e.localPath).exists()
+        val downloaded = e.downloadedAudioPath() != null
         val artwork = when {
-            storage.squareThumbFile(e.id).exists() -> ArtworkProvider.uriFor(context, e.id)
+            storage.cachedArtworkFile(e.id) != null -> ArtworkProvider.uriFor(context, e.id)
+            NavidromeId.isSong(e.id) -> null
             else -> e.thumbnailUrl?.let(Uri::parse)
         }
         return MediaItem.Builder()
@@ -82,7 +82,7 @@ object MediaItems {
 }
 
 /**
- * Read-only provider serving cached square artwork (`content://<pkg>.artwork/<videoId>`), so out-of-process
+ * Read-only provider serving cached artwork (`content://<pkg>.artwork/<videoId>`), so out-of-process
  * media surfaces (Android Auto, Wear, SystemUI) can load artwork offline. Only exposes YouTube, SoundCloud and Navidrome artwork.
  */
 class ArtworkProvider : ContentProvider() {
@@ -92,8 +92,7 @@ class ArtworkProvider : ContentProvider() {
         if (mode != "r") throw SecurityException("Read-only")
         val id = uri.lastPathSegment?.takeIf { YouTubeLinks.isVideoId(it) || SoundCloudId.isTrack(it) || NavidromeId.isSong(it) } ?: throw FileNotFoundException(uri.toString())
         val ctx = context ?: throw FileNotFoundException(uri.toString())
-        val file = Storage(ctx).squareThumbFile(id)
-        if (!file.exists()) throw FileNotFoundException(uri.toString())
+        val file = Storage(ctx).cachedArtworkFile(id) ?: throw FileNotFoundException(uri.toString())
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 

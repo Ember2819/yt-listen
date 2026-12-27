@@ -118,10 +118,11 @@ object YouTubeLinks {
                 (parseUrl(url) as? Parsed.Video)?.let { ids += it.id }
             }
         }
-        if (ids.isEmpty() || (!watchVideos && ids.size < 2)) return null
+        if (ids.isEmpty()) return null
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(2).toList()
-        // A playlist of SoundCloud tracks alone has no watch_videos link, but still has its "12 tracks" line.
+        // A SoundCloud-only playlist has a track count even when only one track was shareable.
         val playlist = watchVideos || lines.getOrNull(1)?.let { TRACK_COUNT.containsMatchIn(it) } == true
+        if (!playlist && ids.size < 2) return null
         val name = if (!playlist) null else lines.firstOrNull()
             ?.takeUnless { URL_IN_TEXT.containsMatchIn(it) || SoundCloudLinks.find(it) != null }
             ?.take(120)

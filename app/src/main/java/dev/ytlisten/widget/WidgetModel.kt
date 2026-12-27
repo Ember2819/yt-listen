@@ -2,6 +2,7 @@ package dev.ytlisten.widget
 
 import androidx.media3.common.Player
 import dev.ytlisten.core.NavidromeId
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -11,10 +12,11 @@ data class WidgetTrack(
     val title: String,
     val artist: String,
     val artworkUri: String?,
+    internal val localArtwork: File? = null,
 ) {
     // A server cover URL contains the listener's sign-in token. Only keep the cached bitmap for those songs.
     val storedArtworkUri: String? get() = artworkUri?.takeUnless { NavidromeId.isSong(mediaId) }
-    val artKey: String get() = "$mediaId|${storedArtworkUri.orEmpty()}"
+    val artKey: String get() = localArtwork?.let { "local:$mediaId|${it.name}" } ?: "$mediaId|${storedArtworkUri.orEmpty()}"
 }
 
 /**
@@ -58,6 +60,7 @@ data class WidgetState(
     val shuffle: Boolean = false,
     /** Null when the track isn't in the library (there's nothing to favourite); else whether it's a favourite. */
     val favorite: Boolean? = null,
+    internal val upNextId: String? = null,
 ) {
     /** This state as it is saved: never moving, since nothing plays after a restart until asked to. */
     fun stopped(): WidgetState = copy(playing = false, sounding = false, progress = progress?.copy(advancing = false))
@@ -65,6 +68,20 @@ data class WidgetState(
     companion object {
         val EMPTY = WidgetState(track = null, playing = false)
     }
+}
+
+/** The fields that can change in the library while the player still has the original media item. */
+internal data class WidgetLibraryMark(val id: String, val title: String?, val favorite: Boolean?, val localArtwork: File? = null)
+
+internal fun WidgetState.withLibrary(current: WidgetLibraryMark?, next: WidgetLibraryMark?): WidgetState {
+    val track = track ?: return this
+    val currentMark = current?.takeIf { it.id == track.mediaId }
+    val nextMark = if (upNextId == track.mediaId) currentMark else next?.takeIf { it.id == upNextId }
+    return copy(
+        track = track.copy(title = currentMark?.title ?: track.title, localArtwork = currentMark?.localArtwork),
+        upNext = nextMark?.title ?: upNext,
+        favorite = if (currentMark != null) currentMark.favorite else favorite,
+    )
 }
 
 /**
@@ -111,6 +128,16 @@ object WidgetModel {
     const val PROGRESS_STEPS = 60
     const val MIN_TICK_MS = 3_000L
     const val MAX_TICK_MS = 30_000L
+
+    /** A paused sample changes only when the position or duration changes. */
+    internal fun sampleProgress(positionMs: Long, durationMs: Long, now: Long, advancing: Boolean, speed: Float): WidgetProgress =
+        WidgetProgress(
+            positionMs = positionMs.coerceIn(0L, durationMs),
+            durationMs = durationMs,
+            sampledAt = if (advancing) now else 0L,
+            advancing = advancing,
+            speed = if (advancing) speed else 1f,
+        )
 
     /** How long to wait before redrawing a playing track's position; null when it doesn't need redrawing. */
     fun tickIntervalMs(progress: WidgetProgress?): Long? {
