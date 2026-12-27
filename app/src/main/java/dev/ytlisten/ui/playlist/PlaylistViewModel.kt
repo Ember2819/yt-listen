@@ -68,6 +68,7 @@ internal class PlaylistViewModel(
         app.perform("Couldn't start playlist downloads") {
             try {
                 val queued = deps.library.downloadPlaylist(id, confirmedTrackIds - app.hidden.value)
+                if (queued > 0) app.requestNotifications()
                 app.message(if (queued > 0) "Queued ${plural(queued, "track")} for download" else "No new downloads queued")
             } finally {
                 queueing.value = false

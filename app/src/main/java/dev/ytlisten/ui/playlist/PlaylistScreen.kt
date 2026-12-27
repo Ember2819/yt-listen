@@ -1,9 +1,6 @@
 package dev.ytlisten.ui.playlist
 
-import android.Manifest
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,7 +71,6 @@ import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
-import dev.ytlisten.ui.common.NotificationPermission
 import dev.ytlisten.ui.common.PlaybackMarker
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.formatDuration
@@ -145,7 +141,6 @@ fun PlaylistScreen(playlistId: Long) {
     val visible = remember(tracks, matches) { if (matches === metadata) tracks else matches.tracksFrom(tracks) }
     val downloads = state?.takeIf { it.downloadRefreshVersion == refreshVersion }?.downloads
     val filtering = query.isNotBlank()
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val gone = state != null && playlist == null
     LaunchedEffect(gone) { if (gone) nav.back() }
 
@@ -336,10 +331,6 @@ fun PlaylistScreen(playlistId: Long) {
                 if (downloadRequest === request) {
                     downloadRequest = null
                     model.download(request.summary.missingTrackIds)
-                    if (NotificationPermission.relevant && !NotificationPermission.granted(context) && !NotificationPermission.asked(context)) {
-                        NotificationPermission.markAsked(context)
-                        notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
                 }
             },
             { downloadRequest = null },

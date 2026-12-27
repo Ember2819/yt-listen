@@ -187,17 +187,21 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     /** Becomes true the first time the user does something that benefits from notifications. */
     val wantsNotifications: StateFlow<Boolean> = notificationWish.asStateFlow()
 
+    internal fun requestNotifications() {
+        notificationWish.value = true
+    }
+
     fun notificationsHandled() {
         notificationWish.value = false
     }
 
     fun download(track: Track) {
-        notificationWish.value = true
+        requestNotifications()
         perform("Couldn’t start the download") { library.retryDownload(track.id) }
     }
 
     fun add(video: VideoItem) {
-        notificationWish.value = true
+        requestNotifications()
         if (video.id in hiddenIds.value) {
             restore(setOf(video.id))
             return
@@ -215,7 +219,7 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
 
     fun addAll(videos: List<VideoItem>) {
         if (videos.isEmpty()) return
-        notificationWish.value = true
+        requestNotifications()
         perform("Couldn't add those videos") {
             restore(videos.map { it.id }.toSet().intersect(hiddenIds.value))
             library.addVideos(videos)
@@ -235,7 +239,7 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
 
     fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
-        notificationWish.value = true
+        requestNotifications()
         val start = if (shuffle) tracks.indices.random() else index.coerceIn(tracks.indices)
         player.playQueue(tracks, start, shuffle)
     }
@@ -269,7 +273,7 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     fun enqueueTrack(track: Track) = queueTrack(track, playNext = false)
 
     private fun queueTrack(track: Track, playNext: Boolean) {
-        notificationWish.value = true
+        requestNotifications()
         val text = when {
             player.state.value.current == null -> {
                 player.playQueue(listOf(track))
@@ -421,7 +425,7 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     /** Saves a shared collection of videos as a new playlist and reports its id. */
     fun saveCollection(name: String?, items: List<VideoItem>, download: Boolean, then: (Long) -> Unit) {
         if (items.isEmpty()) return
-        if (download) notificationWish.value = true
+        if (download) requestNotifications()
         perform("Couldn't save that playlist") {
             restore(items.map { it.id }.toSet().intersect(hiddenIds.value))
             val id = library.savePlaylist(name?.trim().takeUnless { it.isNullOrEmpty() } ?: "Shared playlist", items, download)
