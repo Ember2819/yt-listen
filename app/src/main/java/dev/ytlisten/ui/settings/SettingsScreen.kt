@@ -144,12 +144,26 @@ fun SettingsScreen() {
     val backup = app.backup
     val resolver = context.applicationContext.contentResolver
     val backupState by backup.state.collectAsStateWithLifecycle()
-    val exportPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument(LibraryTransfer.EXPORT_TYPE),
-    ) { uri -> if (uri != null) backup.export(resolver, uri) }
-    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    var backupPickerOpen by rememberSaveable { mutableStateOf(false) }
+    val exportContract = remember { ActivityResultContracts.CreateDocument(LibraryTransfer.EXPORT_TYPE) }
+    val importContract = remember { ActivityResultContracts.OpenDocument() }
+    val exportPicker = rememberLauncherForActivityResult(exportContract) { uri ->
+        backupPickerOpen = false
+        if (uri != null) backup.export(resolver, uri)
+    }
+    val importPicker = rememberLauncherForActivityResult(importContract) { uri ->
+        backupPickerOpen = false
         if (uri != null) backup.pickedImport(resolver, uri)
     }
+    fun launchBackupPicker(failureMessage: String, launch: () -> Unit) {
+        if (backupPickerOpen || !backup.state.value.canPick) return
+        backupPickerOpen = true
+        runCatching(launch).onFailure {
+            backupPickerOpen = false
+            app.message(failureMessage)
+        }
+    }
+
     var editingPiped by rememberSaveable { mutableStateOf(false) }
     var editingRepo by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -305,8 +319,17 @@ fun SettingsScreen() {
             group("Library backup") {
                 LibraryBackupContent(
                     state = backupState,
-                    onExport = { runCatching { exportPicker.launch(backup.suggestedFileName()) }.onFailure { app.message("No file manager to save with") } },
-                    onImport = { runCatching { importPicker.launch(LibraryTransfer.IMPORT_TYPES) }.onFailure { app.message("No file manager to open with") } },
+                    pickerOpen = backupPickerOpen,
+                    onExport = {
+                        launchBackupPicker("No file manager to save with") {
+                            exportPicker.launch(backup.suggestedFileName())
+                        }
+                    },
+                    onImport = {
+                        launchBackupPicker("No file manager to open with") {
+                            importPicker.launch(LibraryTransfer.IMPORT_TYPES)
+                        }
+                    },
                     onDismiss = backup::dismiss,
                 )
             }

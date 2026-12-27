@@ -35,8 +35,8 @@ import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.dither.DitherProgressBar
 import dev.ytlisten.ui.theme.Slate
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,6 +45,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.OutputStream
 import java.time.LocalDate
 
 /** Where a library export or import stands. */
@@ -59,6 +60,12 @@ sealed interface BackupState {
     data class Failed(val message: String) : BackupState
 }
 
+private val BackupState.transferring: Boolean
+    get() = this == BackupState.Exporting || this == BackupState.Importing
+
+internal val BackupState.canPick: Boolean
+    get() = !transferring && this !is BackupState.ConfirmImport
+
 /** Runs in AppViewModel's scope so leaving Settings does not interrupt a file operation. */
 internal class LibraryTransfer(
     private val library: LibraryRepository,
@@ -67,34 +74,46 @@ internal class LibraryTransfer(
     private val _state = MutableStateFlow<BackupState>(BackupState.Idle)
     val state: StateFlow<BackupState> = _state.asStateFlow()
 
-    private val busy: Boolean get() = _state.value.let { it == BackupState.Exporting || it == BackupState.Importing }
+    private val busy: Boolean get() = _state.value.transferring
 
     /** The name offered in the system "save as" screen. */
     fun suggestedFileName(): String = "Listen library ${LocalDate.now()}.$EXTENSION"
 
-    fun export(resolver: ContentResolver, uri: Uri) {
+    fun export(resolver: ContentResolver, uri: Uri) = export(
+        displayName = { displayName(resolver, uri) },
+        openOutput = { resolver.openOutputStream(uri, "wt") },
+        discard = { DocumentsContract.deleteDocument(resolver, uri) },
+    )
+
+    internal fun export(
+        displayName: suspend () -> String?,
+        openOutput: () -> OutputStream?,
+        discard: () -> Unit,
+    ) {
         if (busy) return
         _state.value = BackupState.Exporting
         scope.launch {
-            var incomplete = false
+            // CreateDocument has already created the destination before returning its URI.
+            var saved = false
             try {
-                val name = displayName(resolver, uri)
+                val name = displayName()
                 withContext(Dispatchers.IO) {
-                    // Finish and validate the size before opening the new document. Some providers write over a network.
+                    // Finish and validate the size before opening the output stream.
                     val bytes = ByteArrayOutputStream()
                     library.exportLibrary(bytes)
-                    val output = resolver.openOutputStream(uri, "wt") ?: throw FileNotFoundException("No output stream")
-                    incomplete = true
+                    val output = openOutput() ?: throw FileNotFoundException("No output stream")
                     output.use { bytes.writeTo(it) }
-                    incomplete = false
+                    saved = true
                 }
                 _state.value = BackupState.Exported(name)
-            } catch (e: CancellationException) {
-                if (incomplete) discard(resolver, uri)
-                _state.value = BackupState.Idle
-                throw e
             } catch (e: Exception) {
-                if (incomplete) discard(resolver, uri)
+                if (!saved) withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) { runCatching { discard() } }
+                }
+                if (e is CancellationException) {
+                    _state.value = BackupState.Idle
+                    throw e
+                }
                 _state.value = BackupState.Failed((e as? LibraryBackupException)?.message
                     ?: "Couldn’t save the backup. Check the destination and available space.")
             }
@@ -119,7 +138,12 @@ internal class LibraryTransfer(
             try {
                 val result = withContext(Dispatchers.IO) {
                     val input = resolver.openInputStream(pending.uri) ?: throw FileNotFoundException("No input stream")
-                    input.use { library.importLibrary(it) }
+                    try {
+                        library.importLibrary(input)
+                    } finally {
+                        // Closing the read stream cannot undo the import transaction.
+                        runCatching { input.close() }
+                    }
                 }
                 _state.value = BackupState.Imported(result)
             } catch (e: CancellationException) {
@@ -142,11 +166,6 @@ internal class LibraryTransfer(
                 if (c.moveToFirst()) c.getString(0)?.take(100) else null
             }
         }.getOrNull()
-    }
-
-    /** Removes a half-written export so a broken backup isn't left behind. */
-    private suspend fun discard(resolver: ContentResolver, uri: Uri) = withContext(NonCancellable + Dispatchers.IO) {
-        runCatching { DocumentsContract.deleteDocument(resolver, uri) }
     }
 
     companion object {
@@ -186,6 +205,7 @@ internal const val IMPORT_CONSEQUENCES =
 @Composable
 internal fun LibraryBackupContent(
     state: BackupState,
+    pickerOpen: Boolean,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onDismiss: () -> Unit,
@@ -232,8 +252,9 @@ internal fun LibraryBackupContent(
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Export", onExport, style = PillStyle.Secondary, compact = true)
-                    PillButton("Import", onImport, style = PillStyle.Secondary, compact = true)
+                    val canPick = !pickerOpen && state.canPick
+                    PillButton("Export", onExport, style = PillStyle.Secondary, enabled = canPick, compact = true)
+                    PillButton("Import", onImport, style = PillStyle.Secondary, enabled = canPick, compact = true)
                 }
             }
         }
