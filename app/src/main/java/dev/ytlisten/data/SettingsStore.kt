@@ -159,6 +159,7 @@ data class PlaybackSnapshot(
     val repeat: RepeatMode,
     val speed: Float,
     val originalOrder: List<String>? = null,
+    val originalOrderIndices: List<Int>? = null,
 )
 
 class PlaybackStateStore(context: Context) {
@@ -167,6 +168,7 @@ class PlaybackStateStore(context: Context) {
     private object K {
         val queue = stringPreferencesKey("queue")
         val originalOrder = stringPreferencesKey("original_order")
+        val originalOrderIndices = stringPreferencesKey("original_order_indices")
         val index = intPreferencesKey("index")
         val position = longPreferencesKey("position")
         val shuffle = booleanPreferencesKey("shuffle")
@@ -185,6 +187,10 @@ class PlaybackStateStore(context: Context) {
             repeat = p.safe(K.repeat)?.let { runCatching { RepeatMode.valueOf(it) }.getOrNull() } ?: RepeatMode.OFF,
             speed = p.safe(K.speed)?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f) ?: 1f,
             originalOrder = p.safe(K.originalOrder)?.split(',')?.filter { it.isNotBlank() },
+            originalOrderIndices = p.safe(K.originalOrderIndices)?.let { value ->
+                if (value.isEmpty()) emptyList()
+                else value.split(',').map { it.toIntOrNull() ?: return@let null }
+            },
         )
     } catch (_: IOException) {
         null
@@ -196,6 +202,8 @@ class PlaybackStateStore(context: Context) {
                 p[K.queue] = s.queueIds.joinToString(",")
                 if (s.originalOrder != null) p[K.originalOrder] = s.originalOrder.joinToString(",")
                 else p.remove(K.originalOrder)
+                if (s.originalOrderIndices != null) p[K.originalOrderIndices] = s.originalOrderIndices.joinToString(",")
+                else p.remove(K.originalOrderIndices)
                 p[K.index] = s.index
                 p[K.position] = s.positionMs
                 p[K.shuffle] = s.shuffle

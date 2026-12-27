@@ -235,7 +235,7 @@ class PlaybackService : MediaLibraryService() {
             shuffle = exo.shuffleModeEnabled,
             repeat = when (exo.repeatMode) { Player.REPEAT_MODE_ALL -> RepeatMode.ALL; Player.REPEAT_MODE_ONE -> RepeatMode.ONE; else -> RepeatMode.OFF },
             speed = exo.playbackParameters.speed,
-            originalOrder = player.originalOrder?.takeIf { exo.mediaItemCount > 0 },
+            originalOrderIndices = player.snapshotOriginalOrder()?.takeIf { exo.mediaItemCount > 0 },
         )
     }
 
@@ -280,7 +280,7 @@ class PlaybackService : MediaLibraryService() {
                 if (items.isEmpty() || exo.mediaItemCount > 0) return@launch
                 val start = snap.startIn(items)
                 exo.setMediaItems(items, start.index, start.positionMs)
-                player.restoreShuffleFlag(snap.shuffle, snap.originalOrder)
+                player.restoreShuffleFlag(snap.shuffle, snap.originalOrder, snap.originalOrderIndices, snap.queueIds)
                 exo.repeatMode = snap.repeat.toPlayer()
                 exo.setPlaybackSpeed(snap.speed.coerceIn(0.25f, 3f))
                 // Not prepared: avoids network use and a notification until the user presses play

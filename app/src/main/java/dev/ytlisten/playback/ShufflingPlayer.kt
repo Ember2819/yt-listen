@@ -11,12 +11,16 @@ import androidx.media3.exoplayer.source.ShuffleOrder
  * uses an identity shuffle order. This keeps "queue order == play order", so the UI's queue, "play next" and
  * drag-to-reorder behave intuitively, and works the same for every controller (notification, Bluetooth, Auto).
  * Turning shuffle off restores the original order.
+ *
+ * @param queueOccurrence a stable token for each queue entry, or null if the entry has no token
  */
 @UnstableApi
-class ShufflingPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
-    /** Media ids in pre-shuffle order, or null if the current order is the original. */
-    internal var originalOrder: List<String>? = null
-        private set
+class ShufflingPlayer(
+    private val exo: ExoPlayer,
+    private val queueOccurrence: (MediaItem) -> Long? = { null },
+) : ForwardingPlayer(exo) {
+    /** Occurrence keys in pre-shuffle order, or null if the current order is the original. */
+    private var originalOrder: List<Any>? = null
 
     init {
         exo.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
@@ -30,15 +34,41 @@ class ShufflingPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     }
 
     /** Restores the shuffle flag without reordering (used when restoring an already-shuffled persisted queue). */
-    fun restoreShuffleFlag(enabled: Boolean, order: List<String>? = null) {
-        originalOrder = order.takeIf { enabled }
+    fun restoreShuffleFlag(
+        enabled: Boolean,
+        order: List<String>? = null,
+        savedOriginalIndices: List<Int>? = null,
+        savedQueueIds: List<String> = emptyList(),
+    ) {
+        originalOrder = if (enabled && (savedOriginalIndices != null || order != null)) {
+            val queue = items()
+            val ids = queue.map { it.mediaId }
+            val indices = savedOriginalIndices?.let { remapOriginalIndices(savedQueueIds, ids, it) }
+                ?: order?.let { indicesInOriginalOrder(it, ids) }
+            indices?.map { occurrenceKey(queue[it]) }
+        } else {
+            null
+        }
         exo.shuffleModeEnabled = enabled
     }
 
-    private fun ids(): List<String> = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId }
+    /** Indices into the queue saved with this order. Runtime occurrence keys can change after a restart. */
+    internal fun snapshotOriginalOrder(): List<Int>? = originalOrder?.let { order ->
+        indicesInOriginalOrder(order, items().map(::occurrenceKey))
+    }
+
+    private fun items(): List<MediaItem> = List(exo.mediaItemCount, exo::getMediaItemAt)
+
+    private fun occurrenceKey(item: MediaItem): Any = queueOccurrence(item) ?: ItemReference(item)
+
+    // Supports callers whose queue entries carry no occurrence token and retain their MediaItem instances.
+    private class ItemReference(private val item: MediaItem) {
+        override fun equals(other: Any?): Boolean = other is ItemReference && item === other.item
+        override fun hashCode(): Int = System.identityHashCode(item)
+    }
 
     private fun shuffleNow() {
-        originalOrder = ids()
+        originalOrder = items().map(::occurrenceKey)
         val n = exo.mediaItemCount
         if (n < 2) return
         val cur = exo.currentMediaItemIndex.coerceIn(0, n - 1)
@@ -46,21 +76,15 @@ class ShufflingPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     }
 
     private fun unshuffleNow() {
-        val orig = originalOrder ?: return
+        val original = snapshotOriginalOrder() ?: return
         originalOrder = null
-        val cur = ids()
-        // Match repeated ids in queue order. Scanning the whole queue for every id is quadratic.
-        val positions = mutableMapOf<String, ArrayDeque<Int>>()
-        cur.forEachIndexed { i, id -> positions.getOrPut(id) { ArrayDeque() }.addLast(i) }
-        val used = BooleanArray(cur.size)
-        val target = ArrayList<Int>(cur.size)
-        for (id in orig) {
-            val index = positions[id]?.removeFirstOrNull() ?: continue
-            used[index] = true
-            target += index
-        }
+        val count = exo.mediaItemCount
+        val used = BooleanArray(count)
+        original.forEach { used[it] = true }
+        val target = ArrayList<Int>(count)
+        target.addAll(original)
         // Tracks added during shuffle follow the original queue in their current relative order.
-        cur.indices.filterTo(target) { !used[it] }
+        (0 until count).filterTo(target) { !used[it] }
         applyPermutation(target)
     }
 

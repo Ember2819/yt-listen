@@ -4,10 +4,12 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.lang.reflect.Proxy
+import java.util.IdentityHashMap
 
 class ShufflingPlayerTest {
     private val items = ArrayList<MediaItem>()
@@ -49,7 +51,8 @@ class ShufflingPlayerTest {
 
     private val ordered = (1..40).map { "t$it" }
     private fun ids() = items.map { it.mediaId }
-    private fun queue() = ordered.mapTo(ArrayList()) { MediaItem.Builder().setMediaId(it).build() }
+    private fun item(id: String) = MediaItem.Builder().setMediaId(id).build()
+    private fun queue() = ordered.mapTo(ArrayList(), ::item)
 
     @Test fun turningShuffleOffRestoresTheOrder() {
         val player = ShufflingPlayer(exo)
@@ -72,20 +75,73 @@ class ShufflingPlayerTest {
         assertEquals(ordered, ids())
     }
 
-    @Test fun unshuffleAfterRestartRestoresTheOriginalOrderAndKeepsEdits() {
+    @Test fun unshuffleAfterRestartRestoresRepeatedTracksAroundMissingAndAddedEntries() {
         val player = ShufflingPlayer(exo)
-        player.setMediaItems(queue())
+        player.setMediaItems(arrayListOf(item("a"), item("b"), item("a"), item("c")))
+        currentIndex = 2
         player.shuffleModeEnabled = true
-        val original = player.originalOrder
-        val removed = items.removeAt(4).mediaId
-        items.add(2, MediaItem.Builder().setMediaId("added").build())
-        val shuffled = ids()
+        items.add(1, item("a"))
+        exo.moveMediaItem(ids().indexOf("b"), 0)
+        val savedQueue = ids()
+        val savedOrder = player.snapshotOriginalOrder()
+
+        val rebuilt = savedQueue.filterNot { it == "b" }.map(::item)
         val restored = ShufflingPlayer(exo)
-        restored.restoreShuffleFlag(true, original)
-        assertEquals(shuffled, ids())
+        exo.setMediaItems(rebuilt)
+        currentIndex = 0
+        restored.restoreShuffleFlag(true, savedOriginalIndices = savedOrder, savedQueueIds = savedQueue)
+        assertEquals(rebuilt.map { it.mediaId }, ids())
         restored.shuffleModeEnabled = false
-        assertEquals(ordered - removed + "added", ids())
-        assertEquals(null, restored.originalOrder)
+
+        assertEquals(listOf("a", "a", "c", "a"), ids())
+        assertEquals(1, currentIndex)
+        assertSame(rebuilt[0], items[currentIndex])
+        assertSame(rebuilt[1], items.last())
+        assertNull(restored.snapshotOriginalOrder())
+    }
+
+    @Test fun unshuffleReturnsThePlayingDuplicateToItsOriginalSlot() {
+        val player = ShufflingPlayer(exo)
+        val firstA = item("a")
+        val secondA = item("a")
+        player.setMediaItems(arrayListOf(firstA, item("b"), secondA, item("c")))
+        currentIndex = 2
+        player.shuffleModeEnabled = true
+        assertEquals(0, currentIndex)
+        assertSame(secondA, items[currentIndex])
+
+        player.shuffleModeEnabled = false
+
+        assertEquals(listOf("a", "b", "a", "c"), ids())
+        assertEquals(2, currentIndex)
+        assertSame(firstA, items[0])
+        assertSame(secondA, items[currentIndex])
+    }
+
+    @Test fun occurrenceKeysSurviveRebuiltItemsAndQueueEdits() {
+        val occurrences = IdentityHashMap<MediaItem, Long>()
+        fun entry(id: String, occurrence: Long) = item(id).also { occurrences[it] = occurrence }
+        val player = ShufflingPlayer(exo, occurrences::get)
+        val firstA = entry("a", 1)
+        player.setMediaItems(arrayListOf(firstA, entry("b", 2), entry("a", 3), entry("c", 4)))
+        currentIndex = 2
+        player.shuffleModeEnabled = true
+
+        items.removeAt(items.indexOfFirst { it === firstA })
+        val addedA = entry("a", 5)
+        items.add(1, addedA)
+        items.add(2, entry("d", 6))
+        exo.moveMediaItem(1, items.lastIndex)
+        val playing = entry("a", 3)
+        items[0] = playing
+        mutations = 0
+        player.shuffleModeEnabled = false
+
+        assertEquals(listOf("b", "a", "c", "d", "a"), ids())
+        assertEquals(1, currentIndex)
+        assertSame(playing, items[currentIndex])
+        assertSame(addedA, items.last())
+        assertTrue("$mutations timeline edits to restore", mutations <= 2)
     }
 
     @Test fun oldSnapshotsWithoutOriginalOrderKeepTheirQueue() {
@@ -114,10 +170,10 @@ class ShufflingPlayerTest {
         assertTrue("$mutations timeline edits to restore", mutations <= 2)
     }
 
-    @Test fun restoresRepeatedIdsWithoutReplacingThePlayingOccurrence() {
+    @Test fun legacyOrderMatchesRepeatedIdsWithoutReplacingThePlayingOccurrence() {
         val player = ShufflingPlayer(exo)
         val shuffled = listOf("added", "a", "c", "a", "b", "last", "a")
-        player.setMediaItems(shuffled.mapTo(ArrayList()) { MediaItem.Builder().setMediaId(it).build() })
+        player.setMediaItems(shuffled.mapTo(ArrayList(), ::item))
         currentIndex = 3
         val playing = items[currentIndex]
         player.restoreShuffleFlag(true, listOf("b", "a", "removed", "a", "c"))
