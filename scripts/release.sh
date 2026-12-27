@@ -6,8 +6,8 @@
 # - <version> must equal versionName in app/build.gradle.kts (the script never edits it; bump
 #   versionCode + versionName yourself first). A leading "v" is accepted.
 # - Outputs dist/listen-<version>-<abi>.apk (+ SHA256SUMS).
-# - With [owner/repo] and the GitHub CLI (`gh`, authenticated), creates release v<version> with the
-#   APKs attached. The app's updater picks the APK matching the device ABI.
+# - With [owner/repo] and the GitHub CLI (`gh`, authenticated), creates a release for the existing
+#   remote tag v<version>. Push the tag for the commit you are building before publishing.
 set -euo pipefail
 
 usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
@@ -98,5 +98,5 @@ NOTES_ARGS=(--generate-notes)
 [[ -n "$NOTES_FILE" ]] && NOTES_ARGS=(--notes-file "$NOTES_FILE")
 echo "==> Creating release v$VERSION on $REPO"
 gh release create "v$VERSION" "${ASSETS[@]}" \
-  --repo "$REPO" --title "Listen $VERSION" "${NOTES_ARGS[@]}" "${EXTRA[@]}"
+  --repo "$REPO" --verify-tag --title "Listen $VERSION" "${NOTES_ARGS[@]}" "${EXTRA[@]}"
 echo "==> Published. In the app: Settings → Updates → GitHub repository = $REPO"

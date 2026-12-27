@@ -21,8 +21,10 @@ match the installed app and its version code is higher.
      Run `scripts/release.sh 1.1.0` to write `dist/listen-<version>-<abi>.apk` and replace
      `dist/SHA256SUMS`. Gradle may fetch missing dependencies. Live provider tests are opt-in.
      Other versions and unrelated files in `dist/` stay in place.
-   - **Manual publication** uses `scripts/release.sh 1.1.0 Ember2819/yt-listen` with an authenticated
-     [`gh`](https://cli.github.com). It accepts `--notes-file notes.md`, `--prerelease` and `--draft`.
+   - **Manual publication** is available when the tag workflow is disabled. Push the tag for the exact
+     commit you’re building. From a clean checkout of that commit, run `scripts/release.sh 1.1.0 Ember2819/yt-listen`
+     with an authenticated [`gh`](https://cli.github.com). The command requires an existing remote tag
+     and accepts `--notes-file notes.md`, `--prerelease` and `--draft`.
 3. **Point the app at the repo** in Settings → Updates → GitHub repository (`owner/repo` or a github.com link).
    To ship a default, set `DEFAULT_UPDATE_REPO` in `app/build.gradle.kts`.
 
