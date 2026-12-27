@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -404,7 +402,7 @@ fun ConfirmDialog(
             )
         },
     ) {
-        Text(body, Modifier.verticalScroll(rememberScrollState()), style = Slate.type.body, color = Slate.colors.textSecondary)
+        Text(body, style = Slate.type.body, color = Slate.colors.textSecondary)
     }
 }
 
@@ -469,7 +467,7 @@ fun TrackDetailsDialog(track: Track, onDismiss: () -> Unit) {
         "Details",
         buttons = { PillButton("Close", onDismiss, Modifier.weight(1f), PillStyle.Secondary) },
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        Column {
             Text(track.title, style = Slate.type.bodyStrong, color = Slate.colors.text)
             Spacer(Modifier.height(12.dp))
             rows.forEach { (label, value, figure) ->

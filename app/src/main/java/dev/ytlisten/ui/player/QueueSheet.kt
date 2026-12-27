@@ -2,8 +2,10 @@ package dev.ytlisten.ui.player
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -297,9 +299,10 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
  */
 @Composable
 internal fun PlayerSheetHeader(title: String, detail: String?, action: (@Composable () -> Unit)? = null) {
-    Row(
+    FlowRow(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 20.dp, end = 8.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
             Text(title, Modifier.semantics { heading() }, style = Slate.type.title, color = Slate.colors.text, maxLines = 1)
