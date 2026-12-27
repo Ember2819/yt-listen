@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import dev.ytlisten.core.QueuePlaylistEntry
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.playback.QueueOccurrences
+import dev.ytlisten.playback.latestQueueOccurrence
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -39,7 +41,7 @@ class PlaybackStateStoreTest {
         }
         snapshotRead.await()
         // No Media3 occurrences have been assigned in this process yet.
-        state.forgetStream(removed, through = 0)
+        state.forgetStream(removed, { 0L })
         query.complete(Unit)
         val (snapshot, items) = checkNotNull(restore.await())
         assertEquals(listOf(kept), items)
@@ -54,7 +56,7 @@ class PlaybackStateStoreTest {
         var rows = queue.queueIds
         val release = CompletableDeferred<Unit>()
         val deleting = async(start = CoroutineStart.UNDISPATCHED) {
-            state.forgetStream(removed, through = 2) {
+            state.forgetStream(removed, { 2L }) {
                 release.await()
                 rows = listOf(kept)
             }
@@ -78,7 +80,7 @@ class PlaybackStateStoreTest {
         var reads = 0
         val restore = state.loadForRestore {
             val firstBatch = rows.take(500)
-            if (++reads == 1) state.forgetStream(removed, through = 0) { rows = rows.drop(1) }
+            if (++reads == 1) state.forgetStream(removed, { 0L }) { rows = rows.drop(1) }
             firstBatch + rows.drop(500)
         }
         assertEquals(2, reads)
@@ -92,7 +94,7 @@ class PlaybackStateStoreTest {
         state.save(queue, tokens)
         disk.failWrites = true
         var rowDeleted = false
-        val failure = runCatching { state.forgetStream(removed, through = 2) { rowDeleted = true } }.exceptionOrNull()
+        val failure = runCatching { state.forgetStream(removed, { 2L }) { rowDeleted = true } }.exceptionOrNull()
         assertTrue(failure is IOException)
         assertFalse(rowDeleted)
         assertEquals(queue, state.load())
@@ -105,7 +107,7 @@ class PlaybackStateStoreTest {
         val state = PlaybackStateStore(MemoryStore())
         val tokens = longArrayOf(1, 2)
         state.save(queue, tokens)
-        state.forgetStream(removed, through = 2)
+        state.forgetStream(removed, { 2L })
         state.save(queue, tokens)
         assertEquals(listOf(kept), state.load()!!.queueIds)
         state.save(queue, longArrayOf(3, 2))
@@ -117,12 +119,43 @@ class PlaybackStateStoreTest {
         val stale = QueuePlaylistEntry(1, VideoItem(removed, "Removed", "Artist", null, 90, null))
         val remaining = QueuePlaylistEntry(2, stale.video.copy(id = kept, title = "Kept"))
         val requeued = QueuePlaylistEntry(3, stale.video.copy(title = "New"))
-        state.forgetStream(removed, through = 2)
+        state.forgetStream(removed, { 2L })
         assertTrue(state.playlistVideos(listOf(stale)).isEmpty())
         assertEquals(
             listOf(remaining.video, requeued.video),
             state.playlistVideos(listOf(stale, remaining, requeued, remaining.copy(occurrence = 4))),
         )
+    }
+
+    @Test fun requestsResolvingDuringDeletionAreCoveredByTheCutoffAtCommit() = runTest {
+        val state = PlaybackStateStore(MemoryStore())
+        val initial = QueueOccurrences(2)
+        val video = VideoItem(removed, "Removed", "Artist", null, 90, null)
+        lateinit var resolving: QueueOccurrences
+        state.forgetStream(removed, ::latestQueueOccurrence) {
+            // The row still exists when an in-flight controller begins resolving its request.
+            resolving = QueueOccurrences(2)
+        }
+        val later = QueueOccurrences(1)
+        val oldEntries = listOf(initial[0], initial[1], resolving[0], resolving[1]).map {
+            QueuePlaylistEntry(it, video)
+        }
+        assertEquals(4, oldEntries.map { it.occurrence }.distinct().size)
+        assertTrue(state.playlistVideos(oldEntries).isEmpty())
+        val fresh = video.copy(title = "Added again")
+        assertEquals(listOf(fresh), state.playlistVideos(oldEntries + QueuePlaylistEntry(later[0], fresh)))
+    }
+
+    @Test fun aFailedRowDeletionKeepsTheLiveTrackEligibleForSaving() = runTest {
+        val state = PlaybackStateStore(MemoryStore())
+        val video = VideoItem(removed, "Still saved", "Artist", null, 90, null)
+        val entry = QueuePlaylistEntry(QueueOccurrences(1)[0], video)
+        state.save(queue)
+        val failure = runCatching {
+            state.forgetStream(removed, ::latestQueueOccurrence) { throw IOException("Cancellation failed") }
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(listOf(video), state.playlistVideos(listOf(entry)))
     }
 
     private class MemoryStore : DataStore<Preferences> {

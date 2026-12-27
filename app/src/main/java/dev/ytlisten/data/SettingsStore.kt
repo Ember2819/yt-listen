@@ -219,7 +219,11 @@ class PlaybackStateStore internal constructor(private val store: DataStore<Prefe
     }
 
     /** Keep the fallback edit and the row deletion on the same side of every restore. */
-    internal suspend fun forgetStream(id: String, through: Long, deleteRow: suspend () -> Unit = {}): Unit = writes.withLock {
+    internal suspend fun forgetStream(
+        id: String,
+        latestOccurrence: () -> Long,
+        deleteRow: suspend () -> Unit = {},
+    ): Unit = writes.withLock {
         store.edit { p ->
             val encoded = p.safe(K.streams) ?: return@edit
             if (id !in encoded) return@edit
@@ -228,9 +232,11 @@ class PlaybackStateStore internal constructor(private val store: DataStore<Prefe
             if (streams.size == 1) p.remove(K.streams)
             else p[K.streams] = encodeStreams(streams - id)
         }
+        deleteRow()
+        // A failed deletion leaves the row available for both playback and new playlists.
+        val through = latestOccurrence()
         if (through > 0) removedThrough[id] = through
         removalRevision++
-        deleteRow()
     }
 
     internal suspend fun playlistVideos(entries: List<QueuePlaylistEntry>) = writes.withLock {

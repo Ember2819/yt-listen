@@ -380,8 +380,12 @@ class PlaybackService : MediaLibraryService() {
                 )
             }
         }
-        val tracks = withContext(Dispatchers.IO) {
-            if (request.resume) return@withContext engine.db.tracks().recent(50)
+        val (tracks, occurrences) = withContext(Dispatchers.IO) {
+            if (request.resume) {
+                val limit = 50
+                val reserved = QueueOccurrences(limit)
+                return@withContext engine.db.tracks().recent(limit) to reserved
+            }
             val playlists = engine.db.playlists()
             val playlistId = request.playlistId(playlists.playlists())
             val ids = when {
@@ -389,7 +393,8 @@ class PlaybackService : MediaLibraryService() {
                 request.playlistOnly -> emptyList()
                 else -> request.trackIds(engine.db.tracks().searchable())
             }
-            engine.library.getEntities(ids)
+            val reserved = QueueOccurrences(ids.size)
+            engine.library.getEntities(ids) to reserved
         }
         if (tracks.isEmpty()) {
             val message = "No matching music in your library."
@@ -397,7 +402,12 @@ class PlaybackService : MediaLibraryService() {
             // A failed request leaves the existing queue intact. Returning an empty list would clear it.
             throw UnsupportedOperationException(message)
         }
-        val items = withContext(Dispatchers.IO) { tracks.map { MediaItems.fromEntity(this@PlaybackService, engine.storage, it).asNewOccurrence() } }
+        val items = withContext(Dispatchers.IO) {
+            tracks.mapIndexed { index, track ->
+                MediaItems.fromEntity(this@PlaybackService, engine.storage, track)
+                    .asNewOccurrence(occurrence = occurrences[index])
+            }
+        }
         return MediaSession.MediaItemsWithStartPosition(items, 0, bookmarks.resumePosition(tracks.first().id))
     }
 
@@ -812,14 +822,15 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
+            val occurrences = QueueOccurrences(mediaItems.size)
             val playNext = if (controller.packageName == packageName) mediaItems.firstOrNull()?.queueRequest else null
             if (playNext != null) restoring?.join()
             val items = withContext(Dispatchers.IO) {
                 val byId = engine.library.getEntities(mediaItems.map { it.mediaId }.distinct()).associateBy { it.id }
-                mediaItems.map { item ->
+                mediaItems.mapIndexed { index, item ->
                     val resolved = byId[item.mediaId]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
                         ?: item.buildUpon().setUri(MediaItems.trackUri(item.mediaId)).build()
-                    resolved.asNewOccurrence(stream = item.mediaId !in byId)
+                    resolved.asNewOccurrence(stream = item.mediaId !in byId, occurrence = occurrences[index])
                 }.toMutableList()
             }
             if (playNext != null && items.isNotEmpty()) {
@@ -842,13 +853,14 @@ class PlaybackService : MediaLibraryService() {
             val ids = mediaItems.map { it.mediaId }
             // Expand a browsed folder (e.g. Android Auto tapping a playlist) into its tracks.
             val expanded = if (mediaItems.size == 1 && BrowseTree.isFolder(ids[0])) BrowseTree.tracksIn(engine, ids[0]).map { it.id } else ids
+            val occurrences = QueueOccurrences(expanded.size)
             val items = withContext(Dispatchers.IO) {
                 val byId = engine.library.getEntities(expanded.distinct()).associateBy { it.id }
                 val sent = mediaItems.associateBy { it.mediaId }
-                expanded.mapNotNull { id ->
+                expanded.mapIndexedNotNull { index, id ->
                     val resolved = byId[id]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
                         ?: sent[id]?.buildUpon()?.setUri(MediaItems.trackUri(id))?.build()
-                    resolved?.asNewOccurrence(stream = id !in byId)
+                    resolved?.asNewOccurrence(stream = id !in byId, occurrence = occurrences[index])
                 }
             }
             val idx = if (expanded === ids) startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else 0

@@ -14,6 +14,16 @@ private val nextOccurrence = AtomicLong()
 /** The last token issued in this process. Later additions of the same track get a fresh token. */
 internal fun latestQueueOccurrence(): Long = nextOccurrence.get()
 
+/** Reserve identities before looking up the rows. A slow lookup must not outlive a deletion cutoff. */
+internal class QueueOccurrences(private val count: Int) {
+    private val start = nextOccurrence.getAndAdd(count.toLong())
+
+    operator fun get(index: Int): Long {
+        require(index in 0 until count)
+        return start + index + 1
+    }
+}
+
 /** The first item carries the app's intent through Media3's normal batch transport. */
 internal fun MediaItem.withQueueRequest(playNext: Boolean): MediaItem = buildUpon()
     .setRequestMetadata(
@@ -34,9 +44,9 @@ internal val MediaItem.queueOccurrence: Long
 internal val MediaItem.isQueuedStream: Boolean
     get() = mediaMetadata.extras?.getBoolean(EXTRA_STREAM) == true
 
-internal fun MediaItem.asNewOccurrence(stream: Boolean = false): MediaItem {
+internal fun MediaItem.asNewOccurrence(stream: Boolean = false, occurrence: Long = nextOccurrence.incrementAndGet()): MediaItem {
     val extras = mediaMetadata.extras?.let(::Bundle) ?: Bundle()
-    extras.putLong(EXTRA_OCCURRENCE, nextOccurrence.incrementAndGet())
+    extras.putLong(EXTRA_OCCURRENCE, occurrence)
     extras.putBoolean(EXTRA_STREAM, stream)
     return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
 }
