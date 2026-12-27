@@ -317,6 +317,79 @@ class LibraryBackupTest {
         assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(read(export(merged))).second)
     }
 
+    @Test fun unlinkedOlderBackupsWithTheSameIdRejectConflictingMetadata() {
+        val id = "nd.42"
+        fun oldBackup(playlist: String, song: TrackEntity) = read(export(empty.copy(
+            tracks = listOf(song),
+            playlists = listOf(PlaylistEntity(1, playlist, 100)),
+            refs = listOf(PlaylistTrackRef(1, id, 0)),
+        )))
+        val first = oldBackup("First account", track(id, title = "First song"))
+        val second = oldBackup("Second account", track(id, title = "Second song", favorite = true, playCount = 5))
+        val (restored, _) = empty.import(first)
+
+        assertRejected(LibraryBackupException.Reason.SERVER_ACCOUNT) { restored.import(second) }
+        val (merged, _) = restored.import(second, otherOwner)
+        val secondId = "nd.$otherOwner~42"
+        assertEquals(listOf(id, secondId), merged.tracks.map { it.id })
+        assertEquals(restored.tracks.single(), merged.tracks.first())
+        assertTrue(merged.tracks.last().favorite)
+        assertEquals(5, merged.tracks.last().playCount)
+        assertEquals(listOf(id), merged.trackIdsOf(1))
+        assertEquals(listOf(secondId), merged.trackIdsOf(2))
+        assertEquals(merged, merged.import(first).first)
+        assertEquals(merged, merged.import(second).first)
+    }
+
+    @Test fun reimportSignedOutMatchesDownloadedMetadataAndKeepsLocalTitle() {
+        val unrelated = track(nd, title = "Other account song", addedAt = 500)
+        for (title in listOf("", nd, "Original title")) {
+            val old = read(export(empty.copy(
+                tracks = listOf(track(nd, title = title).copy(channelName = "", channelId = null, durationSec = -1)),
+                playlists = listOf(PlaylistEntity(1, "Old mix", 100)),
+                refs = listOf(PlaylistTrackRef(1, nd, 0)),
+            )))
+            val (restored, _) = empty.import(old, owner)
+            val filled = restored.tracks.single().copy(
+                title = "Renamed locally", channelName = "Artist", channelId = channelId, durationSec = 200,
+                downloadState = DownloadState.DONE.name, localPath = "/downloads/song.m4a",
+            )
+            val updatedBackup = old.copy(tracks = listOf(old.tracks.single().copy(favorite = true, playCount = 5)))
+
+            for (otherTracks in listOf(emptyList(), listOf(unrelated))) {
+                val local = restored.copy(tracks = otherTracks + filled)
+                val (merged, summary) = local.import(updatedBackup)
+                assertEquals(LibraryImportResult(0, 0, 0, 1, tracksUpdated = 1), summary)
+                assertEquals(otherTracks + filled.copy(favorite = true, playCount = 5), merged.tracks)
+                assertEquals(restored.refs, merged.refs)
+                assertEquals(merged, merged.import(updatedBackup, otherOwner).first)
+            }
+        }
+    }
+
+    @Test fun olderBackupMergesIntoTheMatchedScopedRowEvenWhenARawAliasExists() {
+        val legacy = track(nd, title = "Raw copy", addedAt = 900).copy(legacyServerOrigin = owner)
+        val song = track(scoped, title = "Local title")
+        val old = read(export(empty.copy(
+            tracks = listOf(track(nd, title = "Old title", favorite = true, playCount = 5, lastPlayedAt = 50, lastPositionMs = 500)),
+            playlists = listOf(PlaylistEntity(1, "Old mix", 100), PlaylistEntity(2, "New mix", 200)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, nd, 0)),
+        )))
+        val local = empty.copy(
+            tracks = listOf(legacy, song),
+            playlists = listOf(PlaylistEntity(1, "Old mix", 100)),
+            refs = listOf(PlaylistTrackRef(1, scoped, 0)),
+        )
+
+        val (merged, summary) = local.import(old)
+        assertEquals(LibraryImportResult(0, 1, 0, 1, tracksUpdated = 1), summary)
+        assertEquals(listOf(legacy, song.copy(favorite = true, playCount = 5, lastPlayedAt = 50, lastPositionMs = 500)), merged.tracks)
+        assertEquals(local.refs + PlaylistTrackRef(2, scoped, 0), merged.refs)
+        for (selected in listOf(owner, otherOwner, null)) {
+            assertEquals(merged to LibraryImportResult(0, 0, 0, 0), merged.import(old, selected))
+        }
+    }
+
     @Test fun reimportingAnOldMixedAccountPlaylistReusesEachUpgradedRow() {
         val b = "nd.song456"
         val before = empty.copy(
@@ -368,6 +441,20 @@ class LibraryBackupTest {
             assertEquals(nd, merged.tracks.last().id)
             assertTrue(merged.tracks.last().toTrack().needsServerLink)
             assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(old).second)
+        }
+    }
+
+    @Test fun equallyPlausibleScopedCopiesCannotFallBackToAnUnrelatedRawRow() {
+        val old = read(export(empty.copy(tracks = listOf(track(nd, favorite = true)))))
+        val raw = track(nd, addedAt = 900)
+        val copies = listOf(track(scoped), track(otherScoped))
+        for (order in listOf(copies, copies.reversed())) {
+            val local = empty.copy(tracks = listOf(raw) + order)
+            assertRejected(LibraryBackupException.Reason.SERVER_ACCOUNT) { local.import(old) }
+            val (merged, _) = local.import(old, owner)
+            assertEquals(raw, merged.tracks.first())
+            assertTrue(merged.tracks.single { it.id == scoped }.favorite)
+            assertFalse(merged.tracks.single { it.id == otherScoped }.favorite)
         }
     }
 

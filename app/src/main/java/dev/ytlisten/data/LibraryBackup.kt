@@ -110,7 +110,7 @@ class LibraryBackupException(val reason: Reason, message: String, cause: Throwab
         fun accountChanged() = LibraryBackupException(Reason.SERVER_ACCOUNT,
             "The Navidrome account changed. Check your sign-in and import the backup again.")
         fun accountRequired() = LibraryBackupException(Reason.SERVER_ACCOUNT,
-            "An older song has the same ID as a linked song. Connect to the backup’s original account and select Link older songs.")
+            "An older song’s ID conflicts with a song in your library. Connect to the backup’s original Navidrome account and select Link older songs.")
     }
 }
 
@@ -360,6 +360,22 @@ private fun legacySongIds(library: LibrarySnapshot): Map<String, String> = build
     }
 }
 
+private data class ResolvedOlderSongs(val backup: ValidBackup, val matchedScopedIds: Set<String> = emptySet())
+
+private fun BackupTrack.matchesOlderSong(row: TrackEntity): Boolean {
+    if (addedAt != row.addedAt) return false
+    if (NavidromeId.isLegacy(row.id) && row.legacyServerOrigin == null) {
+        // An unlinked row cannot be downloaded and its ID may belong to any account.
+        return title == row.title && channelName == row.channelName && channelId == row.channelId && durationSec == row.durationSec
+    }
+    // Downloads fill empty channel fields and unknown durations. Keep matching a locally renamed
+    // song at the original add time. A row with no add time still needs a matching title.
+    return (channelName.isEmpty() || channelName == row.channelName) &&
+        (channelId == null || channelId == row.channelId) &&
+        (durationSec <= 0 || durationSec == row.durationSec) &&
+        (addedAt > 0 || title == row.title)
+}
+
 /**
  * An older export can contain songs saved under several accounts. Match an existing copy by the
  * original add time and song metadata before using a confirmed account for any new entries. Search
@@ -369,12 +385,9 @@ private fun ValidBackup.resolveOlderSongs(
     have: Map<String, TrackEntity>,
     scopedIds: Map<String, String>,
     importOrigin: String?,
-): ValidBackup {
+): ResolvedOlderSongs {
     val older = tracks.filter { NavidromeId.isLegacy(it.id) }.associateBy { it.id }
-    if (older.isEmpty()) return this
-
-    fun BackupTrack.matches(row: TrackEntity) = addedAt == row.addedAt && channelName == row.channelName &&
-        durationSec == row.durationSec && (addedAt > 0 || title == row.title)
+    if (older.isEmpty()) return ResolvedOlderSongs(this)
 
     // Reuse a scoped copy only when the match is unique and it isn't a separate entry in this file.
     val inBackup = tracks.mapTo(HashSet()) { it.id }
@@ -382,24 +395,26 @@ private fun ValidBackup.resolveOlderSongs(
     for (row in have.values) {
         if ('~' !in row.id || row.id in inBackup) continue
         val raw = NavidromeId.songId(row.id)?.let(NavidromeId::of) ?: continue
-        if (older[raw]?.matches(row) == true) copies[raw] = if (raw in copies) null else row.id
+        if (older[raw]?.matchesOlderSong(row) == true) copies[raw] = if (raw in copies) null else row.id
     }
+    val matchedScopedIds = HashSet<String>()
     val ids = buildMap {
         for ((id, track) in older) {
             val local = have[id]
             val copy = copies[id]
             val target = when {
-                local != null && track.matches(local) -> scopedIds[id] ?: id
-                copy != null -> copy
+                local != null && track.matchesOlderSong(local) -> scopedIds[id] ?: id
+                copy != null -> copy.also { matchedScopedIds += it }
                 importOrigin != null -> requireNotNull(NavidromeId.of(id.removePrefix("nd."), importOrigin))
-                id in scopedIds -> throw LibraryBackupException.accountRequired()
+                local != null -> throw LibraryBackupException.accountRequired()
                 else -> id
             }
             if (target != id) put(id, target)
         }
     }
-    if (ids.isEmpty()) return this
-    return copy(tracks = tracks.remapTracks(ids), playlists = playlists.map { it.remapTracks(ids) })
+    if (ids.isEmpty()) return ResolvedOlderSongs(this)
+    val resolved = copy(tracks = tracks.remapTracks(ids), playlists = playlists.map { it.remapTracks(ids) })
+    return ResolvedOlderSongs(resolved, matchedScopedIds)
 }
 
 private fun List<BackupTrack>.remapTracks(ids: Map<String, String>): List<BackupTrack> {
@@ -466,11 +481,12 @@ internal object LibraryImportPlanner {
     fun plan(existing: LibrarySnapshot, backup: ValidBackup, importOrigin: String? = null): Result {
         val have = existing.tracks.associateBy { it.id }
         val scopedIds = legacySongIds(existing)
-        val resolved = backup.resolveOlderSongs(have, scopedIds, importOrigin)
+        val (resolved, matchedScopedIds) = backup.resolveOlderSongs(have, scopedIds, importOrigin)
         val legacyIds = if (scopedIds.isEmpty()) emptyMap() else buildMap {
             val incoming = resolved.tracks.mapTo(HashSet()) { it.id }
             for ((legacy, scoped) in scopedIds) {
-                if (scoped in incoming) put(scoped, legacy)
+                // An older song can identify the actual scoped row even when its legacy alias exists.
+                if (scoped in incoming && scoped !in matchedScopedIds) put(scoped, legacy)
             }
         }
         val newTracks = ArrayList<TrackEntity>()
