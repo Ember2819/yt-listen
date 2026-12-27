@@ -46,11 +46,13 @@ class DownloadScheduler(private val context: Context, private val settings: Sett
 
     /** KEEP: an existing pending/running job for this id is left alone (finished ones are replaced). */
     suspend fun enqueue(videoId: String, replace: Boolean = false) {
-        wm.enqueueUniqueWork(uniqueName(videoId), if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request(videoId))
+        val policy = if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        // A failed database transaction must reach the caller so it can release its QUEUED claim.
+        wm.enqueueUniqueWork(uniqueName(videoId), policy, request(videoId)).result.await()
     }
 
     suspend fun cancel(videoId: String) {
-        wm.cancelUniqueWork(uniqueName(videoId))
+        wm.cancelUniqueWork(uniqueName(videoId)).result.await()
     }
 
     /** True if there is a pending or running job for [videoId]. */

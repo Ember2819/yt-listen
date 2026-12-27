@@ -152,8 +152,22 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
             }
             id
         }
-        if (toEnqueue.isNotEmpty()) withContext(Dispatchers.IO) {
-            toEnqueue.forEach { engine.downloads.enqueue(it) }
+        if (toEnqueue.isNotEmpty()) withContext(Dispatchers.IO + NonCancellable) {
+            // The insert transaction already claimed every row. Finish submitting the rest if one
+            // request fails or the screen goes away, and leave any rejected track retryable.
+            for (trackId in toEnqueue) {
+                downloadEdits.withLock {
+                    try {
+                        engine.downloads.enqueue(trackId)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Couldn't schedule download for $trackId", e)
+                        tracks.transition(
+                            trackId, listOf(DownloadState.QUEUED.name), DownloadState.FAILED.name,
+                            "Couldn't start download. Tap to retry.",
+                        )
+                    }
+                }
+            }
         }
         return playlistId
     }

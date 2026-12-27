@@ -16,6 +16,7 @@ import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.NavidromeId
+import dev.ytlisten.core.hasLocalAudioFile
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.AllSourcesFailedException
@@ -25,6 +26,7 @@ import dev.ytlisten.extract.ResolvedStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -45,9 +47,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     override suspend fun doWork(): Result {
         val id = videoId ?: return Result.failure()
+        return workers.withTrack(id) { download(id) }
+    }
+
+    private suspend fun download(id: String): Result {
         val track = dao.get(id) ?: return Result.success() // removed meanwhile
         if (track.downloadState == DownloadState.PAUSED.name) return Result.success() // cancelled by user
-        if (track.downloadState == DownloadState.DONE.name && track.localPath != null && withContext(Dispatchers.IO) { File(track.localPath).exists() }) {
+        if (track.downloadState == DownloadState.DONE.name && withContext(Dispatchers.IO) { track.toTrack().hasLocalAudioFile() }) {
             return Result.success()
         }
         val active = listOf(DownloadState.QUEUED.name, DownloadState.RESOLVING.name, DownloadState.DOWNLOADING.name, DownloadState.FAILED.name, DownloadState.DONE.name)
@@ -129,11 +135,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if (dao.transition(id, listOf(DownloadState.RESOLVING.name, DownloadState.DOWNLOADING.name), DownloadState.DOWNLOADING.name, null) == 0) return
             val quality = engine.settings.settings.first().audioQuality
             var lastWrite = 0L
-            val file = engine.ytDlp.download(id, quality, engine.storage.audioDir) { p ->
-                val now = System.currentTimeMillis()
-                if (now - lastWrite > PROGRESS_INTERVAL_MS) {
-                    lastWrite = now
-                    engine.scope.launchIO { dao.setProgress(id, p) }
+            val file = coroutineScope {
+                engine.ytDlp.download(id, quality, engine.storage.audioDir) { p ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastWrite > PROGRESS_INTERVAL_MS) {
+                        lastWrite = now
+                        launchIO { dao.setProgress(id, p) }
+                    }
                 }
             }
             val ext = file.extension.ifEmpty { "m4a" }
@@ -240,6 +248,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
         /** Process-wide cap on parallel downloads. Waiting workers stay QUEUED. */
         private val limiter = Semaphore(MAX_PARALLEL)
+        private val workers = TrackDownloadLock()
 
         fun buildNotification(context: Context, videoId: String, title: String, progress: Float, indeterminate: Boolean): Notification {
             val open = PendingIntent.getActivity(
