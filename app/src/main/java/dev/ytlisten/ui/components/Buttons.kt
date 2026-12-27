@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -235,7 +236,7 @@ fun PillButton(
     val tint = if (dim) content.copy(alpha = 0.45f) else content
     Box(
         modifier
-            .heightIn(min = MinTouch)
+            .sizeIn(minWidth = MinTouch, minHeight = MinTouch)
             .clickable(source, indication = null, enabled = usable, role = Role.Button) {
                 if (haptic) {
                     if (style == PillStyle.Primary) haptics.confirm() else haptics.tick()
