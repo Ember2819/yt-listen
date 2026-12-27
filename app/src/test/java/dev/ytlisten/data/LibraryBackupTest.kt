@@ -2,6 +2,8 @@ package dev.ytlisten.data
 
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryImportResult
+import dev.ytlisten.core.NavidromeId
+import dev.ytlisten.core.SoundCloudId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -284,6 +286,24 @@ class LibraryBackupTest {
         assertEquals("Playlist", t.playlists.single().name)
     }
 
+    @Test fun validTrackIdsRoundTripWithoutChangingPlaylistEntries() {
+        val ids = listOf(
+            "Ab_-0123456",
+            requireNotNull(SoundCloudId.of("a".repeat(100), "b".repeat(96))),
+            requireNotNull(NavidromeId.of("Mc_" + "1".repeat(117))),
+        )
+        val source = empty.copy(
+            tracks = ids.map { track(it) },
+            playlists = listOf(PlaylistEntity(1, "Sources", 100)),
+            refs = ids.mapIndexed { position, id -> PlaylistTrackRef(1, id, position) },
+        )
+
+        val (restored, summary) = empty.import(read(export(source)))
+        assertEquals(ids.toSet(), restored.tracks.map { it.id }.toSet())
+        assertEquals(ids, restored.trackIdsOf(1))
+        assertEquals(0, summary.skippedTracks)
+    }
+
     // ---- merge ----
 
     @Test fun importIntoEmptyLibraryAddsEverythingWithoutDownloading() {
@@ -357,6 +377,96 @@ class LibraryBackupTest {
         assertEquals(2, summary.playlistsAdded)
         val (_, again) = lib.import(backup)
         assertEquals(0, again.playlistsAdded)
+    }
+
+    @Test fun reimportMatchesUnrenamedTwinWithoutAddingTracksToIt() {
+        val source = sampleLibrary.copy(
+            playlists = listOf(PlaylistEntity(1, "Twin", 100), PlaylistEntity(2, "Twin", 100)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, yt, 0), PlaylistTrackRef(2, sc, 1)),
+        )
+        val backup = read(export(source))
+        val (restored, _) = empty.import(backup)
+        val edited = restored.copy(
+            playlists = listOf(restored.playlists[0].copy(name = "Renamed"), restored.playlists[1]),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, sc, 0), PlaylistTrackRef(2, yt, 1)),
+        )
+
+        val (merged, summary) = edited.import(backup)
+        assertEquals(1, summary.playlistsAdded)
+        assertEquals(0, summary.playlistsUpdated)
+        assertEquals("Renamed", merged.playlists.first().name)
+        assertEquals(listOf(nd), merged.trackIdsOf(1))
+        assertEquals(listOf(sc, yt), merged.trackIdsOf(2))
+        assertEquals(listOf(nd), merged.trackIdsOf(3))
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
+    }
+
+    @Test fun editedTwinsWithNoExactMatchStillAppendByLocalId() {
+        val source = sampleLibrary.copy(
+            playlists = listOf(PlaylistEntity(1, "Twin", 100), PlaylistEntity(2, "Twin", 100)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(1, yt, 1), PlaylistTrackRef(2, sc, 0)),
+        )
+        val edited = source.copy(
+            playlists = source.playlists.reversed(),
+            refs = listOf(PlaylistTrackRef(1, yt, 3), PlaylistTrackRef(2, nd, 7)),
+        )
+
+        val (plan, _) = LibraryImportPlanner.plan(edited, read(export(source)))
+        assertEquals(listOf(PlaylistAppend(1, 4, listOf(nd)), PlaylistAppend(2, 8, listOf(sc))), plan.appends)
+        assertTrue(plan.newPlaylists.isEmpty())
+    }
+
+    @Test fun reimportIgnoresPartialMembershipMatchesCreatedByAppending() {
+        val localOnly = "abcdefghij0"
+        val source = sampleLibrary.copy(
+            playlists = List(3) { PlaylistEntity(it + 1L, "Twin", 100) },
+            refs = listOf(
+                PlaylistTrackRef(1, yt, 0), PlaylistTrackRef(2, nd, 0),
+                PlaylistTrackRef(3, yt, 0), PlaylistTrackRef(3, sc, 1),
+            ),
+        )
+        val edited = source.copy(
+            tracks = source.tracks + track(localOnly),
+            refs = listOf(PlaylistTrackRef(1, sc, 0), PlaylistTrackRef(2, localOnly, 0), PlaylistTrackRef(3, localOnly, 0)),
+        )
+        val backup = read(export(source))
+        val (merged, summary) = edited.import(backup)
+
+        assertEquals(3, summary.playlistsUpdated)
+        assertEquals(listOf(sc, yt), merged.trackIdsOf(1)) // Now has the third playlist's exact membership.
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
+    }
+
+    @Test fun reimportMatchesPlaylistWhoseNameWasTruncatedAtWhitespace() {
+        val prefix = "x".repeat(999)
+        val source = empty.copy(playlists = listOf(PlaylistEntity(1, "$prefix tail", 100)))
+        val backup = read(export(source))
+        val (restored, _) = empty.import(backup)
+
+        assertEquals(0, restored.import(backup).second.playlistsAdded)
+        assertEquals(prefix, restored.playlists.single().name)
+
+        // Older imports can already have stored the truncated name with its trailing space.
+        val older = restored.copy(playlists = listOf(restored.playlists.single().copy(name = "$prefix ")))
+        assertEquals(0, older.import(backup).second.playlistsAdded)
+    }
+
+    @Test fun largeMergeMatchesPlaylistMembershipAcrossReversedTwins() {
+        val count = 1_000
+        val tracks = List(count + 99) { track("t" + it.toString().padStart(10, '0')) }
+        val local = empty.copy(
+            tracks = tracks,
+            playlists = List(count) { PlaylistEntity(it + 1L, "Twin", 100) },
+            refs = List(count) { i ->
+                List(100) { position -> PlaylistTrackRef(i + 1L, tracks[i + position].id, position) }
+            }.flatten(),
+        )
+        val backup = read(export(local))
+
+        val (plan, summary) = LibraryImportPlanner.plan(local, backup.copy(playlists = backup.playlists.reversed()))
+        assertTrue(plan.newPlaylists.isEmpty())
+        assertTrue(plan.appends.isEmpty())
+        assertEquals(LibraryImportResult(0, 0, 0, 0), summary)
     }
 
     @Test fun mergesIntoExistingTracksWithoutLosingAnything() {

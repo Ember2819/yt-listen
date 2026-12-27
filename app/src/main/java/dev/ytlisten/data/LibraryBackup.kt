@@ -313,8 +313,8 @@ internal object LibraryBackup {
         return ValidBackup(tracks, playlists, channels, skipped.size)
     }
 
-    /** As [RoomLibraryRepository.createPlaylist] names them, so names compare equal after a round trip. */
-    fun playlistName(name: String) = name.trim().ifEmpty { "Playlist" }.take(MAX_TEXT)
+    /** Apply the playlist name rules and keep the result stable when truncation lands on whitespace. */
+    fun playlistName(name: String) = name.trim().take(MAX_TEXT).trimEnd().ifEmpty { "Playlist" }
 
     /**
      * The thumbnail link worth keeping for a track: none for YouTube (rebuilt from the id) or Navidrome (signed with
@@ -366,8 +366,10 @@ internal data class ImportPlan(
  *    gain the favourite if the backup has it, the higher play count, the later last-played time and the resume
  *    position that goes with it.
  *  - Playlists are matched by name and creation time, so two different playlists with the same name stay apart and
- *    one already imported is found again. A matched playlist keeps its order; tracks it lacks are added at the end.
- *    A playlist renamed since it was imported counts as a different one and is imported again.
+ *    one already imported is found again. If both fields coincide, identical track memberships distinguish the
+ *    playlists when they can match all of the smaller group. Otherwise, pair them in backup order to the oldest
+ *    local IDs. A matched playlist keeps its order; tracks it lacks are added at the end. A playlist renamed
+ *    since import counts as a different one.
  *  - Channels are matched by id; existing ones are left alone. New ones keep their auto-download setting, starting
  *    from the next refresh (only uploads published after that are added).
  */
@@ -397,14 +399,12 @@ internal object LibraryImportPlanner {
             if (favorite && !e.favorite) favoritesAdded++
         }
 
-        // Existing playlists by (name, createdAt), each matched at most once, oldest id first.
         val refsByPlaylist = existing.refs.groupBy { it.playlistId }
-        val candidates = existing.playlists.sortedBy { it.id }.groupBy { LibraryBackup.playlistName(it.name) to it.createdAt }
-            .mapValues { ArrayDeque(it.value) }
+        val matches = matchPlaylists(existing.playlists, backup.playlists, refsByPlaylist)
         val newPlaylists = ArrayList<NewPlaylist>()
         val appends = ArrayList<PlaylistAppend>()
-        for (p in backup.playlists) {
-            val match = candidates[p.name to p.createdAt]?.removeFirstOrNull()
+        for ((index, p) in backup.playlists.withIndex()) {
+            val match = matches[index]
             if (match == null) {
                 newPlaylists += NewPlaylist(p.name, p.createdAt, p.trackIds)
                 continue
@@ -433,6 +433,40 @@ internal object LibraryImportPlanner {
                 serverTracksAdded = newTracks.count { NavidromeId.isSong(it.id) },
             ),
         )
+    }
+
+    private fun matchPlaylists(
+        existing: List<PlaylistEntity>,
+        incoming: List<BackupPlaylist>,
+        refsByPlaylist: Map<Long, List<PlaylistTrackRef>>,
+    ): Array<PlaylistEntity?> {
+        val existingByKey = existing.sortedBy { it.id }.groupBy { LibraryBackup.playlistName(it.name) to it.createdAt }
+        val matches = arrayOfNulls<PlaylistEntity>(incoming.size)
+        for ((key, group) in incoming.withIndex().groupBy { it.value.name to it.value.createdAt }) {
+            val candidates = existingByKey[key] ?: continue
+            if (group.size == 1 && candidates.size == 1) {
+                matches[group.single().index] = candidates.single()
+                continue
+            }
+
+            // Use memberships independent of local track order. A partial match can appear after appending tracks,
+            // so mixing it with ID-order matches could send the next import to different playlists.
+            val byMembership = candidates.groupBy { playlist ->
+                refsByPlaylist[playlist.id].orEmpty().mapTo(HashSet()) { it.trackId }
+            }.mapValues { ArrayDeque(it.value) }
+            var unmatched = minOf(group.size, candidates.size)
+            for ((index, playlist) in group) {
+                val match = byMembership[playlist.trackIds.toHashSet()]?.removeFirstOrNull() ?: continue
+                matches[index] = match
+                unmatched--
+                if (unmatched == 0) break
+            }
+
+            if (unmatched > 0) {
+                group.forEachIndexed { offset, playlist -> matches[playlist.index] = candidates.getOrNull(offset) }
+            }
+        }
+        return matches
     }
 
     private fun importedTrack(b: BackupTrack) = TrackEntity(
