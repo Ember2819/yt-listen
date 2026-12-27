@@ -3,7 +3,6 @@ package dev.ytlisten.download
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.HttpStatusException
 import dev.ytlisten.extract.ResolvedStream
-import dev.ytlisten.extract.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -186,11 +185,10 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
             if (range != null && written != expected) throw IOException("Incomplete response range")
             ChunkResult(written, totalFromServer, whole)
         }
-        // Await only owns cancellation until headers arrive. Keep the call cancellable while reading its body.
         return if (serverSession != null) {
-            serverSession.whileCurrent(onChange = call::cancel) { call.await().use { readResponse(it) } }
+            serverSession.whileCurrent(onChange = call::cancel) { call.useDownloadResponse(readResponse) }
         } else {
-            call.await().use { readResponse(it) }
+            call.useDownloadResponse(readResponse)
         }
     }
 

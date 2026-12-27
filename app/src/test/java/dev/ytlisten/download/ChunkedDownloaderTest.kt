@@ -4,9 +4,13 @@ import dev.ytlisten.extract.ResolvedStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -230,6 +234,41 @@ class ChunkedDownloaderTest {
         assertEquals(data.size.toLong(), transfer(data.size.toLong(), "a".repeat(32)))
         assertEquals("0-24999", ranges.first())
         assertArrayEquals(data, part.readBytes())
+    }
+
+    @Test fun pausingAStalledBodyReleasesTheTrackAndSlotForRetry() = runBlocking {
+        val complete = prefix + byteArrayOf(5)
+        val stream = stream(complete.size.toLong())
+        val revisions = MutableStateFlow(1L)
+        val session = ServerDownloadSession(revisions)
+        val release = CountDownLatch(1)
+        server.serveWithStalledBody("/a?u=test-user&t=test-token", prefix, release) { lines ->
+            ranges += lines.first { it.startsWith("Range:", true) }.substringAfter("bytes=")
+            "206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 4-4/5" to byteArrayOf(5)
+        }
+
+        val lock = TrackDownloadLock()
+        val slots = Semaphore(1)
+        suspend fun download() = lock.withTrack("a") {
+            slots.withPermit { ChunkedDownloader().download(stream, part, meta, serverSession = session) {} }
+        }
+
+        val attempt = launch { download() }
+        try {
+            withTimeout(5_000) {
+                while (part.length() < prefix.size) delay(10)
+                attempt.cancelAndJoin()
+                assertTrue(attempt.isCancelled)
+                assertEquals(1, slots.availablePermits)
+                lock.withTrack("a") { assertArrayEquals(prefix, part.readBytes()) }
+            }
+        } finally {
+            release.countDown()
+        }
+        assertEquals(1L, revisions.value)
+        assertEquals(complete.size.toLong(), withTimeout(5_000) { download() })
+        assertEquals(listOf("4-4"), ranges)
+        assertArrayEquals(complete, part.readBytes())
     }
 
     @Test fun signOutCancelsARequestStalledBeforeHeaders() {

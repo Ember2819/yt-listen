@@ -1,13 +1,24 @@
 package dev.ytlisten.download
 
+import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.ResolvedStream
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.EventListener
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.io.InterruptedIOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 class HlsDownloaderTest {
@@ -82,5 +93,55 @@ class HlsDownloaderTest {
         HlsDownloader().join(stream, target) {}
         assertEquals(2, tries.get())
         assertArrayEquals("AB".toByteArray(), target.readBytes())
+    }
+
+    @Test fun pausingAStalledManifestReleasesTheTrackAndSlotForRetry() {
+        assertPauseReleasesTrackAndSlot("/start", "#EXTM3U\n", "")
+    }
+
+    @Test fun pausingAStalledSegmentReleasesTheTrackAndSlotForRetry() {
+        assertPauseReleasesTrackAndSlot("/second", "partial", "A")
+    }
+
+    private fun assertPauseReleasesTrackAndSlot(path: String, prefix: String, saved: String) = runBlocking {
+        val release = CountDownLatch(1)
+        server.serveWithStalledBody(path, prefix.toByteArray(), release) { lines ->
+            val data = when (lines.first().split(' ')[1]) {
+                "/start" -> "#EXTM3U\n#EXTINF:1,\nfirst\n#EXTINF:1,\nsecond\n#EXT-X-ENDLIST"
+                "/first" -> "A"
+                "/second" -> "B"
+                else -> return@serveWithStalledBody "404 Not Found" to byteArrayOf()
+            }
+            "200 OK" to data.toByteArray()
+        }
+        // Wait until the client consumes body bytes so this exercises cancellation after await().
+        val readingBody = CompletableDeferred<Unit>()
+        val client = Http.downloadClient.newBuilder().eventListener(object : EventListener() {
+            override fun responseBodyStart(call: Call) {
+                if (call.request().url.encodedPath == path) readingBody.complete(Unit)
+            }
+        }).build()
+        val lock = TrackDownloadLock()
+        val slots = Semaphore(1)
+        val downloader = HlsDownloader(parallel = 1, client = client)
+        val meta = File(target.path + ".json")
+        suspend fun download() = lock.withTrack("a") {
+            slots.withPermit { downloader.download(stream, target, meta) {} }
+        }
+
+        val attempt = launch { download() }
+        try {
+            withTimeout(5_000) {
+                readingBody.await()
+                attempt.cancelAndJoin()
+                assertTrue(attempt.isCancelled)
+                assertEquals(1, slots.availablePermits)
+                lock.withTrack("a") { assertEquals(saved, target.readText()) }
+            }
+        } finally {
+            release.countDown()
+        }
+        assertEquals(2L, withTimeout(5_000) { download() })
+        assertEquals("AB", target.readText())
     }
 }

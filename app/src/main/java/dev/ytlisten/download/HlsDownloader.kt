@@ -7,7 +7,6 @@ import android.media.MediaMuxer
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.HttpStatusException
 import dev.ytlisten.extract.ResolvedStream
-import dev.ytlisten.extract.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -16,6 +15,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
@@ -57,7 +57,10 @@ internal object HlsPlaylist {
  * Downloads an HLS stream into one audio file. MP3 segments simply follow each other; AAC ones are fragments, which
  * are rewritten into an ordinary MP4 so the file can be seeked and other apps can open it.
  */
-internal class HlsDownloader(private val parallel: Int = 4) {
+internal class HlsDownloader(
+    private val parallel: Int = 4,
+    private val client: OkHttpClient = Http.downloadClient,
+) {
 
     /** Downloads into [part] from the start, reporting progress 0..1. Returns the number of bytes in it. */
     suspend fun download(stream: ResolvedStream, part: File, meta: File, onProgress: suspend (Float) -> Unit): Long = withContext(Dispatchers.IO) {
@@ -100,7 +103,7 @@ internal class HlsDownloader(private val parallel: Int = 4) {
         for (attempt in 1..ATTEMPTS) {
             try {
                 val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-                return Http.downloadClient.newCall(request).await().use { r ->
+                return client.newCall(request).useDownloadResponse { r ->
                     if (r.code in REJECTED) throw StreamRejectedException(r.code, "HTTP ${r.code}")
                     if (!r.isSuccessful) throw HttpStatusException(r.code, url)
                     val bytes = withContext(Dispatchers.IO) { r.body?.bytes() }

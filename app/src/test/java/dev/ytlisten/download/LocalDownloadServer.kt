@@ -5,6 +5,8 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Loopback fixture. Each connection receives one HTTP response and closes. */
@@ -14,9 +16,32 @@ internal class LocalDownloadServer : Closeable {
 
     fun serve(reply: (List<String>) -> Pair<String, ByteArray>) = serveRaw { lines, output ->
         val (head, body) = reply(lines)
-        output.write("HTTP/1.1 $head\r\nConnection: close\r\n\r\n".toByteArray())
-        output.write(body)
-        output.flush()
+        output.writeResponse(head, body)
+    }
+
+    fun serveWithStalledBody(
+        path: String,
+        prefix: ByteArray,
+        release: CountDownLatch,
+        reply: (List<String>) -> Pair<String, ByteArray>,
+    ) {
+        var stalled = false
+        serveRaw { lines, output ->
+            if (!stalled && lines.first().split(' ')[1] == path) {
+                stalled = true
+                output.writeResponse("200 OK\r\nContent-Length: ${prefix.size + 1}", prefix)
+                release.await(15, TimeUnit.SECONDS)
+            } else {
+                val (head, body) = reply(lines)
+                output.writeResponse(head, body)
+            }
+        }
+    }
+
+    private fun OutputStream.writeResponse(head: String, body: ByteArray) {
+        write("HTTP/1.1 $head\r\nConnection: close\r\n\r\n".toByteArray())
+        write(body)
+        flush()
     }
 
     fun serveRaw(reply: (List<String>, OutputStream) -> Unit) = thread(isDaemon = true) {
