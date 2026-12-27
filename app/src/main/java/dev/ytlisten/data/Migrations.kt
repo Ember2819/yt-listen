@@ -21,7 +21,7 @@ import dev.ytlisten.extract.NavidromeAccount
  *  3. `./gradlew :app:testDebugUnitTest` — MigrationsTest checks every step from 1 to [DB_VERSION] is covered
  *     and every schema file exists.
  *
- * Version 1 is the first shipped schema (baseline); never edit 1.json.
+ * Keep all released schemas unchanged. Pin the new identity hash in MigrationsTest before release.
  */
 const val DB_VERSION = 3
 

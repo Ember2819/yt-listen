@@ -11,7 +11,7 @@ import java.io.File
 
 /**
  * Guards the "updates never wipe the library" rule without an emulator: every schema version has an
- * exported schema file, every step has a migration, and the shipped baseline schema never changes.
+ * exported schema file, every step has a migration, and shipped schemas never change.
  */
 class MigrationsTest {
     private val schemaDir = File("schemas/dev.ytlisten.data.AppDatabase")
@@ -46,6 +46,11 @@ class MigrationsTest {
             "The version 2 schema was shipped before server account links",
             "a79c6fde893a5e0218d8445753f648b5",
             schema(2).getValue("identityHash").jsonPrimitive.content,
+        )
+        assertEquals(
+            "Listen 1.11.0 uses schema 3. Bump DB_VERSION and add a migration for later changes.",
+            "0fc3493c2728fa61894d5059e5df6cb1",
+            schema(3).getValue("identityHash").jsonPrimitive.content,
         )
     }
 }
