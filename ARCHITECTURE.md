@@ -55,8 +55,15 @@ downloading and the file move succeeds. Progressive transfers check response ran
 when a server ignores a range request. HLS and progressive transfers keep incompatible partials separate.
 HTTP 416 counts as EOF only if the server reports the exact number of bytes already received and any known total
 agrees. Startup and the Downloads tab check that completed files are present, nonempty and match any recorded size.
+
+Each download worker keeps its notification ID across progress updates. The Cancel broadcast includes the track
+ID in the intent data because Android ignores extras when matching pending intents.
+
 Artwork downloads stream to temporary files. The decoder checks the image bounds and samples large covers before
 publishing the wide and square versions. A server account change cancels pending audio and artwork reads.
+Use `Storage.squareThumbFile` to write a square and `Storage.cachedArtworkFile` to read offline artwork.
+SoundCloud and Navidrome IDs can end in `_sq`, so a square uses `.sq.jpg` when the old `_sq.jpg` suffix could
+name another track's cover. Playback and widgets can use the original wide cover after an upgrade.
 
 ## Now playing and appearance
 `SpectrumTap` reads decoded PCM between silence skipping and speed adjustment. It timestamps 16 FFT bands for
