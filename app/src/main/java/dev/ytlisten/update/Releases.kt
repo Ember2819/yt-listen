@@ -72,17 +72,18 @@ class SemVer private constructor(private val core: List<Long>, private val pre: 
     }
 
     override fun equals(other: Any?) = other is SemVer && compareTo(other) == 0
-    override fun hashCode() = core.dropLastWhile { it == 0L }.hashCode() * 31 + pre.hashCode()
+    override fun hashCode() = core.dropLastWhile { it == 0L }.hashCode() * 31 +
+        pre.map { it.toLongOrNull()?.toString() ?: it }.hashCode()
     override fun toString() = core.joinToString(".") + if (pre.isEmpty()) "" else "-" + pre.joinToString(".")
 
     companion object {
-        /** Our own build suffixes, which are not semver pre-releases of the same version. */
-        private val LOCAL_SUFFIXES = listOf("-debug", "-probe")
+        /** Only the installed build has Gradle's suffix. A GitHub tag with the same suffix is a pre-release. */
+        fun installed(raw: String, buildType: String): SemVer? =
+            parse(if (buildType == "debug" || buildType == "probe") raw.trim().removeSuffix("-$buildType") else raw)
 
         fun parse(raw: String): SemVer? {
             var s = raw.trim()
             if (s.startsWith("v", ignoreCase = true)) s = s.substring(1)
-            LOCAL_SUFFIXES.forEach { s = s.removeSuffix(it) }
             s = s.substringBefore('+')
             val dash = s.indexOf('-')
             val corePart = if (dash >= 0) s.substring(0, dash) else s

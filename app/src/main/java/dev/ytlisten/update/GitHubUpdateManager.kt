@@ -100,7 +100,8 @@ class GitHubUpdateManager(
     private fun resultFor(repo: String, release: GitHubRelease?): UpdateState {
         if (release == null) throw UpdateError("$repo has no releases yet.")
         val remote = release.version ?: throw UpdateError("Couldn't read a version from the tag “${release.tag}”.")
-        val local = SemVer.parse(currentVersion) ?: throw UpdateError("This build's version ($currentVersion) isn't a valid version.")
+        val local = SemVer.installed(currentVersion, BuildConfig.BUILD_TYPE)
+            ?: throw UpdateError("This build's version ($currentVersion) isn't a valid version.")
         if (remote <= local) return UpdateState.UpToDate(System.currentTimeMillis())
         val abis = Build.SUPPORTED_ABIS.toList()
         val asset = pickApk(release.assets, abis)
@@ -321,7 +322,7 @@ class GitHubUpdateManager(
 
     /** Deletes a downloaded APK once it has been installed (or is otherwise stale). */
     fun cleanUpOldDownloads() {
-        val local = SemVer.parse(currentVersion) ?: return
+        val local = SemVer.installed(currentVersion, BuildConfig.BUILD_TYPE) ?: return
         updatesDir.listFiles()?.forEach { f ->
             val v = SemVer.parse(f.name.removePrefix("listen-").removeSuffix(".part").removeSuffix(".apk"))
             if (v == null || v <= local) f.delete()
