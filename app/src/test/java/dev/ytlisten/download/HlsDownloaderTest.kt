@@ -107,6 +107,22 @@ class HlsDownloaderTest {
         assertArrayEquals("AB".toByteArray(), target.readBytes())
     }
 
+    @Test fun aProcessingResponseIsRetriedInsteadOfSavedAsAudio() = runBlocking {
+        val tries = AtomicInteger()
+        server.serve { lines ->
+            when (lines.first().split(' ')[1]) {
+                "/start" -> "200 OK" to "#EXTM3U\n#EXTINF:1,\nsegment\n#EXT-X-ENDLIST".toByteArray()
+                "/segment" -> if (tries.incrementAndGet() == 1) {
+                    "202 Accepted" to "processing".toByteArray()
+                } else "200 OK" to "AB".toByteArray()
+                else -> "404 Not Found" to byteArrayOf()
+            }
+        }
+        HlsDownloader().join(stream, target) {}
+        assertEquals("AB", target.readText())
+        assertEquals(2, tries.get())
+    }
+
     @Test fun aPartialResponseCannotBeJoinedAsAWholeSegment() = runBlocking {
         val first = AtomicInteger()
         val second = AtomicInteger()

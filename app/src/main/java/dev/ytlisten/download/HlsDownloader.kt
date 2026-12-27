@@ -209,9 +209,9 @@ internal class HlsDownloader(
                 val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
                 return client.newCall(request).useDownloadResponse { r ->
                     if (r.code in REJECTED) throw StreamRejectedException(r.code, "HTTP ${r.code}")
-                    if (!r.isSuccessful) throw HttpStatusException(r.code, url)
-                    // We request whole resources. Appending a partial response would silently drop audio.
-                    if (r.code == 206 || r.header("Content-Range") != null) throw IOException("Incomplete HLS response")
+                    // Only a whole resource can be joined. A 202 response may just describe a pending job.
+                    if (r.code != 200) throw HttpStatusException(r.code, url)
+                    if (r.header("Content-Range") != null) throw IOException("Incomplete HLS response")
                     val body = r.body ?: throw IOException("Empty response body")
                     withContext(Dispatchers.IO) { read(r, body) }
                 }

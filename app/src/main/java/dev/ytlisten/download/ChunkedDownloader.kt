@@ -130,7 +130,8 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
                     return@read ChunkResult(0, start, true)
                 }
             }
-            if (!r.isSuccessful) throw HttpStatusException(r.code, stream.url)
+            // A 202 status message would advance an unknown-length transfer without ever reaching EOF.
+            if (r.code != 200 && r.code != 206) throw HttpStatusException(r.code, stream.url)
             val body = r.body ?: throw IOException("Empty response body")
             // A whole-file response must match the saved prefix before we append or accept EOF.
             val whole = !useRangeParam && r.code == 200

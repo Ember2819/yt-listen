@@ -75,6 +75,16 @@ class ChunkedDownloaderTest {
         assertEquals(4, ranges.size)
     }
 
+    @Test fun aProcessingResponseRetriesTheSameOffsetWhenSizeIsUnknown() {
+        serve { range ->
+            if (ranges.size == 1) return@serve "202 Accepted" to "processing".toByteArray()
+            val body = slice(range)
+            "206 Partial Content\r\nContent-Range: bytes ${range.first}-${range.first + body.size - 1}/${data.size}" to body
+        }
+        assertArrayEquals(data, download(-1))
+        assertEquals(listOf("0-24999", "0-24999"), ranges.take(2))
+    }
+
     @Test fun aServerWithoutRangesIsReadOnce() {
         serve { "200 OK" to data } // no length either, as for a live transcode
         assertArrayEquals(data, download(-1))
