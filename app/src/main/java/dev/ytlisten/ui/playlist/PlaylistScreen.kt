@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -309,13 +308,13 @@ fun PlaylistScreen(playlistId: Long) {
                     )
                 }
             }
-            itemsIndexed(visible, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { index, track ->
+            items(visible, key = { it.id }, contentType = { "track" }) { track ->
                 SwipeToRemove(onRemove = { model.removeWithUndo(track.id) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
                     TrackRow(
                         track,
                         onClick = {
                             finishTyping()
-                            app.play(visible, index)
+                            app.playAvailable(visible, track.id, shuffle = false)
                         },
                         onLongClick = { openTrackMenu(track) },
                         onMore = { openTrackMenu(track) },

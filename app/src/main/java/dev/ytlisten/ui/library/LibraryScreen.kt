@@ -46,7 +46,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -260,7 +259,7 @@ fun LibraryScreen() {
         ) {
             DockedBar {
                 PillButton("Play", {
-                    app.play(model.selectedTracks())
+                    app.playAll(model.selectedTracks())
                     model.clearSelection()
                 }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow)
                 PillButton("Playlist", { picking = model.selectedTracks() }, Modifier.weight(1f), PillStyle.Secondary, Icons.AutoMirrored.Rounded.PlaylistAdd)
@@ -459,7 +458,7 @@ private fun TracksTab(model: LibraryViewModel, bottom: Dp, selecting: Boolean, o
                 )
             }
         }
-        itemsIndexed(list.visible, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { index, track ->
+        items(list.visible, key = { it.id }, contentType = { "track" }) { track ->
             val isCurrent = playing.id == track.id
             SwipeToRemove(
                 onRemove = { app.removeTracks(listOf(track)) },
@@ -474,7 +473,7 @@ private fun TracksTab(model: LibraryViewModel, bottom: Dp, selecting: Boolean, o
                             model.toggle(track.id)
                         } else {
                             focus.clearFocus()
-                            app.play(list.visible, index)
+                            app.playAvailable(list.visible, track.id, shuffle = false)
                         }
                     },
                     onLongClick = { model.toggle(track.id) },
@@ -740,7 +739,12 @@ private fun DownloadsTab(model: LibraryViewModel, storage: Long, bottom: Dp, onM
         }
         items(tracks, key = { it.id }, contentType = { "track" }) { track ->
             SwipeToRemove(onRemove = { app.removeTracks(listOf(track)) }, modifier = Modifier.animateItem()) {
-                TrackRow(track, onClick = { app.play(listOf(track)) }, onLongClick = { onMenu(track) }, onMore = { onMenu(track) })
+                TrackRow(
+                    track,
+                    onClick = { app.playAvailable(listOf(track), track.id, shuffle = false) },
+                    onLongClick = { onMenu(track) },
+                    onMore = { onMenu(track) },
+                )
             }
         }
     }

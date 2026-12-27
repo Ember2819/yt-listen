@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -199,10 +198,10 @@ fun HomeScreen() {
                                     actionLabel = "Open Library", onAction = { nav.openLibrary(if (offline) 3 else 0) },
                                 )
                             } else {
-                                item { ShelfTitle(plural(tracks.size, "track"), "Shuffle") { app.play(tracks, shuffle = true) } }
-                                itemsIndexed(tracks, key = { _, it -> it.id }, contentType = { _, _ -> "track" }) { index, track ->
+                                item { ShelfTitle(plural(tracks.size, "track"), "Shuffle") { app.playAll(tracks, shuffle = true) } }
+                                items(tracks, key = { it.id }, contentType = { "track" }) { track ->
                                     val current = playing.id == track.id
-                                    TrackRow(track, { app.play(tracks, index) }, onMore = { menu = track },
+                                    TrackRow(track, { app.playAvailable(tracks, track.id, shuffle = false) }, onMore = { menu = track },
                                         onLongClick = { menu = track }, isCurrent = current, isPlaying = current && playing.playing)
                                 }
                             }
@@ -257,7 +256,11 @@ fun HomeScreen() {
                             if (home.downloads.isNotEmpty()) {
                                 item("downloads") { ShelfTitle("Downloads", "See all") { nav.openLibrary(3) } }
                                 items(home.downloads.take(3), key = { "dl-" + it.id }) { track ->
-                                    TrackRow(track, { app.play(listOf(track)) }, onLongClick = { menu = track })
+                                    TrackRow(
+                                        track,
+                                        onClick = { app.playAvailable(listOf(track), track.id, shuffle = false) },
+                                        onLongClick = { menu = track },
+                                    )
                                 }
                             }
                         }
@@ -380,8 +383,9 @@ private fun Shortcuts(tracks: List<Track>, playlists: List<HomePlaylist>, playin
                                     onClick = {
                                         when {
                                             entry != null -> nav.openPlaylist(entry.playlist.id)
-                                            track != null && track.isResumable() -> app.resume(track)
-                                            else -> app.play(tracks, trackIndex)
+                                            track == null -> Unit
+                                            track.isResumable() -> app.resume(track)
+                                            else -> app.playAvailable(tracks, track.id, shuffle = false)
                                         }
                                     },
                                     onLongClick = track?.let { { onMenu(it) } },
@@ -469,7 +473,7 @@ private fun TrackShelf(
     val colors = Slate.colors
     val shape = RoundedCornerShape(Radius.s)
     HomeShelf {
-        itemsIndexed(tracks, key = { _, it -> it.id }) { index, track ->
+        items(tracks, key = { it.id }) { track ->
             val width = if (resume) 212.dp else 148.dp
             val current = track.id == playing.id
             Column(
@@ -478,7 +482,7 @@ private fun TrackShelf(
                         when {
                             onPlay != null -> onPlay(track)
                             resume -> app.resume(track)
-                            else -> app.play(tracks, index)
+                            else -> app.playAvailable(tracks, track.id, shuffle = false)
                         }
                     },
                     onLongClick = { onMenu(track) }, onClickLabel = if (resume) "Resume" else "Play",
