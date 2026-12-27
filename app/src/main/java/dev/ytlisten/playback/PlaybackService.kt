@@ -285,7 +285,7 @@ class PlaybackService : MediaLibraryService() {
             shuffle = exo.shuffleModeEnabled,
             repeat = when (exo.repeatMode) { Player.REPEAT_MODE_ALL -> RepeatMode.ALL; Player.REPEAT_MODE_ONE -> RepeatMode.ONE; else -> RepeatMode.OFF },
             speed = exo.playbackParameters.speed,
-            originalOrderIndices = player.snapshotOriginalOrder()?.takeIf { exo.mediaItemCount > 0 },
+            originalOrderIndices = if (queue.ids.isEmpty()) null else player.snapshotOriginalOrder(queueRevision),
         )
     }
 

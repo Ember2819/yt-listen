@@ -268,7 +268,7 @@ interface TrackDao {
     @Query("UPDATE tracks SET localThumbPath = :path WHERE id = :id")
     suspend fun setLocalThumb(id: String, path: String?)
 
-    @Query("UPDATE tracks SET lastPositionMs = :pos WHERE id = :id")
+    @Query("UPDATE tracks SET lastPositionMs = :pos WHERE id = :id AND lastPositionMs != :pos")
     suspend fun setPosition(id: String, pos: Long)
 
     @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = :at WHERE id = :id")

@@ -63,6 +63,22 @@ class ShufflingPlayerTest {
         assertEquals(ordered, ids())
     }
 
+    @Test fun savesReuseIndicesUntilThePlaylistOrShuffleOrderChanges() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(queue())
+        player.shuffleModeEnabled = true
+        val first = player.snapshotOriginalOrder(1)
+        assertSame(first, player.snapshotOriginalOrder(1))
+        exo.moveMediaItem(2, 3)
+        val reordered = player.snapshotOriginalOrder(2)
+        assertNotEquals(first, reordered)
+        assertEquals(ordered, reordered!!.map { items[it].mediaId })
+        player.shuffleModeEnabled = false
+        assertNull(player.snapshotOriginalOrder(2))
+        player.restoreShuffleFlag(true, order = ordered.reversed())
+        assertEquals(ordered.indices.reversed().toList(), player.snapshotOriginalOrder(2))
+    }
+
     @Test fun shufflingANewQueueWhileAlreadyOnKeepsItsOrder() {
         val player = ShufflingPlayer(exo)
         player.setMediaItems(queue())

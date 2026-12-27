@@ -22,6 +22,11 @@ class ShufflingPlayer(
 ) : ForwardingPlayer(exo) {
     /** Occurrence keys in pre-shuffle order, or null if the current order is the original. */
     private var originalOrder: List<Any>? = null
+        set(value) {
+            field = value
+            savedIndices = null
+        }
+    private var savedIndices: Pair<Long, List<Int>>? = null
 
     init {
         exo.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
@@ -53,9 +58,15 @@ class ShufflingPlayer(
         exo.shuffleModeEnabled = enabled
     }
 
-    /** Indices into the queue saved with this order. Runtime occurrence keys can change after a restart. */
-    internal fun snapshotOriginalOrder(): List<Int>? = originalOrder?.let { order ->
-        indicesInOriginalOrder(order, items().map(::occurrenceKey))
+    /** Position-only saves share one mapping per playlist revision. Unshuffle always reads the live queue. */
+    internal fun snapshotOriginalOrder(queueRevision: Long? = null): List<Int>? {
+        val order = originalOrder ?: return null
+        if (queueRevision != null) savedIndices?.let { (revision, indices) ->
+            if (revision == queueRevision) return indices
+        }
+        val indices = indicesInOriginalOrder(order, items().map(::occurrenceKey))
+        if (queueRevision != null) savedIndices = queueRevision to indices
+        return indices
     }
 
     private fun items(): List<MediaItem> = List(exo.mediaItemCount, exo::getMediaItemAt)
