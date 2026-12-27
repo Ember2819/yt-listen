@@ -130,7 +130,7 @@ private const val UPDATES_TITLE = "Updates"
 
 @Composable
 fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (String) -> Unit = {}) {
-    val model = depsViewModel { deps, app -> SettingsViewModel(deps, app) }
+    val model = depsViewModel { deps, app -> SettingsViewModel(deps, app, updatesFocusRequest) }
     val settings by model.settings.collectAsStateWithLifecycle()
     val storage by model.storage.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
@@ -378,6 +378,7 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
         val updatesIndex = sections.indexOfFirst { it.key == UPDATES_TITLE }
         LaunchedEffect(updatesFocusRequest, updatesIndex) {
             if (updatesFocusRequest != null && updatesIndex >= 0) {
+                model.onUpdatesFocusRequested(updatesFocusRequest)
                 scroll.scrollToItem(updatesIndex)
                 onUpdatesFocused(updatesFocusRequest)
             }

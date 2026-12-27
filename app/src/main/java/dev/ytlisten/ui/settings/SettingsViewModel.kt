@@ -5,12 +5,13 @@ import androidx.lifecycle.viewModelScope
 import dev.ytlisten.BuildConfig
 import dev.ytlisten.core.AppUpdate
 import dev.ytlisten.core.Settings
-import dev.ytlisten.core.UpdateState
 import dev.ytlisten.core.SortOrder
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.UpdateState
 import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.plural
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -21,15 +22,32 @@ import kotlinx.coroutines.flow.stateIn
 
 data class StorageSummary(val bytes: Long = 0, val downloaded: List<Track> = emptyList())
 
-class SettingsViewModel(private val deps: UiDeps, private val app: AppViewModel) : ViewModel() {
+class SettingsViewModel(
+    private val deps: UiDeps,
+    private val app: AppViewModel,
+    initialUpdatesFocusRequest: String? = null,
+) : ViewModel() {
     val update: StateFlow<UpdateState> = deps.updates.state
     val currentVersion: String = deps.updates.currentVersion
+    // A notification that creates this model shares the initial quiet check.
+    private var lastUpdatesFocusRequest = initialUpdatesFocusRequest
+    private var quietCheck: Job? = null
 
     init {
-        // Opening Settings refreshes the update status quietly (no error toast if offline).
-        viewModelScope.launch {
+        refreshUpdatesIfIdle()
+    }
+
+    fun onUpdatesFocusRequested(request: String) {
+        if (lastUpdatesFocusRequest == request) return
+        lastUpdatesFocusRequest = request
+        if (update.value == UpdateState.Idle) refreshUpdatesIfIdle()
+    }
+
+    private fun refreshUpdatesIfIdle() {
+        if (quietCheck?.isActive == true) return
+        quietCheck = viewModelScope.launch {
             val s = deps.settings.settings.first()
-            if (s.autoCheckUpdates && effectiveRepo(s) != null && deps.updates.state.value == UpdateState.Idle) {
+            if (s.autoCheckUpdates && effectiveRepo(s) != null && update.value == UpdateState.Idle) {
                 runCatching { deps.updates.check(userInitiated = false) }
             }
         }
