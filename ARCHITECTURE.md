@@ -118,12 +118,14 @@ Tracks without a known account remain available offline. Streaming them requires
 account from the song menu.
 
 Exports put each known account key in the song ID and matching playlist entries. For older backups, the
-importer checks the raw ID, add time, title and available metadata before reusing a local song. Renamed,
-unlinked songs carry an optional `legacyMatchKey` derived from the original song ID, add time and title.
-This lets the importer match backups made between edits without exporting the old title. The key cannot
-authorize a server account. Unmatched older songs remain unlinked unless the listener explicitly selects
-the displayed account. If the original ID conflicts with an existing row and no account was selected, the
-import stops before making changes.
+importer checks the raw ID, add time, title and available metadata before reusing a local song. Artist names
+are compared at the backup's text limit. A song linked to an account can match a backup that fills in its
+placeholder title when the artist and duration agree. Both linked and unlinked songs can carry an optional
+`legacyMatchKey` derived from the original song ID, add time and title. It supports reimport after a rename
+without exporting the old title. Conflicting song metadata still prevents a match, and server access still
+requires the matching account. Unmatched older songs remain unlinked unless the listener explicitly
+selects the displayed account. If the original ID conflicts with an existing row and no account was selected,
+the import stops before making changes.
 
 `StreamResolver` sends those IDs to `NavidromeBackend`, which returns a signed `/rest/stream` URL (the original
 file, or 128 kbps MP3 on Data saver). `ServerSessions` serializes sign-in changes with the final download

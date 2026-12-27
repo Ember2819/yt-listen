@@ -59,7 +59,7 @@ internal data class BackupTrack(
     val playCount: Int = 0,
     val lastPlayedAt: Long? = null,
     val lastPositionMs: Long = 0,
-    /** Only used to match renamed, unlinked server songs. Never an account ID. */
+    /** Helps match older backups across title edits. Never an account ID. */
     val legacyMatchKey: String? = null,
 )
 
@@ -145,7 +145,7 @@ internal object LibraryBackup {
     const val VERSION = 1
 
     private const val MAX_ID = 200
-    private const val MAX_TEXT = 1_000
+    const val MAX_TEXT = 1_000
     private const val MAX_URL = 2_000
     private const val MAX_POSITION_MS = 7L * 24 * 3600 * 1000
 
@@ -194,7 +194,7 @@ internal object LibraryBackup {
                     lastPlayedAt = t.lastPlayedAt,
                     lastPositionMs = t.lastPositionMs,
                     legacyMatchKey = t.legacyMatchKey?.takeIf {
-                        t.id !in scopedIds && NavidromeId.isLegacy(t.id) && it != legacyMatchKey(t.id, t.title, t.addedAt)
+                        NavidromeId.isSong(t.id) && it != legacyMatchKey(t.id, t.title, t.addedAt)
                     },
                 )
             }.remapTracks(scopedIds),
@@ -314,7 +314,7 @@ internal object LibraryBackup {
                 favorite = t.favorite,
                 playCount = t.playCount.coerceAtLeast(0),
                 lastPlayedAt = t.lastPlayedAt?.takeIf { it > 0 },
-                legacyMatchKey = t.legacyMatchKey?.takeIf { NavidromeId.isLegacy(t.id) && MATCH_KEY.matches(it) },
+                legacyMatchKey = t.legacyMatchKey?.takeIf { NavidromeId.isSong(t.id) && MATCH_KEY.matches(it) },
                 lastPositionMs = t.lastPositionMs.coerceIn(0, MAX_POSITION_MS),
             )
         }
@@ -380,23 +380,24 @@ private data class ResolvedOlderSongs(val backup: ValidBackup, val matchedScoped
 private fun BackupTrack.matchesOlderSong(row: TrackEntity): Boolean {
     if (addedAt != row.addedAt) return false
     // A download can fill missing metadata on either the source device or the importing device.
-    if (channelName.isNotEmpty() && row.channelName.isNotEmpty() && channelName != row.channelName) return false
+    val localArtist = row.channelName.take(LibraryBackup.MAX_TEXT)
+    if (channelName.isNotEmpty() && localArtist.isNotEmpty() && channelName != localArtist) return false
     if (channelId != null && row.channelId != null && channelId != row.channelId) return false
     if (durationSec > 0 && row.durationSec > 0 && durationSec != row.durationSec) return false
     if (title == row.title) return true
     if (row.legacyMatchKey != null && row.legacyMatchKey == (legacyMatchKey ?: LibraryBackup.legacyMatchKey(id, title, addedAt))) {
         return true
     }
-    // A rename before the upgrade discarded the old title. Only fall back to an exact artist and
-    // duration on a known account. An unlinked ID may belong to any account.
+    // Older renames and downloads can lack the original title. Only fall back to an exact artist
+    // and duration on a known account. An unlinked ID may belong to any account.
     if (NavidromeId.isLegacy(row.id)) {
         if (row.legacyServerOrigin == null) return false
-    } else if (row.legacyMatchKey != null) {
-        // A scoped import has its original key. Conflicting titles here cannot be a pre-upgrade edit.
+    } else if (row.legacyMatchKey != null && row.title.isNotEmpty() && row.title != id && row.title != row.id) {
+        // A scoped import has its original key. Only a placeholder title can be filled by an older download.
         return false
     }
     val artistMatches = (channelId != null && channelId == row.channelId) ||
-        (channelName.isNotBlank() && channelName == row.channelName)
+        (channelName.isNotBlank() && channelName == localArtist)
     return addedAt > 0 && artistMatches && durationSec > 0 && durationSec == row.durationSec
 }
 

@@ -396,6 +396,36 @@ class LibraryBackupTest {
         assertFalse(gunzip(export(renamedAgain)).contains("Initial"))
     }
 
+    @Test fun reimportAfterRestoringARenamedScopedSongKeepsOneTrackAndPlaylistEntry() {
+        val old = read(backupJson(
+            tracks = """[{"id":"$nd","title":"Original","channelName":"Artist","durationSec":180,"addedAt":1000,"favorite":true,"playCount":7}]""",
+            playlists = """[{"name":"Mix","createdAt":2000,"trackIds":["$nd"]}]""",
+        ))
+        val firstDevice = empty.import(old, owner).first
+        val renamed = firstDevice.copy(tracks = listOf(firstDevice.tracks.single().copy(
+            title = "Local name", favorite = false, playCount = 0,
+        )))
+        val bytes = export(renamed)
+        assertFalse(gunzip(bytes).contains("Original"))
+        val exported = read(bytes)
+        assertEquals(scoped, exported.tracks.single().id)
+        assertEquals(firstDevice.tracks.single().legacyMatchKey, exported.tracks.single().legacyMatchKey)
+
+        val secondDevice = empty.import(exported).first
+        for (selected in listOf(null, otherOwner)) {
+            val (merged, summary) = secondDevice.import(old, selected)
+            assertEquals(LibraryImportResult(0, 0, 0, 1, tracksUpdated = 1), summary)
+            assertEquals(secondDevice.tracks.single().copy(favorite = true, playCount = 7), merged.tracks.single())
+            assertEquals(listOf(scoped), merged.trackIdsOf(1))
+        }
+
+        val ambiguous = secondDevice.copy(tracks = secondDevice.tracks + secondDevice.tracks.single().copy(id = otherScoped))
+        val (unlinked, summary) = ambiguous.import(old)
+        assertEquals(1, summary.tracksAdded)
+        assertEquals(ambiguous.tracks, unlinked.tracks.dropLast(1))
+        assertTrue(unlinked.tracks.last().toTrack().needsServerLink)
+    }
+
     @Test fun repeatedEditsOfAMigratedSongStillMatchThePreUpgradeBackup() {
         val original = track(nd, title = "Original")
         val old = read(export(empty.copy(tracks = listOf(original))))
@@ -438,6 +468,73 @@ class LibraryBackupTest {
         val other = empty.import(conflict).first.tracks.single()
         assertTrue(other.toTrack().needsServerLink)
         assertNull(other.legacyServerOrigin)
+    }
+
+    @Test fun aScopedMatchKeyCannotMoveConflictingSongDataBetweenAccounts() {
+        val saved = empty.copy(tracks = listOf(track(nd, title = "Original")))
+        val old = read(export(saved))
+        val linked = empty.import(old, owner).first.tracks.single()
+        val renamed = linked.copy(title = "Local name")
+        val restored = empty.import(read(export(empty.copy(tracks = listOf(renamed))))).first
+        val incoming = old.tracks.single().copy(title = "Other account song", favorite = true, legacyMatchKey = linked.legacyMatchKey)
+        for (conflict in listOf(
+            incoming.copy(channelName = "Other artist"),
+            incoming.copy(channelId = "otherArtistId"),
+            incoming.copy(durationSec = 300),
+            incoming.copy(addedAt = 2_000),
+        )) {
+            val backup = old.copy(tracks = listOf(conflict), playlists = listOf(BackupPlaylist("Other mix", 99, listOf(nd))))
+            for ((selected, expectedId) in listOf(null to nd, otherOwner to otherScoped)) {
+                val (merged, summary) = restored.import(backup, selected)
+                assertEquals(1, summary.tracksAdded)
+                assertEquals(restored.tracks.single(), merged.tracks.first())
+                assertEquals(expectedId, merged.tracks.last().id)
+                assertEquals(listOf(expectedId), merged.trackIdsOf(1))
+            }
+        }
+    }
+
+    @Test fun reimportMatchesAConfirmedSongWhoseOlderSourceDownloadFilledTheTitle() {
+        val original = track(nd, title = nd).copy(channelName = "Artist", channelId = null)
+        val source = empty.copy(
+            tracks = listOf(original),
+            playlists = listOf(PlaylistEntity(1, "Mix", 100)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0)),
+        )
+        val older = read(export(source))
+        val downloaded = original.copy(title = "Server title", favorite = true, playCount = 7)
+        val newer = read(export(source.copy(tracks = listOf(downloaded))))
+        val restored = empty.import(older, owner).first
+
+        val (merged, summary) = restored.import(newer)
+        assertEquals(LibraryImportResult(0, 0, 0, 1, tracksUpdated = 1), summary)
+        assertEquals(restored.tracks.single().copy(favorite = true, playCount = 7), merged.tracks.single())
+        assertEquals(restored.refs, merged.refs)
+        assertRejected(LibraryBackupException.Reason.SERVER_ACCOUNT) { empty.import(older).first.import(newer) }
+        for (other in listOf(downloaded.copy(channelName = "Other artist"), downloaded.copy(durationSec = -1))) {
+            val backup = read(export(source.copy(tracks = listOf(other))))
+            val separate = restored.import(backup, otherOwner).first
+            assertEquals(restored.tracks.single(), separate.tracks.first())
+            assertEquals(listOf(scoped, otherScoped), separate.trackIdsOf(1))
+        }
+    }
+
+    @Test fun reimportMatchesAMigratedArtistNameAtTheBackupTextLimit() {
+        val longArtist = "A".repeat(1_001)
+        val original = track(nd, title = "Server title", playCount = 7).copy(channelName = longArtist, channelId = null)
+        val old = read(export(empty.copy(tracks = listOf(original))))
+        assertEquals(longArtist.take(1_000), old.tracks.single().channelName)
+        val migrated = original.copy(
+            playCount = 0, legacyServerOrigin = owner,
+            legacyMatchKey = LibraryBackup.legacyMatchKey(nd, original.title, original.addedAt),
+        )
+        val local = empty.copy(tracks = listOf(migrated))
+
+        val (merged, summary) = local.import(old)
+        assertEquals(LibraryImportResult(0, 0, 0, 0, tracksUpdated = 1), summary)
+        assertEquals(migrated.copy(playCount = 7), merged.tracks.single())
+        val other = old.copy(tracks = listOf(old.tracks.single().copy(channelName = "B" + longArtist.take(999))))
+        assertRejected(LibraryBackupException.Reason.SERVER_ACCOUNT) { local.import(other) }
     }
 
     @Test fun reimportSignedOutMatchesDownloadedMetadataAndKeepsLocalTitle() {
