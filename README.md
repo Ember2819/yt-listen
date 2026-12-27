@@ -18,7 +18,7 @@
 
 ## Features
 
-- Search YouTube videos and channels, and follow channels in your library
+- Search YouTube videos and channels, and follow channels in your library. Edit a recent search, remove it individually or clear the list
 - Search saved playlists and channels in **Library**. Open a playlist’s menu to pin it to the top or add its tracks to the queue in saved order. Pinned playlists with tracks also come first in Home shortcuts
 - Use **Find in playlist** to match track titles and channels, and sort by title, channel or duration. Play and shuffle use the visible tracks. The saved order stays the same
 - Choose **Download playlist** to queue missing audio for the whole playlist, including tracks hidden by a search. Check the count before confirming. Tracks you add later need a separate download
@@ -43,6 +43,7 @@
 - Pick **Arcticons** in **Settings → Appearance → App icon** for a white-outline launcher icon. For launchers with a custom icon picker, use the [transparent PNG](assets/icon-arcticons.png)
 - Background playback with lock-screen and notification controls
 - Tap **View queue** after adding tracks. **Clear up next** removes only the tracks after the current one. Shuffle, repeat and the queue position survive a restart
+- Choose **Save queue as playlist** to keep the whole queue in listening order, including tracks already played. Each song appears once, at its first position. Saving leaves playback running and starts no downloads
 - Set a sleep timer for a duration or choose **End of track**. Skipping the selected track cancels the end-of-track timer
 - Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp
 - Built-in updates from GitHub Releases

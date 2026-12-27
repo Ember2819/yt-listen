@@ -35,6 +35,13 @@ The service verifies these before editing. A playlist addition uses a single Med
 The saved order uses indices into the saved queue because occurrence numbers are local to the process. Startup and
 Media3 resumption share one restore. Unsaved streams retain a title, artist and duration in the local playback store.
 The resolver obtains a new stream URL on demand. A saved track removed from the library drops out on restore.
+The playback store records the last occurrence issued at removal. Both delayed saves and new playlists skip retired
+occurrences, while an explicit addition of the same song gets a fresh number. Restore retries if a row disappears
+during the database lookup.
+
+The controller observes metadata for the IDs in the queue. Above 999 distinct IDs, one Room invalidation listener
+refreshes bounded queries in a single transaction so every batch reflects the same snapshot. Saving a queue as a
+playlist waits for confirmed occurrences, preserves the first eligible copy of each song and keeps existing rows.
 
 `PlaybackBookmarks` orders long-track position writes and reads. A newer seek cancels a pending resume.
 Listening time uses the elapsed clock and splits at local midnight. Stats resets run in sequence with writes,
@@ -46,6 +53,10 @@ Playlist downloads take the missing IDs confirmed by the listener and recheck me
 queuing each track. Workers for an ID run one at a time. A worker commits completion only if the row is still
 downloading and the file move succeeds. Progressive transfers check response ranges and compare any saved prefix
 when a server ignores a range request. HLS and progressive transfers keep incompatible partials separate.
+HTTP 416 counts as EOF only if the server reports the exact number of bytes already received and any known total
+agrees. Startup and the Downloads tab check that completed files are present, nonempty and match any recorded size.
+Artwork downloads stream to temporary files. The decoder checks the image bounds and samples large covers before
+publishing the wide and square versions. A server account change cancels pending audio and artwork reads.
 
 ## Now playing and appearance
 `SpectrumTap` reads decoded PCM between silence skipping and speed adjustment. It timestamps 16 FFT bands for
