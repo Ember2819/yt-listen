@@ -27,19 +27,30 @@ object SoundCloudId {
 }
 
 /**
- * Ids of songs streamed from the listener's own Navidrome (Subsonic) server: `nd.<song id>`. Navidrome's ids are
- * letters and digits, so they stay apart from YouTube's (no dot) and SoundCloud's (`sc.` and two parts).
+ * Ids of songs streamed from the listener's own Navidrome (Subsonic) server: `nd.<origin>~<song id>`.
+ * Older entries use `nd.<song id>` without an account origin.
  */
 object NavidromeId {
-    private val ID = Regex("^nd\\.([A-Za-z0-9_-]{1,120})$")
+    private val ID = Regex("^nd\\.(?:([0-9a-f]{32})~)?([A-Za-z0-9_-]{1,120})$")
 
     /** The id of a server song, or null when [songId] can't make one. */
-    fun of(songId: String): String? = "nd.$songId".takeIf { isSong(it) }
+    fun of(songId: String): String? = "nd.$songId".takeIf { '~' !in songId && isSong(it) }
+
+    internal fun of(songId: String, origin: String): String? = "nd.$origin~$songId".takeIf { isSong(it) }
 
     fun isSong(id: String) = ID.matches(id)
 
     /** The server's own id of the song, or null when [id] isn't a Navidrome song's. */
-    fun songId(id: String): String? = ID.matchEntire(id)?.groupValues?.get(1)
+    fun songId(id: String): String? = ID.matchEntire(id)?.groups?.get(2)?.value
+
+    internal fun origin(id: String): String? = ID.matchEntire(id)?.groups?.get(1)?.value
+
+    /** Legacy song IDs are accepted until the caller can check their stored account binding. */
+    internal fun matchesOrigin(id: String, expectedOrigin: String): Boolean {
+        val match = ID.matchEntire(id) ?: return false
+        val origin = match.groups[1]?.value
+        return origin == null || origin == expectedOrigin
+    }
 }
 
 /** Items that have a public page to link to. Songs on a private Navidrome server don't. */

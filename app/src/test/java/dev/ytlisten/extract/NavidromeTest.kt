@@ -1,13 +1,17 @@
 package dev.ytlisten.extract
 
+import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.isShareable
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 class NavidromeTest {
     @Test
@@ -20,8 +24,53 @@ class NavidromeTest {
         assertFalse(NavidromeId.isSong("dQw4w9WgXcQ"))
         assertFalse(NavidromeId.isSong("sc.artist.track"))
         assertNull(NavidromeId.of("../etc"))
+        assertNull(NavidromeId.origin(id))
+        assertTrue(NavidromeId.matchesOrigin(id, "a".repeat(32)))
         assertFalse(isShareable(id))
         assertTrue(isShareable("dQw4w9WgXcQ"))
+    }
+
+    @Test
+    fun scopedIdsValidateTheOriginAndRawId() {
+        val origin = "ab".repeat(16)
+        val raw = "Mc_" + "1".repeat(117)
+        val id = requireNotNull(NavidromeId.of(raw, origin))
+        assertEquals("nd.$origin~$raw", id)
+        assertEquals(raw, NavidromeId.songId(id))
+        assertEquals(origin, NavidromeId.origin(id))
+        assertTrue(NavidromeId.isSong(id))
+        assertTrue(NavidromeId.matchesOrigin(id, origin))
+        assertFalse(NavidromeId.matchesOrigin(id, "c".repeat(32)))
+        assertFalse(isShareable(id))
+        assertNull(NavidromeId.of("$origin~$raw"))
+        assertNull(NavidromeId.of(raw, origin.uppercase()))
+        assertNull(NavidromeId.of(raw, origin.dropLast(1)))
+        for (unsafe in listOf("", "../s1", "a/b", "a~b", "a%2fb", "s1\n", raw + "x")) {
+            assertNull(NavidromeId.of(unsafe, origin))
+        }
+        val malformed = "nd.$origin~../s1"
+        assertNull(NavidromeId.songId(malformed))
+        assertNull(NavidromeId.origin(malformed))
+        assertFalse(NavidromeId.matchesOrigin(malformed, origin))
+    }
+
+    @Test
+    fun accountOriginUsesTheFullNormalizedAddressAndExactUsername() {
+        val account = NavidromeAccount("https://music.example.com/navidrome", "Ann", "saltA", "tokenA")
+        val relogin = account.copy(url = "https://MUSIC.example.com:443/navidrome/app/#/album/1", salt = "saltB", token = "tokenB")
+        assertEquals("fc0615315492fba932f8d30d9f607fcff9", account.origin)
+        assertEquals(account.origin, relogin.origin)
+        assertEquals(account.origin, NavidromeAccount.withPassword(account.url, account.user, "new-password").origin)
+        assertNotEquals(account.origin, account.copy(user = "ann").origin)
+        assertNotEquals(account.origin, account.copy(user = "Ann ").origin)
+        assertNotEquals(account.origin, account.copy(url = "https://music.example.com/other").origin)
+        assertNotEquals(account.origin, account.copy(url = "https://other.example.com/navidrome").origin)
+        assertNotEquals(account.origin, account.copy(url = "https://music.example.com:8443/navidrome").origin)
+        assertNotEquals(account.origin, account.copy(url = "http://music.example.com/navidrome").origin)
+        val encodedPath = account.copy(url = "https://music.example.com/music%2Flibrary")
+        val literalPath = account.copy(url = "https://music.example.com/music/library")
+        assertNotEquals(encodedPath.origin, literalPath.origin)
+        assertNotEquals(literalPath.origin, account.copy(url = "https://music.example.com/music//library").origin)
     }
 
     @Test
@@ -30,6 +79,7 @@ class NavidromeTest {
         assertEquals("https://music.example.com", Subsonic.normalizeUrl(" https://music.example.com/ "))
         assertEquals("https://music.example.com", Subsonic.normalizeUrl("https://music.example.com/app/#/album/123"))
         assertEquals("https://example.com/navidrome", Subsonic.normalizeUrl("https://example.com/navidrome/rest"))
+        assertEquals("https://example.com/music%2Flibrary", Subsonic.normalizeUrl("https://example.com/music%2Flibrary/rest"))
         assertEquals("http://192.168.1.20:4533", Subsonic.normalizeUrl("192.168.1.20:4533"))
         assertEquals("http://nas.local:4533", Subsonic.normalizeUrl("nas.local:4533/app/"))
         assertEquals("http://nas:4533", Subsonic.normalizeUrl("nas:4533"))
@@ -70,10 +120,48 @@ class NavidromeTest {
         assertEquals("Blue", album.name)
         assertEquals(1971, album.year)
         val songs = Subsonic.songs(response.objAt("album"), "song", account)
-        assertEquals(listOf("nd.s1", "nd.s2"), songs.map { it.id })
+        assertEquals(listOf("nd.${account.origin}~s1", "nd.${account.origin}~s2"), songs.map { it.id })
+        val other = account.copy(user = "bob")
+        val otherSongs = Subsonic.songs(response.objAt("album"), "song", other)
+        assertNotEquals(songs[0].id, otherSongs[0].id)
+        assertEquals("s1", NavidromeId.songId(otherSongs[0].id))
+        val relogin = account.copy(salt = "new-salt", token = "new-token")
+        assertEquals(songs[0].id, Subsonic.songs(response.objAt("album"), "song", relogin)[0].id)
         assertEquals("Joni", songs[0].channelName)
         assertTrue(songs[0].thumbnailUrl!!.contains("getCoverArt"))
         // A song with no cover art (and no album to borrow one from) has none.
         assertNull(songs[1].thumbnailUrl)
+    }
+
+    @Test
+    fun playbackAndScrobblingRequireTheSongsAccount() = runBlocking {
+        val first = NavidromeAccount("https://music.example.com", "ann", "salt-a", "token-a")
+        val second = first.copy(user = "bob", salt = "salt-b", token = "token-b")
+        val firstId = requireNotNull(NavidromeId.of("s1", first.origin))
+        val secondId = requireNotNull(NavidromeId.of("s1", second.origin))
+        val calls = mutableListOf<Triple<NavidromeAccount, String, Map<String, String>>>()
+        var current = second
+        val backend = NavidromeBackend({ current }, { 0L }) { account, method, params ->
+            calls += Triple(account, method, params)
+            Http.json.parseToJsonElement("""{"song":{"id":"s1","title":"Home Song","suffix":"flac"}}""").jsonObject
+        }
+
+        val failure = runCatching { backend.resolve(firstId, AudioQuality.BEST) }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        backend.scrobble(firstId)
+        assertTrue(calls.isEmpty())
+
+        assertEquals("Home Song", backend.resolve(secondId, AudioQuality.BEST).title)
+        backend.scrobble("nd.s1")
+        val relogin = first.copy(salt = "new-salt", token = "new-token")
+        current = relogin
+        assertEquals("Home Song", backend.resolve(firstId, AudioQuality.BEST).title)
+        backend.scrobble(firstId)
+        assertEquals(listOf(
+            Triple(second, "getSong", mapOf("id" to "s1")),
+            Triple(second, "scrobble", mapOf("id" to "s1", "submission" to "true")),
+            Triple(relogin, "getSong", mapOf("id" to "s1")),
+            Triple(relogin, "scrobble", mapOf("id" to "s1", "submission" to "true")),
+        ), calls)
     }
 }

@@ -51,6 +51,12 @@ data class NavidromeAccount(val url: String, val user: String, val salt: String,
     val server: NavidromeServer
         get() = NavidromeServer(url, user, url.toHttpUrlOrNull()?.host ?: url)
 
+    /** The song ID namespace for this server address and username across sign-ins. */
+    internal val origin: String by lazy {
+        val base = requireNotNull(Subsonic.normalizeUrl(url)) { "Not a server address" }
+        MessageDigest.getInstance("SHA-256").digest("$base\u0000$user".toByteArray()).copyOf(16).hex()
+    }
+
     /** `<url>/rest/<method>` with the sign-in and [params]. */
     fun endpoint(method: String, params: Map<String, String> = emptyMap()): HttpUrl {
         val base = requireNotNull("$url/rest/$method".toHttpUrlOrNull()) { "Not a server address: $url" }
@@ -103,11 +109,17 @@ object Subsonic {
         if (s.isEmpty() || ' ' in s) return null
         if (!s.contains("://")) s = (if (isLocal(s.substringBefore('/').substringBefore(':'))) "http://" else "https://") + s
         val url = s.toHttpUrlOrNull() ?: return null
-        val segments = url.pathSegments.filter { it.isNotEmpty() }.toMutableList()
-        while (segments.lastOrNull() == "app" || segments.lastOrNull() == "rest") segments.removeAt(segments.lastIndex)
-        val path = segments.joinToString("/")
-        return "${url.scheme}://${url.host}" + (if (url.port != HttpUrl.defaultPort(url.scheme)) ":${url.port}" else "") +
-            (if (path.isEmpty()) "" else "/$path")
+        val segments = url.pathSegments
+        var end = segments.size
+        while (end > 0) {
+            when (segments[end - 1]) {
+                "", "app", "rest" -> end--
+                else -> break
+            }
+        }
+        // Keep encoded separators and intermediate empty segments in the server's base path.
+        val path = url.encodedPathSegments.take(end).joinToString("/", prefix = "/")
+        return HttpUrl.Builder().scheme(url.scheme).host(url.host).port(url.port).encodedPath(path).build().toString().trimEnd('/')
     }
 
     private fun isLocal(host: String): Boolean {
@@ -127,7 +139,11 @@ object Subsonic {
     internal fun newPlaylistUrl(account: NavidromeAccount, name: String, songIds: List<String>): HttpUrl {
         require(name.isNotBlank() && songIds.size in 1..MIX_SIZE)
         val url = account.endpoint("createPlaylist", mapOf("name" to name.trim())).newBuilder()
-        for (id in songIds) url.addQueryParameter("songId", requireNotNull(NavidromeId.songId(id)))
+        for (id in songIds) {
+            val songId = requireNotNull(NavidromeId.songId(id)) { "Not a Navidrome song: $id" }
+            require(NavidromeId.matchesOrigin(id, account.origin)) { "The mix contains a song from a different server account" }
+            url.addQueryParameter("songId", songId)
+        }
         return url.build()
     }
 
@@ -173,7 +189,7 @@ object Subsonic {
     }
 
     fun song(o: JsonObject, account: NavidromeAccount): VideoItem? {
-        val id = o.str("id")?.let(NavidromeId::of) ?: return null
+        val id = o.str("id")?.let { NavidromeId.of(it, account.origin) } ?: return null
         if (o.bool("isVideo") == true) return null
         return VideoItem(
             id = id,
@@ -281,15 +297,22 @@ class NavidromeStore(context: Context) {
  * Streams [NavidromeId] songs from the signed-in server. Best and Balanced play the file as the server keeps it (FLAC
  * included, which ExoPlayer plays); Data saver asks the server to transcode to 128 kbps MP3.
  */
-class NavidromeBackend(private val store: NavidromeStore) : StreamBackend {
+class NavidromeBackend internal constructor(
+    private val currentAccount: suspend () -> NavidromeAccount?,
+    private val currentSession: () -> Long,
+    private val subsonic: suspend (NavidromeAccount, String, Map<String, String>) -> JsonObject,
+) : StreamBackend {
+    constructor(store: NavidromeStore) : this(store::current, { store.sessionId }, Subsonic::call)
+
     override val name = "Navidrome"
-    internal val sessionId get() = store.sessionId
+    internal val sessionId get() = currentSession()
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
         val songId = requireNotNull(NavidromeId.songId(videoId)) { "Not a Navidrome song: $videoId" }
         val session = sessionId
-        val account = store.current() ?: throw IOException("Not signed in to a Navidrome server")
-        val song = Subsonic.call(account, "getSong", mapOf("id" to songId)).objAt("song")
+        val account = currentAccount() ?: throw IOException("Not signed in to a Navidrome server")
+        if (!NavidromeId.matchesOrigin(videoId, account.origin)) throw IOException("This song belongs to a different server account")
+        val song = subsonic(account, "getSong", mapOf("id" to songId)).objAt("song")
             ?: throw SubsonicException(70, "The server doesn't have that song any more")
         if (session != sessionId) throw IOException("The server account changed during playback")
         val transcode = quality == AudioQuality.DATA_SAVER
@@ -317,8 +340,9 @@ class NavidromeBackend(private val store: NavidromeStore) : StreamBackend {
     /** Tells the server a song was played, so its play counts and "recently played" stay right. Best effort. */
     suspend fun scrobble(videoId: String) {
         val songId = NavidromeId.songId(videoId) ?: return
-        val account = store.current() ?: return
-        runCatching { Subsonic.call(account, "scrobble", mapOf("id" to songId, "submission" to "true")) }
+        val account = currentAccount() ?: return
+        if (!NavidromeId.matchesOrigin(videoId, account.origin)) return
+        runCatching { subsonic(account, "scrobble", mapOf("id" to songId, "submission" to "true")) }
     }
 }
 
@@ -377,7 +401,7 @@ class SubsonicNavidromeRepository(private val store: NavidromeStore) : Navidrome
         val albums = Subsonic.albums(o, "album", a).sortedByDescending { it.year ?: 0 }
         // Their songs, album by album, newest first (capped, so a huge discography stays one quick load).
         val songs = coroutineScope {
-            albums.take(MAX_ARTIST_ALBUMS).map { entry -> async { runCatching { album(entry.id).songs }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+            albums.take(MAX_ARTIST_ALBUMS).map { entry -> async { runCatching { album(a, entry.id).songs }.getOrDefault(emptyList()) } }.awaitAll().flatten()
         }
         val count = albums.size
         return ServerCollection(

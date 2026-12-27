@@ -49,4 +49,19 @@ class ServerMixTest {
     fun rejectsYoutubeIdsBeforeMakingAServerRequest() {
         Subsonic.newPlaylistUrl(server, "Mix", listOf("nd.first", "abcdefghijk"))
     }
+
+    @Test fun saveUsesRawSongIdsAfterRelogin() {
+        val ids = listOf("second", "first").map { requireNotNull(NavidromeId.of(it, server.origin)) }
+        val relogin = server.copy(salt = "new-salt", token = "new-token")
+        val url = Subsonic.newPlaylistUrl(relogin, "Mix", ids)
+        assertEquals(listOf("second", "first"), url.queryParameterValues("songId"))
+        assertEquals("new-token", url.queryParameter("t"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsAMixContainingAnotherAccountsSong() {
+        val first = requireNotNull(NavidromeId.of("s1", server.origin))
+        val other = requireNotNull(NavidromeId.of("s1", server.copy(user = "another").origin))
+        Subsonic.newPlaylistUrl(server, "Mix", listOf(first, other))
+    }
 }
