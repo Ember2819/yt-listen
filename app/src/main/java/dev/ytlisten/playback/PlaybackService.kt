@@ -46,6 +46,7 @@ import dev.ytlisten.extract.AllSourcesFailedException
 import dev.ytlisten.extract.ErrorText
 import dev.ytlisten.extract.Http
 import dev.ytlisten.widget.PlaybackWidgetBridge
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -90,6 +91,7 @@ class PlaybackService : MediaLibraryService() {
     private var errorRetries = 0
     private var consecutiveSkips = 0
     private var restoring: Job? = null
+    private var applyingRestore = false
     private var pendingSave: Job? = null
     private var lastSave: Job? = null
     private var currentFavorite = false
@@ -273,20 +275,26 @@ class PlaybackService : MediaLibraryService() {
 
     private fun restoreIfEmpty() {
         if (exo.mediaItemCount > 0) return
+        val revision = queueRevision
         restoring = scope.launch {
             try {
                 val snap = engine.playbackState.load() ?: return@launch
                 val items = withContext(Dispatchers.IO) { buildItems(snap.queueIds) }
-                if (items.isEmpty() || exo.mediaItemCount > 0) return@launch
+                if (items.isEmpty() || exo.mediaItemCount > 0 || revision != queueRevision) return@launch
                 val start = snap.startIn(items)
+                applyingRestore = true
                 exo.setMediaItems(items, start.index, start.positionMs)
                 player.restoreShuffleFlag(snap.shuffle, snap.originalOrder, snap.originalOrderIndices, snap.queueIds)
                 exo.repeatMode = snap.repeat.toPlayer()
                 exo.setPlaybackSpeed(snap.speed.coerceIn(0.25f, 3f))
                 // Not prepared: avoids network use and a notification until the user presses play
                 // (Media3 prepares automatically on play).
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 Log.w(TAG, "Restore failed", e)
+            } finally {
+                applyingRestore = false
             }
         }
     }
@@ -305,7 +313,7 @@ class PlaybackService : MediaLibraryService() {
         if (request.resume) {
             restoring?.join()
             if (exo.mediaItemCount > 0) {
-                val queue = List(exo.mediaItemCount) { exo.getMediaItemAt(it) }
+                val queue = player.itemsForResumption()
                 val ended = exo.playbackState == Player.STATE_ENDED
                 return MediaSession.MediaItemsWithStartPosition(
                     queue, if (ended) 0 else exo.currentMediaItemIndex, if (ended) 0L else exo.currentPosition,
@@ -339,6 +347,8 @@ class PlaybackService : MediaLibraryService() {
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                 queueRevision++
+                // An explicit playlist wins even if it is cleared again before the database read finishes.
+                if (!applyingRestore) restoring?.cancel()
                 publishExtras()
             }
         }
@@ -767,11 +777,12 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = scope.future {
-            val snap = engine.playbackState.load()
-            val items = snap?.let { withContext(Dispatchers.IO) { buildItems(it.queueIds) } }.orEmpty()
-            if (snap == null || items.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
-            val start = snap.startIn(items)
-            MediaSession.MediaItemsWithStartPosition(items, start.index, start.positionMs)
+            // Startup owns the single database lookup and installs the saved shuffle order. A second
+            // lookup here could finish later and replace a queue the listener has just chosen.
+            restoring?.join()
+            val items = player.itemsForResumption()
+            if (items.isEmpty()) throw UnsupportedOperationException("Nothing to resume")
+            MediaSession.MediaItemsWithStartPosition(items, exo.currentMediaItemIndex, exo.currentPosition)
         }
 
         // ---- browse tree (Android Auto / Wear / Bluetooth browsers) ----

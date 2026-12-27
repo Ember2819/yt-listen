@@ -2,6 +2,7 @@ package dev.ytlisten.playback
 
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
@@ -103,6 +104,16 @@ class ShufflingPlayer(
         }
     }
 
+    // Media3 reapplies the result of onPlaybackResumption with setMediaItems, even when startup
+    // already installed those exact sources. A local tag keeps this distinct from a real playlist
+    // replacement, including if another controller edits the queue before the callback returns.
+    private object ResumeInstalledQueue
+
+    internal fun itemsForResumption(): List<MediaItem> = List(exo.mediaItemCount) { index ->
+        val item = exo.getMediaItemAt(index)
+        if (index == 0) item.buildUpon().setTag(ResumeInstalledQueue).build() else item
+    }
+
     private fun afterNewPlaylist() {
         if (exo.shuffleModeEnabled) shuffleNow() else originalOrder = null
     }
@@ -116,6 +127,10 @@ class ShufflingPlayer(
     }
 
     override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
+        if (mediaItems.firstOrNull()?.localConfiguration?.tag === ResumeInstalledQueue) {
+            if (exo.playbackState == Player.STATE_ENDED && startIndex == 0 && exo.mediaItemCount > 0) exo.seekToDefaultPosition(0)
+            return
+        }
         super.setMediaItems(mediaItems, startIndex, startPositionMs); afterNewPlaylist()
     }
 
