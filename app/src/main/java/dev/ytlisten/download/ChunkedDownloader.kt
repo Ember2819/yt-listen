@@ -37,9 +37,10 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
             part.parentFile?.mkdirs()
             // Resume only when the partial file came from an identical stream (same format & size).
             val previous = runCatching { Http.json.decodeFromString(PartMeta.serializer(), meta.readText()) }.getOrNull()
-            val sameStream = previous != null && previous.ext == stream.ext && stream.contentLength > 0 && previous.contentLength == stream.contentLength
+            val sameStream = previous != null && previous.source == stream.source && previous.ext == stream.ext &&
+                stream.contentLength > 0 && previous.contentLength == stream.contentLength
             if (!sameStream) {
-                part.delete()
+                if (part.exists() && !part.delete()) throw IOException("Couldn't discard the previous partial download")
                 meta.writeText(Http.json.encodeToString(PartMeta.serializer(), PartMeta(stream.ext, stream.contentLength, stream.source)))
             }
 
@@ -55,7 +56,7 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                     coroutineContext.ensureActive()
                     val end = if (total > 0) minOf(offset + chunkSize, total) - 1 else offset + chunkSize - 1
                     val (written, learnedTotal, eof) = retrying {
-                        fetchRange(stream, googlevideo && total > 0, offset, end, raf) { p, serverTotal ->
+                        fetchRange(stream, googlevideo && total > 0, offset, end, total, raf) { p, serverTotal ->
                             val size = if (total > 0) total else serverTotal
                             if (size > 0) onProgress(((offset + p).toFloat() / size).coerceIn(0f, 1f))
                         }
@@ -63,15 +64,29 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                     if (learnedTotal > 0 && total <= 0) total = learnedTotal
                     offset += written
                     onProgress(if (total > 0) (offset.toFloat() / total).coerceIn(0f, 1f) else 0f)
-                    // A short chunk only marks the end when the size isn't known; otherwise ask for the rest.
-                    if (written == 0L || (eof && total <= 0)) break
+                    if (eof) break
                 }
-                if (total > 0 && offset < total) throw IOException("Download incomplete ($offset of $total bytes)")
+                if (total > 0 && offset != total) throw IOException("Unexpected download size ($offset of $total bytes)")
                 offset
             }
         }
 
     private data class ChunkResult(val written: Long, val totalFromServer: Long, val eof: Boolean)
+
+    private data class ResponseRange(val length: Long, val total: Long)
+
+    /** A server can cap each chunk, even when it doesn't know the complete size. */
+    private fun responseRange(header: String?, start: Long, end: Long): ResponseRange {
+        val match = CONTENT_RANGE.matchEntire(header.orEmpty().trim())
+            ?: throw StreamRejectedException(206, "Missing or invalid response range")
+        val (first, last, size) = match.destructured
+        val until = last.toLongOrNull()
+        val total = if (size == "*") -1L else size.toLongOrNull()
+        if (first.toLongOrNull() != start || until == null || until !in start..end ||
+            total == null || (total >= 0 && until >= total)
+        ) throw StreamRejectedException(206, "Unexpected response range")
+        return ResponseRange(until - start + 1, total)
+    }
 
     /**
      * Fetches bytes [start, end] and writes them at [start] in [raf]. A server that ignores ranges (a live transcode,
@@ -82,6 +97,7 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
         useRangeParam: Boolean,
         start: Long,
         end: Long,
+        total: Long,
         raf: RandomAccessFile,
         onChunkProgress: suspend (written: Long, totalFromServer: Long) -> Unit,
     ): ChunkResult {
@@ -94,16 +110,25 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
         resp.use { r ->
             when (r.code) {
                 401, 403, 404, 410 -> throw StreamRejectedException(r.code, "HTTP ${r.code}")
-                416 -> return ChunkResult(0, -1, true) // range beyond end: we're done
+                416 -> {
+                    val size = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+                    if (start == 0L || (size != null && size != start) || total > start) {
+                        throw StreamRejectedException(416, "Unexpected end of stream")
+                    }
+                    return ChunkResult(0, start, true)
+                }
             }
             if (!r.isSuccessful) throw HttpStatusException(r.code, stream.url)
             val body = r.body ?: throw IOException("Empty response body")
             // Server ignored our Range header and is sending the whole file: skip what we already have.
             val whole = !useRangeParam && r.code == 200
             val skip = if (whole) start else 0L
-            val totalFromServer = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-                ?: if (whole) body.contentLength() else -1L
-            val expected = if (whole) Long.MAX_VALUE else end - start + 1
+            val range = if (r.code == 206) responseRange(r.header("Content-Range"), start, end) else null
+            val totalFromServer = range?.total ?: if (whole) body.contentLength() else -1L
+            if (total > 0 && totalFromServer > 0 && totalFromServer != total) {
+                throw StreamRejectedException(r.code, "Stream size changed during download")
+            }
+            val expected = range?.length ?: if (whole) Long.MAX_VALUE else end - start + 1
             var written = 0L
             val buf = ByteArray(64 * 1024)
             // A retried chunk replaces any partial bytes from the failed attempt.
@@ -128,9 +153,13 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                 }
             }
             if (written == 0L && expected > 0) throw IOException("Server returned no data")
-            val eof = written < expected
-            return ChunkResult(written, totalFromServer, eof)
+            if (range != null && written != expected) throw IOException("Incomplete response range")
+            return ChunkResult(written, totalFromServer, whole)
         }
+    }
+
+    private companion object {
+        val CONTENT_RANGE = Regex("""bytes +(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
     }
 
     private suspend fun <T> retrying(attempts: Int = 4, block: suspend () -> T): T {

@@ -5,8 +5,10 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
@@ -41,12 +43,16 @@ class ChunkedDownloaderTest {
         }
     }
 
-    private fun download(contentLength: Long): ByteArray = runBlocking {
+    private fun transfer(contentLength: Long): Long = runBlocking {
         val url = "http://127.0.0.1:${server.localPort}/a"
         val stream = ResolvedStream(url, "audio/mpeg", "mp3", 128, contentLength, emptyMap(), "test", "test")
         val part = File(dir, "a.part")
-        assertEquals(data.size.toLong(), ChunkedDownloader(chunkSize = 25_000).download(stream, part, File(dir, "a.meta")) {})
-        part.readBytes()
+        ChunkedDownloader(chunkSize = 25_000).download(stream, part, File(dir, "a.meta")) {}
+    }
+
+    private fun download(contentLength: Long): ByteArray {
+        assertEquals(data.size.toLong(), transfer(contentLength))
+        return File(dir, "a.part").readBytes()
     }
 
     private fun slice(range: LongRange) = data.copyOfRange(range.first.toInt(), minOf(range.last + 1, data.size.toLong()).toInt())
@@ -67,5 +73,51 @@ class ChunkedDownloaderTest {
         serve { r -> slice(r.first..minOf(r.last, r.first + 9_999)).let { "206 Partial Content\r\nContent-Length: ${it.size}\r\nContent-Range: bytes ${r.first}-${r.first + it.size - 1}/${data.size}" to it } }
         assertArrayEquals(data, download(data.size.toLong()))
         assertEquals(10, ranges.size)
+    }
+
+    @Test fun shortPartialResponseWithUnknownTotalIsNotTheEnd() {
+        serve { r ->
+            if (r.first == data.size.toLong()) {
+                "416 Range Not Satisfiable\r\nContent-Range: bytes */${data.size}" to byteArrayOf()
+            } else {
+                val body = slice(r.first..r.first + 9_999)
+                "206 Partial Content\r\nContent-Range: bytes ${r.first}-${r.first + body.size - 1}/*" to body
+            }
+        }
+        assertArrayEquals(data, download(-1))
+        assertEquals(11, ranges.size)
+    }
+
+    @Test fun repeatedFirstChunkCannotBeSavedAsTheWholeTrack() {
+        serve { "206 Partial Content\r\nContent-Range: bytes 0-24999/${data.size}" to data.copyOf(25_000) }
+        assertThrows(IOException::class.java) { transfer(data.size.toLong()) }
+        assertEquals(25_000L, File(dir, "a.part").length())
+    }
+
+    @Test fun inconsistentRangeTotalCannotSilentlyTruncateTheTrack() {
+        serve { r -> "206 Partial Content\r\nContent-Range: bytes ${r.first}-${r.last}/${data.size}" to slice(r) }
+        assertThrows(IOException::class.java) { transfer(50_000) }
+    }
+
+    @Test fun aPartialResponseCannotClaimMoreBytesThanItSent() {
+        serve { r -> "206 Partial Content\r\nContent-Range: bytes ${r.first}-${r.last}/*" to data.copyOf(50) }
+        assertThrows(IOException::class.java) { transfer(-1) }
+    }
+
+    @Test fun aMatchingPartialFileResumesAtItsExactLength() {
+        val partial = data.copyOf(12_345)
+        File(dir, "a.part").writeBytes(partial)
+        File(dir, "a.meta").writeText("""{"source":"test","ext":"mp3","contentLength":${data.size}}""")
+        serve { r -> "206 Partial Content\r\nContent-Range: bytes ${r.first}-${r.last}/${data.size}" to slice(r) }
+        assertArrayEquals(data, download(data.size.toLong()))
+        assertEquals("12345-37344", ranges.first())
+    }
+
+    @Test fun aDifferentSourceWithTheSameSizeDoesNotReuseOldBytes() {
+        File(dir, "a.part").writeBytes(ByteArray(12_345))
+        File(dir, "a.meta").writeText("""{"source":"old","ext":"mp3","contentLength":${data.size}}""")
+        serve { "200 OK" to data }
+        assertArrayEquals(data, download(data.size.toLong()))
+        assertEquals("0-24999", ranges.first())
     }
 }
