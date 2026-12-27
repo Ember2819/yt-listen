@@ -236,9 +236,10 @@ interface TrackDao {
 
     @Query(
         """UPDATE tracks SET downloadState = 'DONE', progress = 1, localPath = :path, fileSizeBytes = :size,
-           errorMessage = NULL, sourceUsed = :source, mimeType = :mime WHERE id = :id""",
+           errorMessage = NULL, sourceUsed = :source, mimeType = :mime
+           WHERE id = :id AND downloadState = 'DOWNLOADING'""",
     )
-    suspend fun markDone(id: String, path: String, size: Long, source: String, mime: String?)
+    suspend fun markDone(id: String, path: String, size: Long, source: String, mime: String?): Int
 
     @Query("UPDATE tracks SET progress = 0 WHERE id = :id AND downloadState != 'DONE'")
     suspend fun resetProgress(id: String)

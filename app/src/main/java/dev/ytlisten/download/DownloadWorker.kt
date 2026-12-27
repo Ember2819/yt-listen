@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -92,7 +93,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val thumbJob = engine.scope.launchThumb(id, track.thumbnailUrl)
 
         for (round in 0 until MAX_RESOLVE_ROUNDS) {
-            dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.DOWNLOADING.name, DownloadState.RESOLVING.name), DownloadState.RESOLVING.name, null)
+            if (dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.DOWNLOADING.name, DownloadState.RESOLVING.name), DownloadState.RESOLVING.name, null) == 0) return
             val stream: ResolvedStream = try {
                 engine.resolver.resolve(id, exclude = excluded, useCache = excluded.isEmpty())
             } catch (e: AllSourcesFailedException) {
@@ -125,7 +126,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             throw Chain.failed("download", failures.distinctBy { it.first })
         }
         try {
-            dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.RESOLVING.name), DownloadState.DOWNLOADING.name, null)
+            if (dao.transition(id, listOf(DownloadState.RESOLVING.name, DownloadState.DOWNLOADING.name), DownloadState.DOWNLOADING.name, null) == 0) return
             val quality = engine.settings.settings.first().audioQuality
             var lastWrite = 0L
             val file = engine.ytDlp.download(id, quality, engine.storage.audioDir) { p ->
@@ -136,11 +137,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
             val ext = file.extension.ifEmpty { "m4a" }
-            val dest = engine.storage.audioFile(id, ext)
-            withContext(Dispatchers.IO) {
-                if (!file.renameTo(dest)) { file.copyTo(dest, overwrite = true); file.delete() }
-            }
-            dao.markDone(id, dest.absolutePath, dest.length(), engine.ytDlp.name, if (ext == "webm") "audio/webm" else "audio/mp4")
+            val mime = if (ext == "webm") "audio/webm" else "audio/mp4"
+            if (!finishDownload(id, file, ext, engine.ytDlp.name, mime)) return
             Thumbnails.cache(engine.storage, id, track.thumbnailUrl)?.let { dao.setLocalThumb(id, it.absolutePath) }
         } catch (e: CancellationException) {
             throw e
@@ -153,7 +151,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val storage = engine.storage
         val part = storage.partFile(id)
         val meta = storage.partMetaFile(id)
-        dao.transition(id, listOf(DownloadState.RESOLVING.name), DownloadState.DOWNLOADING.name, null)
+        if (dao.transition(id, listOf(DownloadState.RESOLVING.name), DownloadState.DOWNLOADING.name, null) == 0) return
         var lastDb = 0L
         var lastNotif = 0L
         val onProgress: suspend (Float) -> Unit = { p ->
@@ -170,22 +168,29 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val size = if (stream.isHls) HlsDownloader().download(stream, part, onProgress)
         else ChunkedDownloader().download(stream, part, meta, onProgress)
         if (size <= 0) throw IOException("Downloaded file is empty")
-        val dest = storage.audioFile(id, stream.ext)
-        withContext(Dispatchers.IO) {
-            // Remove any older copy in another format, then atomically move the part into place.
-            storage.audioDir.listFiles { f -> f.name.startsWith("$id.") && f != part && f != meta && f.name != dest.name }
-                ?.forEach { it.delete() }
-            if (!part.renameTo(dest)) throw IOException("Couldn't move finished download into place")
-            meta.delete()
-        }
-        // If the user cancelled at the very last moment, respect it.
-        val current = dao.get(id)
-        if (current == null || current.downloadState == DownloadState.PAUSED.name) {
-            withContext(Dispatchers.IO) { dest.delete() }
-            return
-        }
-        dao.markDone(id, dest.absolutePath, dest.length(), stream.source, stream.mimeType)
+        if (!finishDownload(id, part, stream.ext, stream.source, stream.mimeType)) return
         if (stream.chapters.isNotEmpty()) engine.chapters.save(id, stream.chapters)
+    }
+
+    /** Serialize the final rename with pause, removal and clear. Both downloaders write in the destination directory. */
+    private suspend fun finishDownload(id: String, file: File, ext: String, source: String, mime: String): Boolean {
+        val storage = engine.storage
+        val dest = storage.audioFile(id, ext)
+        return withContext(Dispatchers.IO + NonCancellable) {
+            val saved = engine.db.withTransaction {
+                val size = file.length()
+                if (dao.markDone(id, dest.absolutePath, size, source, mime) == 0) return@withTransaction false
+                // A failed move rolls back the state change. No observer sees DONE before the file exists.
+                if (size == 0L || !file.renameTo(dest)) throw IOException("Couldn't move finished download into place")
+                true
+            }
+            if (saved) {
+                storage.audioDir.listFiles { f -> f.name.startsWith("$id.") && f != dest }?.forEach { it.delete() }
+            } else {
+                file.delete()
+            }
+            saved
+        }
     }
 
     private fun kotlinx.coroutines.CoroutineScope.launchThumb(id: String, url: String?) = launchIO {
