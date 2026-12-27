@@ -1,6 +1,13 @@
 package dev.ytlisten.download
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,12 +18,74 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
 
 class ThumbnailsTest {
     @get:Rule val files = TemporaryFolder()
+
+    private val wide get() = File(files.root, "nd.song.jpg")
+    private val square get() = File(files.root, "nd.song_sq.jpg")
+    private val source get() = File(files.root, "nd.song.jpg.source.tmp")
+
+    @Test fun currentSessionReusesACachedCoverPair() = runTest {
+        wide.writeText("cached wide")
+        square.writeText("cached square")
+        val session = ServerDownloadSession(MutableStateFlow(1L))
+
+        assertEquals(wide, cacheCover(url = null, session = session))
+        assertEquals("cached wide", wide.readText())
+        assertEquals("cached square", square.readText())
+    }
+
+    @Test fun accountChangeStopsReadingAStalledCoverBody() = runBlocking {
+        LocalDownloadServer().use { server ->
+            val revisions = MutableStateFlow(1L)
+            val session = ServerDownloadSession(revisions)
+            val release = CountDownLatch(1)
+            val url = server.stallCover(release)
+            val result = async { runCatching { cacheCover(url, session) } }
+            try {
+                withTimeout(5_000) {
+                    while (source.length() == 0L) delay(10)
+                    revisions.value++
+                    assertAccountChanged(result.await())
+                    assertFalse(source.exists())
+                    assertFalse(wide.exists())
+                    assertFalse(square.exists())
+                }
+            } finally {
+                result.cancel()
+                release.countDown()
+            }
+        }
+    }
+
+    @Test fun accountChangeStopsAQueuedCoverBeforeTheLockIsReleased() = runBlocking {
+        LocalDownloadServer().use { server ->
+            val revisions = MutableStateFlow(1L)
+            val session = ServerDownloadSession(revisions)
+            val release = CountDownLatch(1)
+            val url = server.stallCover(release)
+            val holder = launch { cacheCover(url, session = null) }
+            try {
+                withTimeout(5_000) {
+                    while (source.length() == 0L) delay(10)
+                    val queued = async { runCatching { cacheCover(url, session) } }
+                    revisions.subscriptionCount.first { it > 0 }
+                    revisions.value++
+                    assertAccountChanged(queued.await())
+                    assertTrue(holder.isActive)
+                }
+            } finally {
+                holder.cancel()
+                release.countDown()
+            }
+        }
+    }
 
     @Test fun samplingKeepsOrdinaryCoversAndBoundsLargerOnes() {
         assertEquals(1, thumbnailSampleSize(1_280, 720))
@@ -95,6 +164,21 @@ class ThumbnailsTest {
         assertEquals("retry square", square.readText())
         assertFalse(stagedWide.exists())
         assertFalse(stagedSquare.exists())
+    }
+
+    private suspend fun cacheCover(url: String?, session: ServerDownloadSession?) =
+        Thumbnails.cache(wide, square, "nd.song", url, session)
+
+    private fun LocalDownloadServer.stallCover(release: CountDownLatch): String {
+        val path = "/cover?u=test-user&t=test-token"
+        serveWithStalledBody(path, byteArrayOf(1), release) { "404 Not Found" to byteArrayOf() }
+        return "$url$path"
+    }
+
+    private fun assertAccountChanged(result: Result<File?>) {
+        val failure = result.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals("Server account changed. Reconnect and retry.", failure?.message)
     }
 
     private class ZeroStream(private val size: Long) : InputStream() {

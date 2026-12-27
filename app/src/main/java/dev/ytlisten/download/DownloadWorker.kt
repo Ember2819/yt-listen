@@ -100,8 +100,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val failures = ArrayList<Pair<String, Throwable>>()
         var progressTitle = track.title
 
-        val serverSong = NavidromeId.isSong(id)
-        val session = if (serverSong) ServerDownloadSession(engine.navidromeStore.sessionIds) else null
+        val session = if (NavidromeId.isSong(id)) ServerDownloadSession(engine.navidromeStore.sessionIds) else null
         serverSession = session
         val legacyOrigin = if (session != null) {
             val account = engine.navidromeStore.current()
@@ -110,7 +109,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             account.origin.takeIf { NavidromeId.origin(id) == null }
         } else null
         // Only the resolver has the current sign-in's artwork URL for a server song.
-        var thumbJob = if (serverSong) null else engine.scope.launchThumb(id, track.thumbnailUrl)
+        var thumbJob = if (session == null) engine.scope.launchThumb(id, track.thumbnailUrl) else null
 
         for (round in 0 until MAX_RESOLVE_ROUNDS) {
             if (dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.DOWNLOADING.name, DownloadState.RESOLVING.name), DownloadState.RESOLVING.name, null) == 0) return
@@ -122,7 +121,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 return finishWithFallback(track, settings.enableYtDlpFallback, failures)
             }
             checkServerSession()
-            if (serverSong && thumbJob == null) thumbJob = engine.scope.launchThumb(id, stream.thumbnailUrl)
+            if (session != null && thumbJob == null) thumbJob = engine.scope.launchThumb(id, stream.thumbnailUrl, session)
             dao.backfill(id, stream.title, stream.channelName, stream.channelId, stream.durationSec)
             stream.title?.let { progressTitle = it }
             try {
@@ -221,8 +220,15 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private fun kotlinx.coroutines.CoroutineScope.launchThumb(id: String, url: String?) = launchIO {
-        Thumbnails.cache(engine.storage, id, url)?.let { dao.setLocalThumb(id, it.absolutePath) }
+    private fun kotlinx.coroutines.CoroutineScope.launchThumb(
+        id: String,
+        url: String?,
+        session: ServerDownloadSession? = null,
+    ) = launchIO {
+        Thumbnails.cache(engine.storage, id, url, session)?.let {
+            session?.checkCurrent()
+            dao.setLocalThumb(id, it.absolutePath)
+        }
     }
 
     private fun kotlinx.coroutines.CoroutineScope.launchIO(block: suspend () -> Unit) =

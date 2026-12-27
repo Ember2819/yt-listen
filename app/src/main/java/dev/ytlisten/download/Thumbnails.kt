@@ -7,7 +7,6 @@ import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.data.Storage
 import dev.ytlisten.extract.Http
-import dev.ytlisten.extract.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -37,52 +36,80 @@ object Thumbnails {
     private val cacheLocks = TrackDownloadLock()
 
     /** Returns the primary thumbnail, or null if no candidate could be cached. */
-    suspend fun cache(storage: Storage, videoId: String, fallbackUrl: String?): File? = withContext(Dispatchers.IO) {
-        val out = storage.thumbFile(videoId)
-        val sq = storage.squareThumbFile(videoId)
-        cacheLocks.withTrack(out.absolutePath) {
-            if (out.hasThumbnail() && sq.hasThumbnail()) return@withTrack out
-            val youtubeUrls = if (SoundCloudId.isTrack(videoId) || NavidromeId.isSong(videoId)) emptyList() else listOf(
-                "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
-                "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
-                "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-            )
-            val source = out.resolveSibling("${out.name}.source.tmp")
-            for (url in (youtubeUrls + listOfNotNull(fallbackUrl)).distinct()) {
-                try {
-                    source.parentFile?.mkdirs()
-                    if (!fetch(url, source)) continue
-                    // YouTube serves tiny grey placeholders for unavailable thumbnails.
-                    if (url in youtubeUrls && source.length() <= 2_000) continue
-                    if (process(source, out, sq)) return@withTrack out
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Log.d(TAG, "Thumbnail for $videoId failed: ${e.javaClass.simpleName}")
-                } finally {
-                    source.delete()
-                }
+    suspend fun cache(storage: Storage, videoId: String, fallbackUrl: String?): File? =
+        cache(storage, videoId, fallbackUrl, session = null)
+
+    internal suspend fun cache(
+        storage: Storage,
+        videoId: String,
+        fallbackUrl: String?,
+        session: ServerDownloadSession?,
+    ): File? = cache(storage.thumbFile(videoId), storage.squareThumbFile(videoId), videoId, fallbackUrl, session)
+
+    internal suspend fun cache(
+        out: File,
+        sq: File,
+        videoId: String,
+        fallbackUrl: String?,
+        session: ServerDownloadSession?,
+    ): File? = withContext(Dispatchers.IO) {
+        val cache = suspend { cacheWithLock(out, sq, videoId, fallbackUrl, session) }
+        // Watch the sign-in before waiting for the per-thumbnail lock.
+        if (session != null) session.whileCurrent(block = cache) else cache()
+    }
+
+    private suspend fun cacheWithLock(
+        out: File,
+        sq: File,
+        videoId: String,
+        fallbackUrl: String?,
+        session: ServerDownloadSession?,
+    ): File? = cacheLocks.withTrack(out.absolutePath) {
+        session?.checkCurrent()
+        if (out.hasThumbnail() && sq.hasThumbnail()) return@withTrack out
+        val youtubeUrls = if (SoundCloudId.isTrack(videoId) || NavidromeId.isSong(videoId)) emptyList() else listOf(
+            "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
+            "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
+            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+        )
+        val source = out.resolveSibling("${out.name}.source.tmp")
+        for (url in (youtubeUrls + listOfNotNull(fallbackUrl)).distinct()) {
+            try {
+                source.parentFile?.mkdirs()
+                session?.checkCurrent()
+                if (!fetch(url, source)) continue
+                // YouTube serves tiny grey placeholders for unavailable thumbnails.
+                if (url in youtubeUrls && source.length() <= 2_000) continue
+                if (process(source, out, sq, session)) return@withTrack out
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                session?.checkCurrent()
+                Log.d(TAG, "Thumbnail for $videoId failed: ${e.javaClass.simpleName}")
+            } finally {
+                source.delete()
             }
-            null
         }
+        null
     }
 
     private suspend fun fetch(url: String, source: File): Boolean {
         val request = Request.Builder().url(url).header("User-Agent", Http.BROWSER_UA).build()
-        return Http.client.newCall(request).await().use { response ->
-            if (!response.isSuccessful) return false
-            val body = response.body ?: return false
+        return Http.client.newCall(request).useDownloadResponse { response ->
+            if (!response.isSuccessful) return@useDownloadResponse false
+            val body = response.body ?: return@useDownloadResponse false
             source.outputStream().use { output ->
                 copyThumbnailBody(body.byteStream(), output, body.contentLength())
             }
         }
     }
 
-    private suspend fun process(source: File, out: File, sq: File): Boolean {
+    private suspend fun process(source: File, out: File, sq: File, session: ServerDownloadSession?): Boolean {
         val stagedWide = out.resolveSibling("${out.name}.wide.tmp")
         val stagedSquare = out.resolveSibling("${out.name}.square.tmp")
         val context = currentCoroutineContext()
         context.ensureActive()
+        session?.checkCurrent()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(source.path, bounds)
         val sample = thumbnailSampleSize(bounds.outWidth, bounds.outHeight) ?: return false
@@ -107,6 +134,7 @@ object Thumbnails {
             val side = minOf(src.width, cropH)
             writeCrop(src, (src.width - side) / 2, cropTop + (cropH - side) / 2, side, side, stagedSquare)
             context.ensureActive()
+            session?.checkCurrent()
             publishThumbnailPair(stagedWide, out, stagedSquare, sq)
             return true
         } finally {
