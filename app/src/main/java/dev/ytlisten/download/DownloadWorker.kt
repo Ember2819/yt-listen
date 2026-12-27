@@ -215,7 +215,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 true
             }
             if (saved) {
-                storage.audioDir.listFiles { f -> f.name.startsWith("$id.") && f != dest }?.forEach { it.delete() }
+                storage.removeAudioFiles(id, keep = dest)
             } else {
                 file.delete()
             }

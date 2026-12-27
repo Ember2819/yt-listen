@@ -100,23 +100,36 @@ class Storage internal constructor(filesDir: File) {
 
     /** Deletes the audio (any extension), partial download and thumbnails of [id]. Call off the main thread. */
     fun deleteAll(id: String) {
-        audioDir.listFiles { f -> f.name.startsWith("$id.") }?.forEach { it.delete() }
-        deletePartial(id)
-        chaptersFile(id).delete()
+        deleteAudio(id)
         thumbFile(id).delete()
         squareThumbFile(id).delete()
     }
 
     /** Audio + partial files only; thumbnails stay so the library still looks right. */
     fun deleteAudio(id: String) {
-        audioDir.listFiles { f -> f.name.startsWith("$id.") }?.forEach { it.delete() }
-        deletePartial(id)
+        removeAudioFiles(id)
         chaptersFile(id).delete()
+    }
+
+    /** One directory scan covers old formats, range metadata and yt-dlp temporary files. */
+    internal fun removeAudioFiles(id: String, keep: File? = null) {
+        val prefix = "$id."
+        val names = audioDir.list()
+        if (names == null) {
+            // Directly address the known partials if the directory can't be enumerated.
+            partFile(id).takeUnless { it == keep }?.delete()
+            partMetaFile(id).takeUnless { it == keep }?.delete()
+            return
+        }
+        for (name in names) {
+            if (name.startsWith(prefix) && name != keep?.name) File(audioDir, name).delete()
+        }
     }
 
     fun deletePartial(id: String) {
         partFile(id).delete()
         partMetaFile(id).delete()
-        audioDir.listFiles { f -> f.name.startsWith("$id.ytdlp") }?.forEach { it.delete() }
+        val prefix = "$id.ytdlp"
+        audioDir.list()?.forEach { name -> if (name.startsWith(prefix)) File(audioDir, name).delete() }
     }
 }
