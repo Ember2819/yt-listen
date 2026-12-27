@@ -312,9 +312,9 @@ class PlaybackService : MediaLibraryService() {
         return StoredQueue(ids, streams, occurrences).also { storedQueue = it }
     }
 
-    private fun snapshot(): PlaybackSnapshot {
+    private fun snapshot(ended: Boolean): PlaybackSnapshot {
         val queue = queueForSave()
-        val start = QueueStart.forSave(exo.currentMediaItemIndex, exo.currentPosition, exo.playbackState == Player.STATE_ENDED)
+        val start = QueueStart.forSave(exo.currentMediaItemIndex, exo.currentPosition, ended)
         return PlaybackSnapshot(
             queueIds = queue.ids,
             streams = queue.streams,
@@ -331,16 +331,17 @@ class PlaybackService : MediaLibraryService() {
     private fun saveState(allowEmpty: Boolean = false) {
         if (!::exo.isInitialized || restoring?.isActive == true) return
         if (!allowEmpty && exo.mediaItemCount == 0) return
-        val snap = snapshot()
+        val ended = exo.playbackState == Player.STATE_ENDED
+        val snap = snapshot(ended)
         val occurrences = queueForSave().occurrences
-        val id = exo.currentMediaItem?.mediaId
+        val current = exo.currentMediaItem
+        val id = current?.mediaId
         val pos = exo.currentPosition
         val dur = exo.duration
-        val settled = !bookmarks.isResuming
         // The queued write only needs captured playback data and the process-wide engine.
         val appEngine = engine
-        appEngine.playbackSaves.enqueue {
-            appEngine.playbackState.save(snap, occurrences)
+        bookmarks.enqueueQueueSave(current?.bookmarkItem()?.takeUnless { ended }, snap.positionMs) { position, settled ->
+            appEngine.playbackState.save(snap.copy(positionMs = position), occurrences)
             if (settled && id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
                 appEngine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
             }
@@ -500,7 +501,7 @@ class PlaybackService : MediaLibraryService() {
             if (exo.isPlaying) startListening()
             // Playlist starts and service restore already provide their own starting position.
             bookmarks.onTransition(mediaItem?.bookmarkItem(), reason, exo.playerError != null) { item, resume ->
-                if (exo.currentMediaItem?.bookmarkItem() == item && exo.currentPosition < 5_000) exo.seekTo(resume)
+                if (exo.currentMediaItem?.bookmarkItem() == item && exo.currentPosition < BOOKMARK_SEEK_WINDOW_MS) exo.seekTo(resume)
             }
             if (mediaItem == null) {
                 favoriteJob?.cancel()
@@ -669,11 +670,6 @@ class PlaybackService : MediaLibraryService() {
     private fun updateWakeMode(item: MediaItem) {
         val downloaded = item.mediaMetadata.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true
         exo.setWakeMode(if (downloaded) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
-    }
-
-    private fun resumePositionFor(e: TrackEntity): Long {
-        val durMs = e.durationSec * 1000
-        return if (durMs > LONG_TRACK_MS && e.lastPositionMs in 5_000 until (durMs - 15_000)) e.lastPositionMs else 0
     }
 
     private fun MediaItem.bookmarkItem() = PlaybackBookmarks.Item(mediaId, queueOccurrence)
@@ -961,12 +957,18 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         private const val TAG = "PlaybackService"
-        private const val LONG_TRACK_MS = 10 * 60_000L
         private const val MAX_ERROR_RETRIES = 2
         private const val RECOVERED_MS = 30_000L
         private const val FADE_MS = 8_000L
         private const val NORMALIZE_GAIN_MB = 600
     }
+}
+
+private const val LONG_TRACK_MS = 10 * 60_000L
+
+private fun resumePositionFor(e: TrackEntity): Long {
+    val durMs = e.durationSec * 1000
+    return if (durMs > LONG_TRACK_MS && e.lastPositionMs in BOOKMARK_SEEK_WINDOW_MS until (durMs - 15_000)) e.lastPositionMs else 0
 }
 
 private fun RepeatMode.toPlayer() = when (this) {

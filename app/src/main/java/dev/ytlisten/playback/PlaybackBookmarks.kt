@@ -1,10 +1,13 @@
 package dev.ytlisten.playback
 
 import androidx.media3.common.Player
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+
+internal const val BOOKMARK_SEEK_WINDOW_MS = 5_000L
 
 /** Per-player bookmark and seek state. Called on the player thread. */
 internal class PlaybackBookmarks(
@@ -21,6 +24,28 @@ internal class PlaybackBookmarks(
     private var seekToAnotherItem = false
 
     val isResuming: Boolean get() = resumeLookup?.isActive == true
+
+    fun enqueueQueueSave(
+        item: Item?,
+        positionMs: Long,
+        save: suspend (positionMs: Long, bookmarkSettled: Boolean) -> Unit,
+    ) {
+        val settled = !isResuming
+        val pendingId = item?.takeIf { !settled && it == resumeItem && positionMs < BOOKMARK_SEEK_WINDOW_MS }?.id
+        val read = readPosition
+        saves.enqueue {
+            // The service may be destroyed before it can apply the seek. Resolve the saved position in
+            // write order, independently of the player lookup, and leave the library bookmark intact.
+            val bookmark = if (pendingId == null) 0L else try {
+                read(pendingId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                0L
+            }
+            save(bookmark.takeIf { it > 0 } ?: positionMs, settled)
+        }
+    }
 
     suspend fun resumePosition(id: String): Long = readAfterSave(id, saves.lastSave)
 

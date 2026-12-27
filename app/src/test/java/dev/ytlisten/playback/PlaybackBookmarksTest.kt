@@ -77,6 +77,38 @@ class PlaybackBookmarksTest {
         releaseLaterSave.complete(Unit)
     }
 
+    @Test fun restartWhileLookingUpADuplicateRestoresItsBookmarkAfterAQueueEdit() = runTest {
+        val queue = listOf(a.id, b.id, duplicateA.id)
+        var savedStart = QueueStart(0, 0)
+        var bookmark = 0L
+        val releaseEarlierSave = CompletableDeferred<Unit>()
+        val playerScope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
+        val saves = PlaybackSaveSequence(this)
+        val bookmarks = PlaybackBookmarks(playerScope, saves, { bookmark }, { _, _ -> })
+        saves.enqueue {
+            releaseEarlierSave.await()
+            bookmark = 420_000L
+        }
+
+        bookmarks.onDiscontinuity(Player.DISCONTINUITY_REASON_SEEK, a.id, windowChanged = true)
+        bookmarks.onTransition(duplicateA, Player.MEDIA_ITEM_TRANSITION_REASON_SEEK, hasPlaybackError = false) { _, _ ->
+            error("The old player was destroyed before the bookmark was available")
+        }
+        bookmarks.onPlaylistChanged(duplicateA)
+        assertTrue(bookmarks.isResuming)
+        bookmarks.enqueueQueueSave(duplicateA, positionMs = 0) { position, settled ->
+            savedStart = QueueStart(2, position)
+            if (settled) bookmark = position
+        }
+        playerScope.cancel()
+        releaseEarlierSave.complete(Unit)
+        saves.lastSave?.join()
+
+        val restoredStart = QueueStart.after(queue, savedStart.index, savedStart.positionMs, setOf(a.id))
+        assertEquals(QueueStart(1, 420_000L), restoredStart)
+        assertEquals(420_000L, bookmark)
+    }
+
     @Test fun cancellingStartupRestoreLetsInteractivePlaybackSaveAfterThePreviousService() = runTest {
         var queue = listOf("on disk")
         var restored = false
@@ -152,6 +184,7 @@ class PlaybackBookmarksTest {
             val lookupStarted = CompletableDeferred<Unit>()
             val releaseLookup = CompletableDeferred<Unit>()
             val seeks = mutableListOf<Long>()
+            val savedPositions = mutableListOf<Long>()
             val bookmarks = PlaybackBookmarks(this, PlaybackSaveSequence(this), {
                 lookupStarted.complete(Unit)
                 withContext(NonCancellable) { releaseLookup.await() }
@@ -173,10 +206,12 @@ class PlaybackBookmarksTest {
                 }
             }
             bookmarks.finishEventBatch()
+            bookmarks.enqueueQueueSave(duplicateA, positionMs = 0) { position, _ -> savedPositions += position }
             releaseLookup.complete(Unit)
             runCurrent()
             assertFalse(bookmarks.isResuming)
             assertTrue(seeks.isEmpty())
+            assertEquals(listOf(0L), savedPositions)
         }
     }
 
