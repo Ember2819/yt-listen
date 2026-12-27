@@ -546,9 +546,10 @@ class PlaybackService : MediaLibraryService() {
         val title = meta?.title?.toString().orEmpty()
         val channel = meta?.artist?.toString().orEmpty()
         val day = LocalDate.now().toEpochDay()
+        val playSequence = engine.library.captureListeningPlay()
         engine.scope.launch {
             engine.library.markPlayed(id)
-            runCatching { engine.library.recordPlay(id, title, channel, day) }
+            runCatching { engine.library.recordPlay(id, title, channel, day, playSequence) }
                 .onFailure { Log.w(TAG, "Couldn't record a play", it) }
             // Songs from the listener's server count there too.
             engine.navidromeBackend.scrobble(id)
@@ -575,14 +576,14 @@ class PlaybackService : MediaLibraryService() {
     private fun flushListening() {
         val id = listenId ?: return
         val now = SystemClock.elapsedRealtime()
-        val ms = now - listenSince
+        val since = listenSince
         listenSince = now
-        if (ms <= 0) return
+        if (now <= since) return
         val title = listenTitle
         val channel = listenChannel
         val end = ZonedDateTime.now()
         engine.scope.launch {
-            runCatching { engine.library.recordListening(id, title, channel, ms, end) }
+            runCatching { engine.library.recordListening(id, title, channel, since, now, end) }
                 .onFailure { Log.w(TAG, "Couldn't record listening time", it) }
         }
     }

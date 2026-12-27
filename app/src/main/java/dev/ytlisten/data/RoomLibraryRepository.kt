@@ -1,5 +1,6 @@
 package dev.ytlisten.data
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.room.withTransaction
 import dev.ytlisten.core.ChannelItem
@@ -54,6 +55,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     private val channels get() = db.channels()
     private val playlists get() = db.playlists()
     private val downloadEdits = Mutex()
+    private val listeningRecording = ListeningStatsRecording(SystemClock::elapsedRealtime)
 
     override fun tracks(sort: SortOrder): Flow<List<Track>> {
         val src = when (sort) {
@@ -367,11 +369,17 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     suspend fun markPlayed(id: String) = tracks.markPlayed(id, System.currentTimeMillis())
 
     /** A play is counted once when it starts. Time is flushed separately, sometimes across midnight. */
-    suspend fun recordPlay(id: String, title: String, channelName: String, day: Long) =
-        db.listening().record(day, id, title, channelName, ms = 0, plays = 1)
+    internal fun captureListeningPlay(): Long = listeningRecording.capturePlay()
 
-    suspend fun recordListening(id: String, title: String, channelName: String, ms: Long, end: ZonedDateTime) {
-        for ((day, elapsed) in listeningByDay(end, ms)) {
+    suspend fun recordPlay(id: String, title: String, channelName: String, day: Long, sequence: Long) =
+        listeningRecording.recordPlay(sequence) {
+            db.listening().record(day, id, title, channelName, ms = 0, plays = 1)
+        }
+
+    suspend fun recordListening(
+        id: String, title: String, channelName: String, startElapsed: Long, endElapsed: Long, wallEnd: ZonedDateTime,
+    ) = listeningRecording.recordListening(startElapsed, endElapsed) { ms ->
+        for ((day, elapsed) in listeningByDay(wallEnd, ms)) {
             db.listening().record(day, id, title, channelName, elapsed, plays = 0)
         }
     }
@@ -385,7 +393,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         )
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
-    override suspend fun clearListeningStats() = db.listening().clear()
+    override suspend fun clearListeningStats() = listeningRecording.clear { db.listening().clear() }
 
     // ---- backup ----
 
