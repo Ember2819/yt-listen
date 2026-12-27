@@ -47,11 +47,6 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val dao get() = engine.db.tracks()
     private val videoId: String? = params.inputData.getString(KEY_VIDEO_ID)
     private val notificationId = nextNotificationId.getAndIncrement()
-    private var serverSession: ServerDownloadSession? = null
-
-    private fun checkServerSession() {
-        serverSession?.checkCurrent()
-    }
 
     override suspend fun doWork(): Result {
         val id = videoId ?: return Result.failure()
@@ -103,8 +98,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val failures = ArrayList<Pair<String, Throwable>>()
         var progressTitle = track.title
 
-        val session = if (NavidromeId.isSong(id)) ServerDownloadSession(engine.navidromeStore.sessionIds) else null
-        serverSession = session
+        val session = if (NavidromeId.isSong(id)) ServerDownloadSession(engine.navidromeStore.sessions) else null
         val legacyOrigin = if (session != null) {
             val account = engine.navidromeStore.forSong(id)
             session.checkCurrent()
@@ -124,12 +118,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 failures += e.failures
                 return finishWithFallback(track, settings.enableYtDlpFallback, failures)
             }
-            checkServerSession()
+            session?.checkCurrent()
             if (session != null && thumbJob == null) thumbJob = engine.scope.launchThumb(id, stream.thumbnailUrl, session)
             dao.backfill(id, stream.title, stream.channelName, stream.channelId, stream.durationSec)
             stream.title?.let { progressTitle = it }
             try {
-                downloadStream(id, progressTitle, stream, legacyOrigin)
+                downloadStream(id, progressTitle, stream, legacyOrigin, session)
                 thumbJob?.join()
                 return
             } catch (e: StreamRejectedException) {
@@ -175,7 +169,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private suspend fun downloadStream(id: String, title: String, stream: ResolvedStream, legacyOrigin: String?) {
+    private suspend fun downloadStream(
+        id: String,
+        title: String,
+        stream: ResolvedStream,
+        legacyOrigin: String?,
+        session: ServerDownloadSession?,
+    ) {
         val storage = engine.storage
         val part = storage.partFile(id)
         val meta = storage.partMetaFile(id)
@@ -183,7 +183,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var lastDb = 0L
         var lastNotif = 0L
         val onProgress: suspend (Float) -> Unit = { p ->
-            checkServerSession()
+            session?.checkCurrent()
             val now = System.currentTimeMillis()
             if (now - lastDb >= PROGRESS_INTERVAL_MS) {
                 lastDb = now
@@ -195,26 +195,34 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         val size = if (stream.isHls) HlsDownloader().download(stream, part, meta, onProgress)
-        else ChunkedDownloader().download(stream, part, meta, legacyOrigin, serverSession, onProgress)
+        else ChunkedDownloader().download(stream, part, meta, legacyOrigin, session, onProgress)
         if (size <= 0) throw IOException("Downloaded file is empty")
-        if (!finishDownload(id, part, stream.ext, stream.source, stream.mimeType)) return
+        if (!finishDownload(id, part, stream.ext, stream.source, stream.mimeType, session)) return
         if (stream.chapters.isNotEmpty()) engine.chapters.save(id, stream.chapters)
     }
 
     /** Serialize the final rename with pause, removal and clear. Both downloaders write in the destination directory. */
-    private suspend fun finishDownload(id: String, file: File, ext: String, source: String, mime: String): Boolean {
+    private suspend fun finishDownload(
+        id: String,
+        file: File,
+        ext: String,
+        source: String,
+        mime: String,
+        session: ServerDownloadSession? = null,
+    ): Boolean {
         val storage = engine.storage
         val dest = storage.audioFile(id, ext)
         return withContext(Dispatchers.IO + NonCancellable) {
-            val saved = engine.db.withTransaction {
-                checkServerSession()
-                val size = file.length()
-                if (dao.markDone(id, dest.absolutePath, size, source, mime) == 0) return@withTransaction false
-                checkServerSession()
-                // A failed move rolls back the state change. No observer sees DONE before the file exists.
-                if (size == 0L || !file.renameTo(dest)) throw IOException("Couldn't move finished download into place")
-                true
+            val commit = suspend {
+                engine.db.withTransaction {
+                    val size = file.length()
+                    if (dao.markDone(id, dest.absolutePath, size, source, mime) == 0) return@withTransaction false
+                    // A failed move rolls back the state change. No observer sees DONE before the file exists.
+                    if (size == 0L || !file.renameTo(dest)) throw IOException("Couldn't move finished download into place")
+                    true
+                }
             }
+            val saved = if (session == null) commit() else session.commitIfCurrent(commit)
             if (saved) {
                 storage.removeAudioFiles(id, keep = dest)
             } else {

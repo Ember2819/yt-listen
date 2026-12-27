@@ -1,10 +1,11 @@
 package dev.ytlisten.download
 
 import dev.ytlisten.data.Storage
+import dev.ytlisten.extract.ServerSessions
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -36,7 +37,7 @@ class ThumbnailsTest {
     @Test fun currentSessionReusesACachedCoverPair() = runTest {
         wide.writeText("cached wide")
         square.writeText("cached square")
-        val session = ServerDownloadSession(MutableStateFlow(1L))
+        val session = ServerDownloadSession(ServerSessions())
 
         assertEquals(wide, cacheCover(url = null, session = session))
         assertEquals("cached wide", wide.readText())
@@ -45,15 +46,15 @@ class ThumbnailsTest {
 
     @Test fun accountChangeStopsReadingAStalledCoverBody() = runBlocking {
         LocalDownloadServer().use { server ->
-            val revisions = MutableStateFlow(1L)
-            val session = ServerDownloadSession(revisions)
+            val sessions = ServerSessions()
+            val session = ServerDownloadSession(sessions)
             val release = CountDownLatch(1)
             val url = server.stallCover(release)
             val result = async { runCatching { cacheCover(url, session) } }
             try {
                 withTimeout(5_000) {
                     while (source.length() == 0L) delay(10)
-                    revisions.value++
+                    sessions.change {}
                     assertAccountChanged(result.await())
                     assertFalse(source.exists())
                     assertFalse(wide.exists())
@@ -68,17 +69,20 @@ class ThumbnailsTest {
 
     @Test fun accountChangeStopsAQueuedCoverBeforeTheLockIsReleased() = runBlocking {
         LocalDownloadServer().use { server ->
-            val revisions = MutableStateFlow(1L)
-            val session = ServerDownloadSession(revisions)
+            val sessions = ServerSessions()
+            val session = ServerDownloadSession(sessions)
             val release = CountDownLatch(1)
             val url = server.stallCover(release)
             val holder = launch { cacheCover(url, session = null) }
             try {
                 withTimeout(5_000) {
                     while (source.length() == 0L) delay(10)
-                    val queued = async { runCatching { cacheCover(url, session) } }
-                    revisions.subscriptionCount.first { it > 0 }
-                    revisions.value++
+                    // Enter cacheCover on its IO dispatcher and suspend on the held thumbnail lock.
+                    val queued = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                        runCatching { cacheCover(url, session) }
+                    }
+                    assertTrue(queued.isActive)
+                    sessions.change {}
                     assertAccountChanged(queued.await())
                     assertTrue(holder.isActive)
                 }

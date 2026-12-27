@@ -1,12 +1,12 @@
 package dev.ytlisten.download
 
 import dev.ytlisten.extract.ResolvedStream
+import dev.ytlisten.extract.ServerSessions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
@@ -326,8 +326,8 @@ class ChunkedDownloaderTest {
     @Test fun pausingAStalledBodyReleasesTheTrackAndSlotForRetry() = runBlocking {
         val complete = prefix + byteArrayOf(5)
         val stream = stream(complete.size.toLong())
-        val revisions = MutableStateFlow(1L)
-        val session = ServerDownloadSession(revisions)
+        val sessions = ServerSessions()
+        val session = ServerDownloadSession(sessions)
         val release = CountDownLatch(1)
         server.serveWithStalledBody("/a?u=test-user&t=test-token", prefix, release) { lines ->
             ranges += lines.first { it.startsWith("Range:", true) }.substringAfter("bytes=")
@@ -352,7 +352,7 @@ class ChunkedDownloaderTest {
         } finally {
             release.countDown()
         }
-        assertEquals(1L, revisions.value)
+        assertEquals(0L, sessions.ids.value)
         assertEquals(complete.size.toLong(), withTimeout(5_000) { download() })
         assertEquals(listOf("4-4"), ranges)
         assertArrayEquals(complete, part.readBytes())
@@ -367,7 +367,7 @@ class ChunkedDownloaderTest {
     }
 
     private fun assertSignOutCancelsStalledRequest(sendBody: Boolean) = runBlocking {
-        val revisions = MutableStateFlow(1L)
+        val sessions = ServerSessions()
         val requested = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
         server.serveRaw { _, output ->
@@ -381,7 +381,7 @@ class ChunkedDownloaderTest {
         }
         val result = async {
             runCatching {
-                ChunkedDownloader().download(stream(-1), part, meta, serverSession = ServerDownloadSession(revisions)) {
+                ChunkedDownloader().download(stream(-1), part, meta, serverSession = ServerDownloadSession(sessions)) {
                     error("Unexpected progress before EOF")
                 }
             }
@@ -392,7 +392,7 @@ class ChunkedDownloaderTest {
                 if (sendBody) {
                     while (part.length() < prefix.size) delay(10)
                 }
-                revisions.value++
+                sessions.change {}
                 val failure = result.await().exceptionOrNull()
                 assertTrue(failure is IllegalStateException)
                 assertEquals("Server account changed. Reconnect and retry.", failure?.message)
