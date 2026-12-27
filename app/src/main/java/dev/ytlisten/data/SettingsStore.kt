@@ -41,10 +41,10 @@ private val Context.playbackStore: DataStore<Preferences> by preferencesDataStor
  * Reads a key without trusting its stored type: a value written by another app version under the same
  * name but a different type reads as missing instead of throwing ClassCastException.
  */
-internal fun <T> Preferences.safe(key: Preferences.Key<T>): T? = try {
-    this[key]
-} catch (_: ClassCastException) {
-    null
+internal inline fun <reified T> Preferences.safe(key: Preferences.Key<T>): T? {
+    // Preferences keys compare by name. Check the runtime type before the caller tries to unbox a value.
+    val stored: Any? = this[key]
+    return stored as? T
 }
 
 internal fun readWallpaperBlur(amount: Float?, previous: String?): Float =
@@ -111,7 +111,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             updateRepo = p.safe(K.updateRepo)?.takeIf { it.isNotBlank() },
             autoCheckUpdates = p.safe(K.autoCheckUpdates) ?: d.autoCheckUpdates,
             includePrereleases = p.safe(K.includePrereleases) ?: d.includePrereleases,
-            pinnedPlaylistIds = readPinnedPlaylistIds(p.asMap()[K.playlistPins] as? String),
+            pinnedPlaylistIds = readPinnedPlaylistIds(p.safe(K.playlistPins)),
         )
     }
 
@@ -180,10 +180,10 @@ class PlaybackStateStore(context: Context) {
         PlaybackSnapshot(
             queueIds = ids,
             index = (p.safe(K.index) ?: 0).coerceIn(0, (ids.size - 1).coerceAtLeast(0)),
-            positionMs = p.safe(K.position) ?: 0,
+            positionMs = p.safe(K.position)?.coerceAtLeast(0) ?: 0,
             shuffle = p.safe(K.shuffle) ?: false,
             repeat = p.safe(K.repeat)?.let { runCatching { RepeatMode.valueOf(it) }.getOrNull() } ?: RepeatMode.OFF,
-            speed = p.safe(K.speed) ?: 1f,
+            speed = p.safe(K.speed)?.takeIf { it.isFinite() }?.coerceIn(0.25f, 3f) ?: 1f,
             originalOrder = p.safe(K.originalOrder)?.split(',')?.filter { it.isNotBlank() },
         )
     } catch (_: IOException) {
