@@ -38,7 +38,6 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.ytlisten.ListenActivity
-import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.PlaybackSnapshot
@@ -208,16 +207,26 @@ class PlaybackService : MediaLibraryService() {
         trackResolver.invalidate(id, rejected = false)
     }
 
+    private fun discardStaleServerBuffers() {
+        val current = exo.currentMediaItem
+        if (current != null && trackResolver.hasStaleServerBuffer(current.serverSourceKey)) {
+            closeRemoteSource(current.mediaId)
+            return
+        }
+        val currentIndex = exo.currentMediaItemIndex
+        for (index in 0 until exo.mediaItemCount) {
+            if (index == currentIndex) continue
+            val item = exo.getMediaItemAt(index)
+            if (trackResolver.hasStaleServerBuffer(item.serverSourceKey)) {
+                // Recreate this occurrence's source in place, keeping the playing source and its position.
+                exo.replaceMediaItem(index, item.withFreshServerSource())
+            }
+        }
+    }
+
     private fun observeSettings() {
         scope.launch {
-            engine.navidromeStore.account.collect {
-                val id = exo.currentMediaItem?.mediaId ?: return@collect
-                if (!NavidromeId.isSong(id) || trackResolver.isLocal(id) != false) return@collect
-                val account = engine.navidromeStore.forSong(id)
-                if (account?.acceptsSong(id) != true && exo.currentMediaItem?.mediaId == id && trackResolver.isLocal(id) == false) {
-                    closeRemoteSource(id)
-                }
-            }
+            engine.navidromeStore.sessionIds.collect { discardStaleServerBuffers() }
         }
         scope.launch {
             engine.settings.settings.map { it.skipSilence to it.normalizeVolume }.distinctUntilChanged().collect { (skip, norm) ->
@@ -459,7 +468,7 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            if (mediaItem != null && trackResolver.hasStaleServerPin(mediaItem.mediaId)) {
+            if (mediaItem != null && trackResolver.hasStaleServerBuffer(mediaItem.serverSourceKey)) {
                 closeRemoteSource(mediaItem.mediaId)
             }
             // Skipping or replacing the armed occurrence must not put a later track to sleep.
@@ -530,9 +539,14 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            val id = exo.currentMediaItem?.mediaId
+            val item = exo.currentMediaItem
+            val id = item?.mediaId
             Log.w(TAG, "Playback error on $id: ${error.errorCodeName}", error)
             if (id == null) return
+            if (trackResolver.hasStaleServerBuffer(item.serverSourceKey)) {
+                closeRemoteSource(id)
+                return
+            }
             forgiveErrors()
             val httpRejected = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
                 (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode in listOf(401, 403, 404, 410)

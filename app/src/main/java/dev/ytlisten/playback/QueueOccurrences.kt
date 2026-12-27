@@ -2,6 +2,7 @@ package dev.ytlisten.playback
 
 import android.os.Bundle
 import androidx.media3.common.MediaItem
+import dev.ytlisten.core.NavidromeId
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
@@ -10,6 +11,7 @@ private const val EXTRA_OCCURRENCE = "dev.ytlisten.QUEUE_OCCURRENCE"
 private const val EXTRA_STREAM = "dev.ytlisten.QUEUE_STREAM"
 private const val EXTRA_PLAY_NEXT = "dev.ytlisten.PLAY_NEXT"
 private val nextOccurrence = AtomicLong()
+private val nextServerSource = AtomicLong()
 
 /** The last token issued in this process. Later additions of the same track get a fresh token. */
 internal fun latestQueueOccurrence(): Long = nextOccurrence.get()
@@ -48,8 +50,19 @@ internal fun MediaItem.asNewOccurrence(stream: Boolean = false, occurrence: Long
     val extras = mediaMetadata.extras?.let(::Bundle) ?: Bundle()
     extras.putLong(EXTRA_OCCURRENCE, occurrence)
     extras.putBoolean(EXTRA_STREAM, stream)
-    return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
+    return buildUpon()
+        .setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build())
+        .apply { if (NavidromeId.isSong(mediaId)) setCustomCacheKey(newServerSourceKey()) }
+        .build()
 }
+
+internal val MediaItem.serverSourceKey: String?
+    get() = localConfiguration?.customCacheKey?.takeIf { NavidromeId.isSong(mediaId) }
+
+// Media3 forwards this key to each load and creates a fresh progressive source when the key changes.
+private fun newServerSourceKey(): String = "navidrome:${nextServerSource.incrementAndGet()}"
+
+internal fun MediaItem.withFreshServerSource(): MediaItem = buildUpon().setCustomCacheKey(newServerSourceKey()).build()
 
 /**
  * Session extras and timeline updates arrive separately. Compare the occurrences visible at the

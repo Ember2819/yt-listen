@@ -28,10 +28,18 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
 
     private val pinned = ConcurrentHashMap<String, Pinned>()
     private val excluded = ConcurrentHashMap<String, MutableSet<String>>()
+    internal val serverBuffers = ServerBufferSessions()
 
     override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
         val id = MediaItems.idFromUri(dataSpec.uri) ?: return dataSpec
+        val buffer = serverBuffers[dataSpec.key]
         val p = pin(id)
+        val sessionId = p.sessionId
+        if (sessionId != null &&
+            buffer?.canLoad(sessionId) { engine.navidromeStore.sessionId } != true
+        ) {
+            throw IOException("The server account changed during playback")
+        }
         var spec = dataSpec.withUri(p.uri)
         if (p.headers.isNotEmpty()) spec = spec.withAdditionalHeaders(p.headers)
         return spec
@@ -67,11 +75,8 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
         throw IOException(e.message ?: "Couldn't resolve audio stream", e)
     }
 
-    fun isLocal(id: String): Boolean? = pinned[id]?.local
-
-    /** A remote source may have buffered the next track before a server switch. */
-    fun hasStaleServerPin(id: String): Boolean =
-        pinned[id]?.sessionId?.let { it != engine.navidromeStore.sessionId } == true
+    fun hasStaleServerBuffer(sourceKey: String?): Boolean =
+        serverBuffers[sourceKey]?.isStale(engine.navidromeStore.sessionId) == true
 
     /** Forget the resolution for [id]; if [rejected], also skip the backend that produced the failing URL. */
     fun invalidate(id: String, rejected: Boolean) {

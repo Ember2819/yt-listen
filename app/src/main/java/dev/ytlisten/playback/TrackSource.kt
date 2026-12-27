@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.source.CompositeMediaSource
 import androidx.media3.exoplayer.source.MediaPeriod
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.TimelineWithUpdatedMediaItem
+import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import dev.ytlisten.core.SoundCloudId
@@ -33,6 +34,10 @@ class TrackSourceFactory(
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val id = mediaItem.localConfiguration?.uri?.let(MediaItems::idFromUri)
+        val serverSourceKey = mediaItem.serverSourceKey
+        if (serverSourceKey != null) {
+            return ServerTrackSource(files.createMediaSource(mediaItem), serverSourceKey, resolver.serverBuffers)
+        }
         return if (id != null && SoundCloudId.isTrack(id)) ResolvedTrackSource(id, mediaItem, files, hls, resolver, executor)
         else files.createMediaSource(mediaItem)
     }
@@ -47,6 +52,22 @@ class TrackSourceFactory(
     override fun setLoadErrorHandlingPolicy(policy: LoadErrorHandlingPolicy) = apply {
         files.setLoadErrorHandlingPolicy(policy)
         hls.setLoadErrorHandlingPolicy(policy)
+    }
+}
+
+/** The resolver's remote session marker lives as long as Media3 can still play bytes from this source. */
+@UnstableApi
+private class ServerTrackSource(
+    source: MediaSource,
+    private val sourceKey: String,
+    private val buffers: ServerBufferSessions,
+) : WrappingMediaSource(source) {
+    override fun createPeriod(id: MediaSource.MediaPeriodId, allocator: Allocator, startPositionUs: Long): MediaPeriod =
+        super.createPeriod(id, allocator, startPositionUs).also { buffers.createPeriod(sourceKey) }
+
+    override fun releasePeriod(mediaPeriod: MediaPeriod) {
+        super.releasePeriod(mediaPeriod)
+        buffers.releasePeriod(sourceKey)
     }
 }
 
