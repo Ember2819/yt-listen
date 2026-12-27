@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
-import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.data.Engine
 import kotlinx.coroutines.Dispatchers
@@ -48,9 +47,8 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
 
     private fun resolve(id: String, sessionId: Long?): Pinned = try {
         runBlocking(Dispatchers.IO) {
-            val e = engine.db.tracks().get(id)
-            val path = e?.localPath
-            if (e != null && e.downloadState == DownloadState.DONE.name && path != null && File(path).exists()) {
+            val path = engine.db.tracks().get(id)?.downloadedAudioPath()
+            if (path != null) {
                 Pinned(Uri.fromFile(File(path)), emptyMap(), true, Long.MAX_VALUE, null)
             } else {
                 val ex = excluded[id].orEmpty().toSet()

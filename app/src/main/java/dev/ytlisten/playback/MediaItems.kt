@@ -16,7 +16,6 @@ import dev.ytlisten.core.Track
 import dev.ytlisten.data.Storage
 import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.YouTubeLinks
-import java.io.File
 import java.io.FileNotFoundException
 
 /**
@@ -44,7 +43,7 @@ object MediaItems {
 
     /** Full item built in the service (call off the main thread: checks files). */
     fun fromEntity(context: Context, storage: Storage, e: TrackEntity): MediaItem {
-        val downloaded = e.downloadState == DownloadState.DONE.name && e.localPath != null && File(e.localPath).exists()
+        val downloaded = e.downloadedAudioPath() != null
         val artwork = when {
             storage.squareThumbFile(e.id).exists() -> ArtworkProvider.uriFor(context, e.id)
             else -> e.thumbnailUrl?.let(Uri::parse)
