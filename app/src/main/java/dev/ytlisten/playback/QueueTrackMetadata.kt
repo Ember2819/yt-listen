@@ -24,9 +24,12 @@ internal fun observeQueueLibrary(
     if (selection.ids.isEmpty()) {
         emptyFlow()
     } else {
-        tracksByIds(selection.ids).map { tracks -> QueueLibrarySnapshot(selection, tracks.associateBy { it.id }) }
+        // Dispose of the previous map when the selection is cancelled, including when the queue empties.
+        tracksByIds(selection.ids)
+            .map { tracks -> QueueLibrarySnapshot(selection, tracks.associateBy { it.id }) }
+            .distinctUntilChanged()
     }
-}.distinctUntilChanged()
+}
 
 /** Main-thread hints for the visible queue and a bounded tail of recently submitted tracks. */
 internal class QueueTrackHints(private val recentLimit: Int = 128) {

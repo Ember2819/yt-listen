@@ -46,7 +46,7 @@ private const val TRACK_ID_BIND_LIMIT = 999
 internal fun TrackDao.observeTrackSelection(ids: Set<String>): Flow<List<TrackEntity>> = when {
     ids.isEmpty() -> flowOf(emptyList())
     ids.size <= TRACK_ID_BIND_LIMIT -> observeByIds(ids.toList())
-    else -> byAdded().map { rows -> rows.filter { it.id in ids } }
+    else -> observeUnordered().map { rows -> rows.filter { it.id in ids } }
 }
 
 /** Split elapsed playback at local day boundaries. A local day can be shorter or longer than 24 hours. */

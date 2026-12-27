@@ -34,7 +34,7 @@ class RoomTrackSelectionTest {
         }
 
         assertEquals(listOf(last, first), dao.observeTrackSelection(requested).single())
-        assertEquals(listOf("byAdded"), queries)
+        assertEquals(listOf("observeUnordered"), queries)
     }
 
     private fun trackDao(query: (String, Array<out Any?>?) -> Any): TrackDao = Proxy.newProxyInstance(

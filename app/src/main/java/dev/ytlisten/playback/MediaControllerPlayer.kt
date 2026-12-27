@@ -162,7 +162,8 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     private fun updateLibrarySelection(ids: Set<String>) {
         if (queueSelection.value.ids == ids) return
-        librarySnapshot = null
+        // Existing entries keep their last published edits while the new set of IDs loads.
+        if (ids.isEmpty()) librarySnapshot = null
         queueSelection.value = QueueTrackSelection(ids)
         trackHints.retainQueue(ids)
     }
