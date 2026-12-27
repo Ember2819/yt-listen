@@ -111,7 +111,7 @@ class BassHitDetectorTest {
 
         assertEquals(0.0, field(detector, "envelope").getDouble(detector), 0.0)
         for (name in listOf("lowA", "lowB")) {
-            val filter = field(detector, name).get(detector)
+            val filter = checkNotNull(field(detector, name).get(detector))
             assertEquals(0.0, field(filter, "y1").getDouble(filter), 0.0)
             assertEquals(0.0, field(filter, "y2").getDouble(filter), 0.0)
         }

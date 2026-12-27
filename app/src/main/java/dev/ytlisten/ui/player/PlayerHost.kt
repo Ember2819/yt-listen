@@ -82,7 +82,9 @@ private data class ArtKey(val id: String, val url: String?)
 private fun rememberChapters(track: Track): List<Chapter> {
     val repository = LocalDeps.current.chapters
     return key(track.id) {
-        val chapters by remember(repository) { repository.chapters(track) }.collectAsStateWithLifecycle(emptyList())
+        // A restored item can reach the player before Room supplies its local audio and duration.
+        val source = remember(repository, track.localPath, track.durationSec) { repository.chapters(track) }
+        val chapters by source.collectAsStateWithLifecycle(emptyList())
         chapters
     }
 }
