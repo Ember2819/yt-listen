@@ -1,6 +1,7 @@
 package dev.ytlisten.update
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.util.Log
 import dev.ytlisten.BuildConfig
@@ -51,7 +52,7 @@ class GitHubUpdateManager(
     private val work = UpdateWork(scope, _state)
     private val installSession by lazy {
         val prefs = app.getSharedPreferences("update-installer", Context.MODE_PRIVATE)
-        ActiveInstallSession(
+        ActiveInstallSession<Intent>(
             read = { prefs.getInt("session", -1).takeUnless { it == -1 } },
             save = { id ->
                 val edit = prefs.edit()
@@ -308,6 +309,25 @@ class GitHubUpdateManager(
             installSession.clear()
         }
         sessionId?.let { UpdateInstaller.abandon(app, it) }
+    }
+
+    internal val confirmations get() = installSession.confirmations
+
+    internal fun deferConfirmation(sessionId: Int, request: Intent) {
+        synchronized(work) { installSession.defer(sessionId, request) }
+    }
+
+    internal fun showConfirmation(confirmation: ActiveInstallSession.Confirmation<Intent>, launch: (Intent) -> Unit) {
+        onInstallStatus(confirmation.sessionId, needsConfirmation = true) {
+            val request = installSession.take(confirmation) ?: return@onInstallStatus null
+            try {
+                launch(request)
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't open installer", e)
+                InstallOutcome.Failed("Couldn't open the installer. Try again.")
+            }
+        }
     }
 
     /** Process the active session's confirmation or terminal outcome alongside dismissal. */

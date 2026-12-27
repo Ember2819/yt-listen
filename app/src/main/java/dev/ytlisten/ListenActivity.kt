@@ -14,10 +14,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import dev.ytlisten.data.Engine
 import dev.ytlisten.playback.PlaybackSearch
 import dev.ytlisten.playback.PlaybackService
 import dev.ytlisten.ui.YtListenRoot
 import dev.ytlisten.update.UpdateNotifications
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 class ListenActivity : ComponentActivity() {
@@ -44,6 +50,16 @@ class ListenActivity : ComponentActivity() {
             handleMediaSearch(intent)
         }
         val container = (application as YtListenApp).container
+        val updates = Engine.get(this).updates
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                updates.confirmations.filterNotNull().collect { confirmation ->
+                    if (!isFinishing && !isDestroyed) {
+                        updates.showConfirmation(confirmation) { startActivity(it) }
+                    }
+                }
+            }
+        }
         setContent {
             YtListenRoot(
                 container,

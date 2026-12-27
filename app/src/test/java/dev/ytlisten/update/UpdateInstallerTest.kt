@@ -81,10 +81,48 @@ class UpdateInstallerTest {
         assertNull(record.sessionId)
     }
 
+    @Test fun confirmationWaitsForAResumedActivityAndCanOnlyBeOpenedOnce() {
+        val active = SessionRecord().restore()
+        active.commit(17, Job()) {}
+        active.defer(17, "install")
+        val first = requireNotNull(active.confirmations.value)
+        active.defer(18, "unrelated session")
+        assertEquals("install", active.take(first))
+        assertNull(active.take(first))
+        assertNull(active.confirmations.value)
+        assertEquals(InstallOutcome.Success, active.receive(17) { InstallOutcome.Success })
+    }
+
+    @Test fun dismissalOrTerminalResultWithdrawsAnyPendingConfirmation() {
+        val active = SessionRecord().restore()
+        active.commit(17, Job()) {}
+        active.defer(17, "dismissed")
+        val dismissed = requireNotNull(active.confirmations.value)
+        active.clear()
+        assertNull(active.confirmations.value)
+        active.commit(18, Job()) {}
+        active.defer(18, "aborted")
+        val aborted = requireNotNull(active.confirmations.value)
+        assertNull(active.take(dismissed))
+        assertEquals(InstallOutcome.Aborted, active.receive(18) { InstallOutcome.Aborted })
+        assertNull(active.take(aborted))
+        assertNull(active.confirmations.value)
+    }
+
+    @Test fun aStaleCollectorCannotStealANewerRequest() {
+        val active = SessionRecord().restore()
+        active.commit(17, Job()) {}
+        active.defer(17, "old")
+        val old = requireNotNull(active.confirmations.value)
+        active.defer(17, "new")
+        assertNull(active.take(old))
+        assertEquals("new", active.take(requireNotNull(active.confirmations.value)))
+    }
+
     private class SessionRecord {
         var sessionId: Int? = null
 
-        fun restore() = ActiveInstallSession(read = { sessionId }, save = {
+        fun restore() = ActiveInstallSession<String>(read = { sessionId }, save = {
             sessionId = it
             true
         })

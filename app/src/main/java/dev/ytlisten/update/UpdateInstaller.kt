@@ -13,6 +13,8 @@ import androidx.core.content.IntentCompat
 import dev.ytlisten.data.Engine
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
@@ -98,7 +100,12 @@ internal fun copyApk(input: InputStream, output: OutputStream, jobContext: Corou
 }
 
 /** Owned under the updater's work lock. Persist the session before asking Android to commit it. */
-internal class ActiveInstallSession(private val read: () -> Int?, private val save: (Int?) -> Boolean) {
+internal class ActiveInstallSession<T : Any>(private val read: () -> Int?, private val save: (Int?) -> Boolean) {
+    class Confirmation<T>(val sessionId: Int, val request: T)
+
+    private val pending = MutableStateFlow<Confirmation<T>?>(null)
+    val confirmations = pending.asStateFlow()
+
     fun commit(sessionId: Int, owner: CoroutineContext, commit: () -> Unit) {
         owner.ensureActive()
         try {
@@ -111,7 +118,21 @@ internal class ActiveInstallSession(private val read: () -> Int?, private val sa
         }
     }
 
-    fun clear(): Int? = read()?.also { save(null) }
+    fun clear(): Int? {
+        pending.value = null
+        return read()?.also { save(null) }
+    }
+
+    /** Android may send the request while Listen is in the background. Keep it until a visible activity resumes. */
+    fun defer(sessionId: Int, request: T) {
+        if (sessionId == read()) pending.value = Confirmation(sessionId, request)
+    }
+
+    fun take(confirmation: Confirmation<T>): T? {
+        if (pending.value !== confirmation) return null
+        pending.value = null
+        return confirmation.request.takeIf { confirmation.sessionId == read() }
+    }
 
     /** A confirmation keeps the session active until a terminal result arrives. */
     fun receive(sessionId: Int, handle: () -> InstallOutcome?): InstallOutcome? {
@@ -120,7 +141,7 @@ internal class ActiveInstallSession(private val read: () -> Int?, private val sa
     }
 }
 
-/** Receives PackageInstaller status: launches the confirmation UI, or reports the outcome to the updater. */
+/** Route PackageInstaller results to the updater. Only a resumed activity opens the system prompt. */
 class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != UpdateInstaller.ACTION_INSTALL_RESULT) return
@@ -130,26 +151,21 @@ class InstallResultReceiver : BroadcastReceiver() {
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         val updates = Engine.get(context).updates
         val needsConfirmation = status == PackageInstaller.STATUS_PENDING_USER_ACTION
+        if (needsConfirmation) {
+            val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+            if (confirm != null) {
+                updates.deferConfirmation(sessionId, confirm)
+                return
+            }
+        }
         updates.onInstallStatus(sessionId, needsConfirmation) {
             Log.i(TAG, "Install session=$sessionId status=$status message=$message")
             when (status) {
-                PackageInstaller.STATUS_PENDING_USER_ACTION -> launchConfirmation(context, intent)
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> InstallOutcome.Failed("The installer didn't open. Try again.")
                 PackageInstaller.STATUS_SUCCESS -> InstallOutcome.Success
                 PackageInstaller.STATUS_FAILURE_ABORTED -> InstallOutcome.Aborted
                 else -> InstallOutcome.Failed(describe(status, message))
             }
-        }
-    }
-
-    private fun launchConfirmation(context: Context, intent: Intent): InstallOutcome? {
-        val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-            ?: return InstallOutcome.Failed("The installer didn't open. Try again.")
-        return try {
-            context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            null
-        } catch (e: Exception) {
-            Log.w(TAG, "Couldn't open installer", e)
-            InstallOutcome.Failed("Couldn't open the installer. Open Listen and try again.")
         }
     }
 
