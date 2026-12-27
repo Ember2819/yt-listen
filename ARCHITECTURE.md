@@ -60,6 +60,10 @@ when a server ignores a range request. HLS and progressive transfers keep incomp
 HTTP 416 counts as EOF only if the server reports the exact number of bytes already received and any known total
 agrees. Startup and the Downloads tab check that completed files are present, nonempty and match any recorded size.
 
+HLS downloads expect a complete playlist and whole segments. A partial response triggers a retry. Each parallel
+request keeps up to 1 MiB of segment data in memory before switching to a temporary file. The downloader joins
+the segments in playlist order and removes temporary files after the batch or on the next attempt.
+
 Each download worker keeps its notification ID across progress updates. The Cancel broadcast includes the track
 ID in the intent data because Android ignores extras when matching pending intents.
 
@@ -154,7 +158,9 @@ Disconnecting clears the tab’s saved back stack, including mix previews.
 an Android release with a compatible ABI and keys cached APKs by asset URL, ID and digest. It checks size
 and SHA-256 when provided, then requires the same package and signing key and a higher version code.
 The installer receiver accepts callbacks for the active session. `ListenActivity` launches a pending
-confirmation while resumed. Dismissal clears the pending request and abandons the session.
+confirmation while resumed. A standard installer prompt can survive process loss. The session store checks
+ownership before restoring the request and clears it after a successful launch. Dismissal abandons the session.
+Turning off automatic checks removes the update notification while allowing a manual install to finish.
 Release signing comes from `keystore.properties` (gitignored). Per-ABI versionCode = base × 10 + ABI index.
 See [Releasing](docs/RELEASING.md) for the tag workflow and local builds.
 
