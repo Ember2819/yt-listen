@@ -27,6 +27,21 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
+import java.time.ZonedDateTime
+
+/** Split elapsed playback at local day boundaries. A local day can be shorter or longer than 24 hours. */
+internal fun listeningByDay(end: ZonedDateTime, ms: Long): Map<Long, Long> {
+    val days = mutableMapOf<Long, Long>()
+    val until = end.toInstant()
+    var cursor = until.minusMillis(ms)
+    while (cursor < until) {
+        val day = cursor.atZone(end.zone).toLocalDate()
+        val next = minOf(until, day.plusDays(1).atStartOfDay(end.zone).toInstant())
+        days[day.toEpochDay()] = next.toEpochMilli() - cursor.toEpochMilli()
+        cursor = next
+    }
+    return days
+}
 
 class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     private val db get() = engine.db
@@ -295,10 +310,14 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     suspend fun savePosition(id: String, positionMs: Long) = tracks.setPosition(id, positionMs)
     suspend fun markPlayed(id: String) = tracks.markPlayed(id, System.currentTimeMillis())
 
-    /** Adds listening time and/or a play to today's record for a track. */
-    suspend fun recordListening(id: String, title: String, channelName: String, ms: Long, plays: Int) {
-        if (ms <= 0 && plays <= 0) return
-        db.listening().record(LocalDate.now().toEpochDay(), id, title, channelName, ms.coerceAtLeast(0), plays)
+    /** A play is counted once when it starts. Time is flushed separately, sometimes across midnight. */
+    suspend fun recordPlay(id: String, title: String, channelName: String, day: Long) =
+        db.listening().record(day, id, title, channelName, ms = 0, plays = 1)
+
+    suspend fun recordListening(id: String, title: String, channelName: String, ms: Long, end: ZonedDateTime) {
+        for ((day, elapsed) in listeningByDay(end, ms)) {
+            db.listening().record(day, id, title, channelName, elapsed, plays = 0)
+        }
     }
 
     // ---- listening stats ----

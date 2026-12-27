@@ -57,6 +57,8 @@ import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZonedDateTime
 
 /**
  * Media3 library service hosting the ExoPlayer. Media3's default notification provides the native media
@@ -477,9 +479,10 @@ class PlaybackService : MediaLibraryService() {
         val meta = exo.currentMediaItem?.mediaMetadata
         val title = meta?.title?.toString().orEmpty()
         val channel = meta?.artist?.toString().orEmpty()
+        val day = LocalDate.now().toEpochDay()
         engine.scope.launch {
             engine.library.markPlayed(id)
-            runCatching { engine.library.recordListening(id, title, channel, ms = 0, plays = 1) }
+            runCatching { engine.library.recordPlay(id, title, channel, day) }
                 .onFailure { Log.w(TAG, "Couldn't record a play", it) }
             // Songs from the listener's server count there too.
             engine.navidromeBackend.scrobble(id)
@@ -511,8 +514,9 @@ class PlaybackService : MediaLibraryService() {
         if (ms <= 0) return
         val title = listenTitle
         val channel = listenChannel
+        val end = ZonedDateTime.now()
         engine.scope.launch {
-            runCatching { engine.library.recordListening(id, title, channel, ms, plays = 0) }
+            runCatching { engine.library.recordListening(id, title, channel, ms, end) }
                 .onFailure { Log.w(TAG, "Couldn't record listening time", it) }
         }
     }
