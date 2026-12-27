@@ -33,31 +33,35 @@ const val DB_VERSION = 3
 internal object Migration2To3 : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE tracks ADD COLUMN legacyServerOrigin TEXT")
-        db.execSQL("ALTER TABLE tracks ADD COLUMN originalServerTitle TEXT")
+        db.execSQL("ALTER TABLE tracks ADD COLUMN legacyMatchKey TEXT")
         // Page by primary key so large collections never hold all the cover URLs at once.
+        data class Song(val id: String, val cover: String?, val title: String, val addedAt: Long)
         var after = ""
-        db.compileStatement("UPDATE tracks SET legacyServerOrigin = ? WHERE id = ?").use { update ->
+        db.compileStatement(
+            "UPDATE tracks SET legacyServerOrigin = ?, legacyMatchKey = ?, thumbnailUrl = NULL WHERE id = ?",
+        ).use { update ->
             while (true) {
                 val rows = db.query(
-                    "SELECT id, thumbnailUrl FROM tracks WHERE id GLOB 'nd.*' AND id > ? " +
-                        "AND thumbnailUrl IS NOT NULL ORDER BY id LIMIT 250",
+                    "SELECT id, thumbnailUrl, title, addedAt FROM tracks WHERE id GLOB 'nd.*' AND id > ? ORDER BY id LIMIT 250",
                     arrayOf(after),
                 ).use { cursor ->
                     buildList {
-                        while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1))
+                        while (cursor.moveToNext()) {
+                            add(Song(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3)))
+                        }
                     }
                 }
                 if (rows.isEmpty()) break
-                for ((id, cover) in rows) {
-                    val origin = NavidromeAccount.originFromCover(cover) ?: continue
-                    update.bindString(1, origin)
-                    update.bindString(2, id)
+                for ((id, cover, title, addedAt) in rows) {
+                    val origin = cover?.let { NavidromeAccount.originFromCover(it) }
+                    if (origin == null) update.bindNull(1) else update.bindString(1, origin)
+                    update.bindString(2, LibraryBackup.legacyMatchKey(id, title, addedAt))
+                    update.bindString(3, id)
                     update.executeUpdateDelete()
                 }
-                after = rows.last().first
+                after = rows.last().id
             }
         }
-        db.execSQL("UPDATE tracks SET thumbnailUrl = NULL WHERE id GLOB 'nd.*' AND thumbnailUrl IS NOT NULL")
     }
 }
 

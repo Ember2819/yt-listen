@@ -19,6 +19,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
+import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -58,6 +59,8 @@ internal data class BackupTrack(
     val playCount: Int = 0,
     val lastPlayedAt: Long? = null,
     val lastPositionMs: Long = 0,
+    /** Only used to match renamed, unlinked server songs. Never an account ID. */
+    val legacyMatchKey: String? = null,
 )
 
 @Serializable
@@ -147,6 +150,7 @@ internal object LibraryBackup {
     private const val MAX_POSITION_MS = 7L * 24 * 3600 * 1000
 
     private val CHANNEL_ID = Regex("^[A-Za-z0-9_-]{1,100}$")
+    private val MATCH_KEY = Regex("^[0-9a-f]{64}$")
     /** Public image CDNs whose links carry no account data. Anything else (proxies, private servers) is dropped. */
     private val PUBLIC_IMAGE_HOSTS = listOf("sndcdn.com", "ytimg.com", "ggpht.com", "googleusercontent.com")
 
@@ -158,6 +162,13 @@ internal object LibraryBackup {
     }
 
     fun isSupportedTrackId(id: String) = YouTubeLinks.isVideoId(id) || SoundCloudId.isTrack(id) || NavidromeId.isSong(id)
+
+    /** Keep a stable identity across title edits without putting the previous title in a backup. */
+    fun legacyMatchKey(id: String, title: String, addedAt: Long): String {
+        val song = NavidromeId.songId(id) ?: id
+        val original = "$song\u0000${addedAt.coerceAtLeast(0)}\u0000${title.take(MAX_TEXT)}"
+        return MessageDigest.getInstance("SHA-256").digest(original.toByteArray()).toHexString()
+    }
 
     // ---- export ----
 
@@ -182,6 +193,9 @@ internal object LibraryBackup {
                     playCount = t.playCount,
                     lastPlayedAt = t.lastPlayedAt,
                     lastPositionMs = t.lastPositionMs,
+                    legacyMatchKey = t.legacyMatchKey?.takeIf {
+                        t.id !in scopedIds && NavidromeId.isLegacy(t.id) && it != legacyMatchKey(t.id, t.title, t.addedAt)
+                    },
                 )
             }.remapTracks(scopedIds),
             playlists = library.playlists.sortedWith(compareBy<PlaylistEntity> { it.createdAt }.thenBy { it.id }).map { p ->
@@ -300,6 +314,7 @@ internal object LibraryBackup {
                 favorite = t.favorite,
                 playCount = t.playCount.coerceAtLeast(0),
                 lastPlayedAt = t.lastPlayedAt?.takeIf { it > 0 },
+                legacyMatchKey = t.legacyMatchKey?.takeIf { NavidromeId.isLegacy(t.id) && MATCH_KEY.matches(it) },
                 lastPositionMs = t.lastPositionMs.coerceIn(0, MAX_POSITION_MS),
             )
         }
@@ -364,19 +379,25 @@ private data class ResolvedOlderSongs(val backup: ValidBackup, val matchedScoped
 
 private fun BackupTrack.matchesOlderSong(row: TrackEntity): Boolean {
     if (addedAt != row.addedAt) return false
-    val sameTitle = title == row.title || title == row.originalServerTitle
-    if (NavidromeId.isLegacy(row.id) && row.legacyServerOrigin == null) {
-        // An unlinked row cannot be downloaded and its ID may belong to any account.
-        return sameTitle && channelName == row.channelName && channelId == row.channelId && durationSec == row.durationSec
+    // A download can fill missing metadata on either the source device or the importing device.
+    if (channelName.isNotEmpty() && row.channelName.isNotEmpty() && channelName != row.channelName) return false
+    if (channelId != null && row.channelId != null && channelId != row.channelId) return false
+    if (durationSec > 0 && row.durationSec > 0 && durationSec != row.durationSec) return false
+    if (title == row.title) return true
+    if (row.legacyMatchKey != null && row.legacyMatchKey == (legacyMatchKey ?: LibraryBackup.legacyMatchKey(id, title, addedAt))) {
+        return true
     }
-    // Before 1.11 a local rename discarded the old title. Only fall back to artist and duration
-    // when both are available. An ID and add time alone can match songs on different servers.
-    if (!sameTitle && (row.originalServerTitle != null || addedAt <= 0 || durationSec <= 0 ||
-            (channelName.isBlank() && channelId == null))) return false
-    // Downloads fill empty channel fields and unknown durations.
-    return (channelName.isEmpty() || channelName == row.channelName) &&
-        (channelId == null || channelId == row.channelId) &&
-        (durationSec <= 0 || durationSec == row.durationSec)
+    // A rename before the upgrade discarded the old title. Only fall back to an exact artist and
+    // duration on a known account. An unlinked ID may belong to any account.
+    if (NavidromeId.isLegacy(row.id)) {
+        if (row.legacyServerOrigin == null) return false
+    } else if (row.legacyMatchKey != null) {
+        // A scoped import has its original key. Conflicting titles here cannot be a pre-upgrade edit.
+        return false
+    }
+    val artistMatches = (channelId != null && channelId == row.channelId) ||
+        (channelName.isNotBlank() && channelName == row.channelName)
+    return addedAt > 0 && artistMatches && durationSec > 0 && durationSec == row.durationSec
 }
 
 /**
@@ -513,11 +534,14 @@ internal object LibraryImportPlanner {
             if (favorite && !e.favorite) favoritesAdded++
         }
 
+        // Keep history on the exact row selected above. Either known alias counts as membership
+        // when matching playlists, including a raw row linked after the scoped copy was added.
         val refsByPlaylist = existing.refs.groupBy({ it.playlistId }) { ref ->
-            legacyIds[ref.trackId]?.let { ref.copy(trackId = it) } ?: ref
+            scopedIds[ref.trackId]?.let { ref.copy(trackId = it) } ?: ref
         }
         val incomingPlaylists = resolved.playlists.map { it.remapTracks(legacyIds) }
-        val matches = matchPlaylists(existing.playlists, incomingPlaylists, refsByPlaylist)
+        val memberships = if (scopedIds.isEmpty()) incomingPlaylists else incomingPlaylists.map { it.remapTracks(scopedIds) }
+        val matches = matchPlaylists(existing.playlists, memberships, refsByPlaylist)
         val newPlaylists = ArrayList<NewPlaylist>()
         val appends = ArrayList<PlaylistAppend>()
         for ((index, p) in incomingPlaylists.withIndex()) {
@@ -528,7 +552,7 @@ internal object LibraryImportPlanner {
             }
             val refs = refsByPlaylist[match.id].orEmpty()
             val present = refs.mapTo(HashSet()) { it.trackId }
-            val missing = p.trackIds.filter { it !in present }
+            val missing = p.trackIds.filter { (scopedIds[it] ?: it) !in present }
             if (missing.isNotEmpty()) appends += PlaylistAppend(match.id, (refs.maxOfOrNull { it.position } ?: -1) + 1, missing)
         }
 
@@ -687,7 +711,9 @@ internal object LibraryImportPlanner {
     private fun importedTrack(b: BackupTrack) = TrackEntity(
         id = b.id,
         title = b.title,
-        originalServerTitle = b.title.takeIf { NavidromeId.isSong(b.id) },
+        legacyMatchKey = if (NavidromeId.isSong(b.id)) {
+            b.legacyMatchKey ?: LibraryBackup.legacyMatchKey(b.id, b.title, b.addedAt)
+        } else null,
         channelName = b.channelName,
         channelId = b.channelId,
         durationSec = b.durationSec,

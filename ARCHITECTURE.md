@@ -118,10 +118,12 @@ Tracks without a known account remain available offline. Streaming them requires
 account from the song menu.
 
 Exports put each known account key in the song ID and matching playlist entries. For older backups, the
-importer checks the raw ID, add time, title and available metadata before reusing a local song. The local
-`originalServerTitle` helps identify a song after a rename or download and stays out of exports. Unmatched
-older songs remain unlinked unless the listener explicitly selects the displayed account. If the original
-ID conflicts with an existing row and no account was selected, the import stops before making changes.
+importer checks the raw ID, add time, title and available metadata before reusing a local song. Renamed,
+unlinked songs carry an optional `legacyMatchKey` derived from the original song ID, add time and title.
+This lets the importer match backups made between edits without exporting the old title. The key cannot
+authorize a server account. Unmatched older songs remain unlinked unless the listener explicitly selects
+the displayed account. If the original ID conflicts with an existing row and no account was selected, the
+import stops before making changes.
 
 `StreamResolver` sends those IDs to `NavidromeBackend`, which returns a signed `/rest/stream` URL (the original
 file, or 128 kbps MP3 on Data saver). `ServerSessions` serializes sign-in changes with the final download
@@ -154,5 +156,5 @@ See [Releasing](docs/RELEASING.md) for the tag workflow and local builds.
 
 ## Database
 Schemas 1 and 2 in `app/schemas/` shipped in previous releases. Schema 3 adds nullable server account
-and original title fields. Add a migration in `data/Migrations.kt` for every version bump.
+and backup matching keys. Add a migration in `data/Migrations.kt` for every version bump.
 `MigrationsTest` checks migration coverage and the identities of the shipped schemas.
