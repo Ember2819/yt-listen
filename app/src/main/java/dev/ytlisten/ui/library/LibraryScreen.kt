@@ -226,7 +226,6 @@ fun LibraryScreen() {
                             "${plural(overview.trackCount, "track")} · ${formatBytes(storage)} on device",
                             style = Slate.type.small,
                             color = Slate.colors.textSecondary,
-                            maxLines = 1,
                         )
                     }
                 }
