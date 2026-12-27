@@ -33,6 +33,7 @@ import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.YouTubePlaylist
+import dev.ytlisten.core.sameQueueIds
 import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.ui.common.UiDeps
@@ -376,7 +377,7 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
     }
     override fun clearUpNext(expectedQueue: List<Track>, expectedCurrentIndex: Int) = value.update { s ->
         val upcoming = upNextIndices(s.queue.size, s.currentIndex)
-        if (s.currentIndex != expectedCurrentIndex || upcoming.isEmpty() || s.queue != expectedQueue) s
+        if (s.currentIndex != expectedCurrentIndex || upcoming.isEmpty() || !s.queue.sameQueueIds(expectedQueue)) s
         else s.copy(queue = s.queue.take(upcoming.first))
     }
     override fun moveInQueue(from: Int, to: Int) = value.update { s ->

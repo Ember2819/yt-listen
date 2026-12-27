@@ -18,6 +18,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -38,6 +39,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.RepeatMode
+import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.PlaybackSnapshot
 import dev.ytlisten.data.TrackEntity
@@ -81,6 +83,7 @@ class PlaybackService : MediaLibraryService() {
     private var sleepJob: Job? = null
     private var sleepEndsAt: Long? = null
     private var sleepAtEndOfTrack = false
+    private var queueRevision = 0L
     /** "Loop playlists": with repeat off, a finished queue starts over from its first track. */
     private var loopQueue = false
 
@@ -334,6 +337,13 @@ class PlaybackService : MediaLibraryService() {
     // ---- player events ----
 
     private val listener = object : Player.Listener {
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                queueRevision++
+                publishExtras()
+            }
+        }
+
         override fun onEvents(player: Player, events: Player.Events) {
             // The periodic save only runs while playing. Persist edits made while paused too.
             if (events.containsAny(
@@ -626,6 +636,7 @@ class PlaybackService : MediaLibraryService() {
         session?.sessionExtras = Bundle().apply {
             putLong(Commands.EXTRA_SLEEP_ENDS_AT, sleepEndsAt ?: 0L)
             putBoolean(Commands.EXTRA_SLEEP_END_OF_TRACK, sleepAtEndOfTrack)
+            putLong(Commands.EXTRA_QUEUE_REVISION, queueRevision)
         }
     }
 
@@ -639,6 +650,9 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(Commands.TOGGLE_FAVORITE, Bundle.EMPTY))
                 .add(SessionCommand(Commands.SET_SLEEP_TIMER, Bundle.EMPTY))
                 .add(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY))
+                .apply {
+                    if (controller.packageName == packageName) add(SessionCommand(Commands.CLEAR_UP_NEXT, Bundle.EMPTY))
+                }
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -667,6 +681,14 @@ class PlaybackService : MediaLibraryService() {
                     val id = exo.currentMediaItem?.mediaId ?: return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
                     // The heart follows the library (see refreshFavorite), so it only fills in for a track that's saved there.
                     engine.scope.launch { engine.library.getEntity(id)?.let { engine.library.setFavorite(id, !it.favorite) } }
+                }
+                Commands.CLEAR_UP_NEXT -> {
+                    // The controller's queue can become stale while its command travels to the service.
+                    val upcoming = upNextIndices(exo.mediaItemCount, exo.currentMediaItemIndex)
+                    if (upcoming.isEmpty() || args.getInt(Commands.ARG_INDEX, -1) != exo.currentMediaItemIndex ||
+                        args.getLong(Commands.EXTRA_QUEUE_REVISION, -1L) != queueRevision
+                    ) return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+                    exo.removeMediaItems(upcoming.first, exo.mediaItemCount)
                 }
                 Commands.SET_SLEEP_TIMER -> setSleepTimer(args.getInt(Commands.ARG_MINUTES, 0))
                 Commands.SET_SLEEP_END_OF_TRACK -> setSleepAtEndOfTrack(args.getBoolean(Commands.ARG_ENABLED, false))
@@ -788,6 +810,9 @@ object Commands {
     const val TOGGLE_FAVORITE = "dev.ytlisten.TOGGLE_FAVORITE"
     const val SET_SLEEP_TIMER = "dev.ytlisten.SET_SLEEP_TIMER"
     const val SET_SLEEP_END_OF_TRACK = "dev.ytlisten.SET_SLEEP_END_OF_TRACK"
+    const val CLEAR_UP_NEXT = "dev.ytlisten.CLEAR_UP_NEXT"
+    const val EXTRA_QUEUE_REVISION = "queue_revision"
+    const val ARG_INDEX = "index"
     const val ARG_MINUTES = "minutes"
     const val ARG_ENABLED = "enabled"
     const val EXTRA_SLEEP_ENDS_AT = "sleep_ends_at"

@@ -315,7 +315,7 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     }
 
     override fun removeFromQueue(index: Int) = exec { c ->
-        if (index in 0 until c.mediaItemCount && index != c.currentMediaItemIndex) c.removeMediaItem(index)
+        if (index in 0 until c.mediaItemCount) c.removeMediaItem(index)
     }
 
     override fun clearUpNext(expectedQueue: List<Track>, expectedCurrentIndex: Int) = exec(deferUntilConnected = false) { c ->
@@ -323,8 +323,12 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         val currentIndex = c.currentMediaItemIndex
         val count = c.mediaItemCount
         val upcoming = upNextIndices(count, currentIndex)
-        if (currentIndex != expectedCurrentIndex || upcoming.isEmpty() || queueOf(c) != expectedQueue) return@exec
-        c.removeMediaItems(upcoming.first, count)
+        if (currentIndex != expectedCurrentIndex || upcoming.isEmpty() || count != expectedQueue.size) return@exec
+        if (expectedQueue.indices.any { expectedQueue[it].id != c.getMediaItemAt(it).mediaId }) return@exec
+        c.sendCustomCommand(SessionCommand(Commands.CLEAR_UP_NEXT, Bundle.EMPTY), Bundle().apply {
+            putInt(Commands.ARG_INDEX, currentIndex)
+            putLong(Commands.EXTRA_QUEUE_REVISION, c.sessionExtras.getLong(Commands.EXTRA_QUEUE_REVISION, -1L))
+        })
     }
 
     override fun moveInQueue(from: Int, to: Int) = exec { c ->

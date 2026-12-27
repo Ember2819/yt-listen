@@ -3,3 +3,7 @@ package dev.ytlisten.core
 /** Queue indices strictly after a valid current occurrence. */
 internal fun upNextIndices(size: Int, currentIndex: Int): IntRange =
     if (currentIndex in 0 until size) (currentIndex + 1) until size else IntRange.EMPTY
+
+/** Download progress and title edits do not change queue identity. */
+internal fun List<Track>.sameQueueIds(other: List<Track>): Boolean =
+    this === other || (size == other.size && indices.all { this[it].id == other[it].id })

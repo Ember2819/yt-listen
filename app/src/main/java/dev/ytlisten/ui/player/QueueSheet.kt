@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.sameQueueIds
 import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.formatDuration
@@ -80,18 +81,23 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     val player = LocalDeps.current.player
     val haptics = rememberHaptics()
     val colors = Slate.colors
-    var entries by remember { mutableStateOf(entriesOf(state.queue)) }
+    val published = remember(state.queue) { entriesOf(state.queue) }
+    val entryKeys = remember(published) { published.map { it.key } }
+    var entries by remember { mutableStateOf(published) }
     var dragged by remember { mutableStateOf<String?>(null) }
     var dragFrom by remember { mutableIntStateOf(-1) }
-    var confirmingClear by remember(state.queue, state.currentIndex) { mutableStateOf(false) }
-    LaunchedEffect(state.queue, dragged) { if (dragged == null) entries = entriesOf(state.queue) }
+    var dragQueue by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var confirmingClear by remember(entryKeys, state.currentIndex) { mutableStateOf(false) }
+    LaunchedEffect(published, dragged) { if (dragged == null) entries = published }
 
     val listState = rememberLazyListState((state.currentIndex - 1).coerceAtLeast(0))
     val reorder = rememberReorderableLazyListState(listState) { from, to ->
-        entries = entries.toMutableList().apply { add(to.index, removeAt(from.index)) }
-        haptics.tick()
+        if (from.index in entries.indices && to.index in entries.indices) {
+            entries = entries.toMutableList().apply { add(to.index, removeAt(from.index)) }
+            haptics.tick()
+        }
     }
-    val currentKey = remember(state.queue, state.currentIndex) { entriesOf(state.queue).getOrNull(state.currentIndex)?.key }
+    val currentKey = entryKeys.getOrNull(state.currentIndex)
     val upcoming = upNextIndices(state.queue.size, state.currentIndex)
     val ahead = remember(state.queue, upcoming) {
         upcoming.sumOf { state.queue[it].durationSec.coerceAtLeast(0) }
@@ -122,7 +128,12 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                         val played = !isCurrent && index < state.currentIndex && !isDragging
                         val lift by animateFloatAsState(if (isDragging) 1f else 0f, Motion.snappy(), label = "lift")
                         SwipeToRemove(
-                            onRemove = { player.removeFromQueue(index) },
+                            onRemove = {
+                                val live = player.state.value
+                                if (index != live.currentIndex && live.queue.getOrNull(index)?.id == entry.track.id) {
+                                    player.removeFromQueue(index)
+                                }
+                            },
                             enabled = !isCurrent && !isDragging,
                             modifier = Modifier.graphicsLayer {
                                 scaleX = 1f + 0.015f * lift
@@ -203,13 +214,17 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                         .size(48.dp)
                                         .draggableHandle(
                                             onDragStarted = {
+                                                dragQueue = state.queue
                                                 dragged = entry.key
                                                 dragFrom = entries.indexOfFirst { it.key == entry.key }
                                                 haptics.longPress()
                                             },
                                             onDragStopped = {
                                                 val to = entries.indexOfFirst { it.key == dragged }
-                                                if (dragFrom >= 0 && to >= 0 && to != dragFrom) player.moveInQueue(dragFrom, to)
+                                                if (dragFrom >= 0 && to >= 0 && to != dragFrom &&
+                                                    dragQueue.sameQueueIds(player.state.value.queue)
+                                                ) player.moveInQueue(dragFrom, to)
+                                                dragQueue = emptyList()
                                                 dragged = null
                                                 haptics.confirm()
                                             },

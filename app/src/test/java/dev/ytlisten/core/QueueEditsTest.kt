@@ -60,6 +60,15 @@ class QueueEditsTest {
         assertEquals(edited, player.state.value)
     }
 
+    @Test fun progressDoesNotInvalidateConfirmationButReorderingDoes() {
+        val queue = listOf(track("current"), track("a"), track("b"))
+        val player = FakePlayerController(queue, simulate = false)
+        player.clearUpNext(listOf(queue[0], queue[2], queue[1]), 0)
+        assertEquals(queue, player.state.value.queue)
+        player.clearUpNext(queue.map { it.copy(progress = 0.75f) }, 0)
+        assertEquals(queue.take(1), player.state.value.queue)
+    }
+
     private fun track(id: String) = Track(
         id = id,
         title = id,
