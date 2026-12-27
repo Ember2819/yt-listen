@@ -68,6 +68,7 @@ import dev.ytlisten.ui.shapes.Shapes
 import dev.ytlisten.ui.theme.Motion
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
@@ -85,6 +86,7 @@ import dev.ytlisten.ui.common.shareAudioFile
 import dev.ytlisten.ui.common.shareLink
 import dev.ytlisten.ui.common.url
 import dev.ytlisten.ui.dither.ditherScrollEdges
+import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.Slate
 import java.text.DateFormat
 import java.util.Date
@@ -204,7 +206,9 @@ fun TrackActionsSheet(
     val library = LocalDeps.current.library
     val context = LocalContext.current
     val haptics = rememberHaptics()
-    val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(track)
+    // The link action needs the current library row, even when the menu opens from a stale snapshot.
+    val initial = remember(track) { track.copy(needsServerLink = false) }
+    val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(initial)
     val saved = rememberInLibrary(track.id) && live != null
     val current = remember(track, live, saved) {
         // An entry can outlive its library row. Keep its identity without the old file and download status.
@@ -213,7 +217,33 @@ fun TrackActionsSheet(
     var picking by rememberSaveable { mutableStateOf(false) }
     var details by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
+    var pendingServerLink by remember(track.id) { mutableStateOf<Pair<Track, NavidromeServer>?>(null) }
 
+    val link = pendingServerLink
+    if (link != null) {
+        val (target, server) = link
+        ConfirmDialog(
+            title = "Link server account?",
+            body = "“${target.title}” will use ${server.user} on ${server.name} for future streaming. " +
+                "Confirm only if this is the original account. Any local downloads will stay on this device.",
+            confirmLabel = "Link account",
+            onConfirm = confirm@{
+                if (pendingServerLink != link) return@confirm
+                app.perform("Couldn't link the server account") {
+                    if (library.linkServerTrack(target.id, server)) {
+                        app.message("Server account linked")
+                    } else {
+                        app.message("The track or server account changed. Reopen the track menu to try again.", durationMs = 4800)
+                    }
+                }
+            },
+            onDismiss = {
+                pendingServerLink = null
+                onDismiss()
+            },
+        )
+        return
+    }
     if (renaming) {
         NameDialog(
             title = "Rename track",
@@ -295,6 +325,23 @@ fun TrackActionsSheet(
                 add(SongAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { renaming = true }))
             }
             add(SongAction(Icons.Rounded.Info, "Details", { details = true }))
+            if (saved && current.needsServerLink) {
+                add(SongAction(Icons.Rounded.Link, "Link server account", linkAccount@{
+                    if (pendingServerLink != null) return@linkAccount
+                    when (val status = app.serverStatus.value) {
+                        is ServerStatus.Connected -> pendingServerLink = current to status.server
+                        ServerStatus.None -> close {
+                            app.message(
+                                "In Settings, go to Navidrome and connect to the original account, then try again.",
+                                durationMs = 5500,
+                            )
+                        }
+                        ServerStatus.Unknown -> close {
+                            app.message("Wait for your Navidrome sign-in to load, then try again.")
+                        }
+                    }
+                }, short = "Link"))
+            }
             if (onSelect != null) add(SongAction(Icons.Rounded.CheckCircle, "Select", { close(onSelect) }))
         }
         val danger = buildList {
