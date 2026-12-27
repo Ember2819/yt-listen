@@ -192,11 +192,10 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
             durationSec = (md.durationMs ?: 0L) / 1000,
             thumbnailUrl = md.artworkUri?.toString() ?: hint?.thumbnailUrl?.takeIf { stream },
             addedAt = 0,
-            downloadState = when {
-                stream -> DownloadState.STREAMING
-                awaitingLibrary && md.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true -> DownloadState.DONE
-                else -> DownloadState.QUEUED
-            },
+            // Media3 can retain the original download flag long after the row is removed.
+            downloadState = if (!stream && awaitingLibrary && md.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true) {
+                DownloadState.DONE
+            } else DownloadState.STREAMING,
             progress = 0f,
             localPath = null,
             fileSizeBytes = 0,
