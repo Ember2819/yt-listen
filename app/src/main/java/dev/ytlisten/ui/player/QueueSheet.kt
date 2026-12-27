@@ -24,7 +24,6 @@ import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
-import dev.ytlisten.core.sameQueueIds
 import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.formatDuration
@@ -68,7 +66,10 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 private data class QueueEntry(val key: String, val track: Track)
 
 /** The same track may be queued twice, so keys carry an occurrence number. */
-private fun entriesOf(queue: List<Track>): List<QueueEntry> {
+private fun entriesOf(queue: List<Track>, occurrences: List<Long>): List<QueueEntry> {
+    if (occurrences.size == queue.size && 0L !in occurrences) {
+        return queue.mapIndexed { index, track -> QueueEntry(occurrences[index].toString(), track) }
+    }
     val seen = HashMap<String, Int>()
     return queue.map { track ->
         val n = seen.merge(track.id, 1, Int::plus)
@@ -81,19 +82,21 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     val player = LocalDeps.current.player
     val haptics = rememberHaptics()
     val colors = Slate.colors
-    val published = remember(state.queue) { entriesOf(state.queue) }
+    val published = remember(state.queue, state.queueOccurrences) { entriesOf(state.queue, state.queueOccurrences) }
     val entryKeys = remember(published) { published.map { it.key } }
-    var entries by remember { mutableStateOf(published) }
+    var dragEntries by remember { mutableStateOf(published) }
     var dragged by remember { mutableStateOf<String?>(null) }
     var dragFrom by remember { mutableIntStateOf(-1) }
-    var dragQueue by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var confirmingClear by remember(entryKeys, state.currentIndex) { mutableStateOf(false) }
-    LaunchedEffect(published, dragged) { if (dragged == null) entries = published }
+    var dragQueue by remember { mutableStateOf<PlayerState?>(null) }
+    val entries = if (dragged != null) dragEntries else published
+    var confirmingClear by remember(entryKeys, state.currentIndex, state.queueRevision) {
+        mutableStateOf<PlayerState?>(null)
+    }
 
     val listState = rememberLazyListState((state.currentIndex - 1).coerceAtLeast(0))
     val reorder = rememberReorderableLazyListState(listState) { from, to ->
         if (from.index in entries.indices && to.index in entries.indices) {
-            entries = entries.toMutableList().apply { add(to.index, removeAt(from.index)) }
+            dragEntries = entries.toMutableList().apply { add(to.index, removeAt(from.index)) }
             haptics.tick()
         }
     }
@@ -109,7 +112,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                 if (!upcoming.isEmpty()) {
                     PillButton(
                         "Clear up next",
-                        { confirmingClear = true },
+                        { confirmingClear = state },
                         style = PillStyle.Ghost,
                         enabled = dragged == null,
                         compact = true,
@@ -128,12 +131,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                         val played = !isCurrent && index < state.currentIndex && !isDragging
                         val lift by animateFloatAsState(if (isDragging) 1f else 0f, Motion.snappy(), label = "lift")
                         SwipeToRemove(
-                            onRemove = {
-                                val live = player.state.value
-                                if (index != live.currentIndex && live.queue.getOrNull(index)?.id == entry.track.id) {
-                                    player.removeFromQueue(index)
-                                }
-                            },
+                            onRemove = { player.removeFromQueue(index, state) },
                             enabled = !isCurrent && !isDragging,
                             modifier = Modifier.graphicsLayer {
                                 scaleX = 1f + 0.015f * lift
@@ -157,8 +155,8 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                     .semantics {
                                         if (isCurrent) selected = true
                                         customActions = buildList {
-                                            if (index > 0) add(CustomAccessibilityAction("Move up") { player.moveInQueue(index, index - 1); true })
-                                            if (index < entries.lastIndex) add(CustomAccessibilityAction("Move down") { player.moveInQueue(index, index + 1); true })
+                                            if (index > 0) add(CustomAccessibilityAction("Move up") { player.moveInQueue(index, index - 1, state); true })
+                                            if (index < entries.lastIndex) add(CustomAccessibilityAction("Move down") { player.moveInQueue(index, index + 1, state); true })
                                         }
                                     }
                                     .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -214,17 +212,19 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                         .size(48.dp)
                                         .draggableHandle(
                                             onDragStarted = {
-                                                dragQueue = state.queue
+                                                dragEntries = published
+                                                dragQueue = state
                                                 dragged = entry.key
                                                 dragFrom = entries.indexOfFirst { it.key == entry.key }
                                                 haptics.longPress()
                                             },
                                             onDragStopped = {
                                                 val to = entries.indexOfFirst { it.key == dragged }
-                                                if (dragFrom >= 0 && to >= 0 && to != dragFrom &&
-                                                    dragQueue.sameQueueIds(player.state.value.queue)
-                                                ) player.moveInQueue(dragFrom, to)
-                                                dragQueue = emptyList()
+                                                val expected = dragQueue
+                                                if (expected != null && dragFrom >= 0 && to >= 0 && to != dragFrom) {
+                                                    player.moveInQueue(dragFrom, to, expected)
+                                                }
+                                                dragQueue = null
                                                 dragged = null
                                                 haptics.confirm()
                                             },
@@ -241,14 +241,14 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
             Box(Modifier.navigationBarsPadding())
         }
     }
-    if (confirmingClear && !upcoming.isEmpty()) {
+    confirmingClear?.let { expected ->
         val count = state.queue.size - upcoming.first
         ConfirmDialog(
             title = "Clear up next?",
             body = "Remove ${plural(count, "track")} after the current track?",
             confirmLabel = "Clear",
-            onConfirm = { player.clearUpNext(state.queue, state.currentIndex) },
-            onDismiss = { confirmingClear = false },
+            onConfirm = { player.clearUpNext(expected) },
+            onDismiss = { confirmingClear = null },
             danger = true,
         )
     }

@@ -39,7 +39,6 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.RepeatMode
-import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.PlaybackSnapshot
 import dev.ytlisten.data.TrackEntity
@@ -296,7 +295,7 @@ class PlaybackService : MediaLibraryService() {
         QueueStart.after(queueIds, index, positionMs, items.mapTo(HashSet()) { it.mediaId })
 
     private suspend fun buildItems(ids: List<String>): List<MediaItem> =
-        engine.library.getEntities(ids).map { MediaItems.fromEntity(this, engine.storage, it) }
+        engine.library.getEntities(ids).map { MediaItems.fromEntity(this, engine.storage, it).asNewOccurrence() }
 
     /** Media3 turns Android Auto's playFromSearch and prepareFromSearch into an item with a query and no id. */
     private suspend fun resolveSearch(
@@ -330,7 +329,7 @@ class PlaybackService : MediaLibraryService() {
             // A failed request leaves the existing queue intact. Returning an empty list would clear it.
             throw UnsupportedOperationException(message)
         }
-        val items = withContext(Dispatchers.IO) { tracks.map { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) } }
+        val items = withContext(Dispatchers.IO) { tracks.map { MediaItems.fromEntity(this@PlaybackService, engine.storage, it).asNewOccurrence() } }
         return MediaSession.MediaItemsWithStartPosition(items, 0, resumePositionFor(tracks.first()))
     }
 
@@ -640,6 +639,26 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /** Validate and edit on the player thread so a second controller cannot intervene. */
+    private fun editQueue(action: String, args: Bundle): Boolean {
+        val size = exo.mediaItemCount
+        val current = exo.currentMediaItemIndex
+        if (current !in 0 until size || args.getInt(Commands.ARG_INDEX, -1) != current ||
+            args.getLong(Commands.EXTRA_QUEUE_REVISION, -1L) != queueRevision
+        ) return false
+        val signature = queueSignature(size) { exo.getMediaItemAt(it).queueOccurrence } ?: return false
+        if (!signature.contentEquals(args.getByteArray(Commands.ARG_OCCURRENCES))) return false
+        val from = args.getInt(Commands.ARG_FROM, -1)
+        val to = args.getInt(Commands.ARG_TO, -1)
+        when {
+            action == Commands.CLEAR_UP_NEXT && current < size - 1 -> exo.removeMediaItems(current + 1, size)
+            action == Commands.REMOVE_FROM_QUEUE && from in 0 until size && from != current -> exo.removeMediaItem(from)
+            action == Commands.MOVE_IN_QUEUE && from in 0 until size && to in 0 until size -> exo.moveMediaItem(from, to)
+            else -> return false
+        }
+        return true
+    }
+
     // ---- session callback ----
 
     private val callback = object : MediaLibrarySession.Callback {
@@ -651,7 +670,11 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(Commands.SET_SLEEP_TIMER, Bundle.EMPTY))
                 .add(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY))
                 .apply {
-                    if (controller.packageName == packageName) add(SessionCommand(Commands.CLEAR_UP_NEXT, Bundle.EMPTY))
+                    if (controller.packageName == packageName) {
+                        add(SessionCommand(Commands.CLEAR_UP_NEXT, Bundle.EMPTY))
+                        add(SessionCommand(Commands.REMOVE_FROM_QUEUE, Bundle.EMPTY))
+                        add(SessionCommand(Commands.MOVE_IN_QUEUE, Bundle.EMPTY))
+                    }
                 }
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -682,13 +705,10 @@ class PlaybackService : MediaLibraryService() {
                     // The heart follows the library (see refreshFavorite), so it only fills in for a track that's saved there.
                     engine.scope.launch { engine.library.getEntity(id)?.let { engine.library.setFavorite(id, !it.favorite) } }
                 }
-                Commands.CLEAR_UP_NEXT -> {
-                    // The controller's queue can become stale while its command travels to the service.
-                    val upcoming = upNextIndices(exo.mediaItemCount, exo.currentMediaItemIndex)
-                    if (upcoming.isEmpty() || args.getInt(Commands.ARG_INDEX, -1) != exo.currentMediaItemIndex ||
-                        args.getLong(Commands.EXTRA_QUEUE_REVISION, -1L) != queueRevision
-                    ) return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
-                    exo.removeMediaItems(upcoming.first, exo.mediaItemCount)
+                Commands.CLEAR_UP_NEXT, Commands.REMOVE_FROM_QUEUE, Commands.MOVE_IN_QUEUE -> {
+                    if (!editQueue(customCommand.customAction, args)) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+                    }
                 }
                 Commands.SET_SLEEP_TIMER -> setSleepTimer(args.getInt(Commands.ARG_MINUTES, 0))
                 Commands.SET_SLEEP_END_OF_TRACK -> setSleepAtEndOfTrack(args.getBoolean(Commands.ARG_ENABLED, false))
@@ -706,8 +726,9 @@ class PlaybackService : MediaLibraryService() {
             withContext(Dispatchers.IO) {
                 val byId = engine.library.getEntities(mediaItems.map { it.mediaId }.distinct()).associateBy { it.id }
                 mediaItems.map { item ->
-                    byId[item.mediaId]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
+                    val resolved = byId[item.mediaId]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
                         ?: item.buildUpon().setUri(MediaItems.trackUri(item.mediaId)).build()
+                    resolved.asNewOccurrence()
                 }.toMutableList()
             }
         }
@@ -728,8 +749,9 @@ class PlaybackService : MediaLibraryService() {
                 val byId = engine.library.getEntities(expanded.distinct()).associateBy { it.id }
                 val sent = mediaItems.associateBy { it.mediaId }
                 expanded.mapNotNull { id ->
-                    byId[id]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
+                    val resolved = byId[id]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
                         ?: sent[id]?.buildUpon()?.setUri(MediaItems.trackUri(id))?.build()
+                    resolved?.asNewOccurrence()
                 }
             }
             val idx = if (expanded === ids) startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else 0
@@ -811,6 +833,11 @@ object Commands {
     const val SET_SLEEP_TIMER = "dev.ytlisten.SET_SLEEP_TIMER"
     const val SET_SLEEP_END_OF_TRACK = "dev.ytlisten.SET_SLEEP_END_OF_TRACK"
     const val CLEAR_UP_NEXT = "dev.ytlisten.CLEAR_UP_NEXT"
+    const val REMOVE_FROM_QUEUE = "dev.ytlisten.REMOVE_FROM_QUEUE"
+    const val MOVE_IN_QUEUE = "dev.ytlisten.MOVE_IN_QUEUE"
+    const val ARG_OCCURRENCES = "occurrences"
+    const val ARG_FROM = "from"
+    const val ARG_TO = "to"
     const val EXTRA_QUEUE_REVISION = "queue_revision"
     const val ARG_INDEX = "index"
     const val ARG_MINUTES = "minutes"

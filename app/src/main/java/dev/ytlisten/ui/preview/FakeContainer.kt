@@ -35,7 +35,7 @@ import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.YouTubePlaylist
 import dev.ytlisten.core.offlineDownloadStatus
-import dev.ytlisten.core.sameQueueIds
+import dev.ytlisten.core.sameQueueAs
 import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.ui.common.UiDeps
@@ -371,7 +371,7 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
     }
 
     override fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
-        value.update { it.copy(shuffle = shuffle) }
+        value.update { it.copy(shuffle = shuffle, queueRevision = it.queueRevision + 1) }
         show(tracks, startIndex)
     }
     override fun playPause() = value.update { it.copy(isPlaying = !it.isPlaying) }
@@ -386,22 +386,26 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
     override fun seekTo(positionMs: Long) = value.update { it.copy(positionMs = positionMs) }
     override fun skipToQueueIndex(index: Int) = show(value.value.queue, index)
     override fun playNext(track: Track) = value.update {
-        it.copy(queue = it.queue.toMutableList().apply { add((it.currentIndex + 1).coerceIn(0, size), track) })
+        it.copy(queueRevision = it.queueRevision + 1, queue = it.queue.toMutableList().apply { add((it.currentIndex + 1).coerceIn(0, size), track) })
     }
-    override fun addToQueue(track: Track) = value.update { it.copy(queue = it.queue + track) }
-    override fun removeFromQueue(index: Int) = value.update {
-        if (index !in it.queue.indices || index == it.currentIndex) it
-        else it.copy(queue = it.queue.filterIndexed { i, _ -> i != index }, currentIndex = if (index < it.currentIndex) it.currentIndex - 1 else it.currentIndex)
+    override fun addToQueue(track: Track) = value.update { it.copy(queue = it.queue + track, queueRevision = it.queueRevision + 1) }
+    override fun removeFromQueue(index: Int, expected: PlayerState) = value.update { s ->
+        if (!s.sameQueueAs(expected) || index !in s.queue.indices || index == s.currentIndex) s
+        else s.copy(
+            queue = s.queue.filterIndexed { i, _ -> i != index },
+            queueRevision = s.queueRevision + 1,
+            currentIndex = if (index < s.currentIndex) s.currentIndex - 1 else s.currentIndex,
+        )
     }
-    override fun clearUpNext(expectedQueue: List<Track>, expectedCurrentIndex: Int) = value.update { s ->
+    override fun clearUpNext(expected: PlayerState) = value.update { s ->
         val upcoming = upNextIndices(s.queue.size, s.currentIndex)
-        if (s.currentIndex != expectedCurrentIndex || upcoming.isEmpty() || !s.queue.sameQueueIds(expectedQueue)) s
-        else s.copy(queue = s.queue.take(upcoming.first))
+        if (!s.sameQueueAs(expected) || upcoming.isEmpty()) s
+        else s.copy(queue = s.queue.take(upcoming.first), queueRevision = s.queueRevision + 1)
     }
-    override fun moveInQueue(from: Int, to: Int) = value.update { s ->
-        if (from !in s.queue.indices || to !in s.queue.indices) s else {
+    override fun moveInQueue(from: Int, to: Int, expected: PlayerState) = value.update { s ->
+        if (!s.sameQueueAs(expected) || from !in s.queue.indices || to !in s.queue.indices || from == to) s else {
             val order = s.queue.indices.toMutableList().apply { add(to, removeAt(from)) }
-            s.copy(queue = order.map { s.queue[it] }, currentIndex = order.indexOf(s.currentIndex))
+            s.copy(queue = order.map { s.queue[it] }, currentIndex = order.indexOf(s.currentIndex), queueRevision = s.queueRevision + 1)
         }
     }
     override fun setShuffle(enabled: Boolean) = value.update { it.copy(shuffle = enabled) }

@@ -21,7 +21,7 @@ import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
-import dev.ytlisten.core.upNextIndices
+import dev.ytlisten.core.sameQueueAs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +61,7 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     /** The queue as last published. Rebuilding it costs a lookup per item, so it's kept until something in it changes. */
     private var queue: List<Track> = emptyList()
+    private var occurrences: List<Long> = emptyList()
     private var queueTimeline: Timeline? = null
     @Volatile private var queueStale = true
 
@@ -121,7 +122,8 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
             if (this@MediaControllerPlayer.controller === controller) {
                 this@MediaControllerPlayer.controller = null
                 controller.removeListener(playerListener)
-                _state.value = _state.value.copy(isPlaying = false, isBuffering = false)
+                queueTimeline = null
+                _state.value = _state.value.copy(isPlaying = false, isBuffering = false, queueRevision = -1)
                 tickerJob?.cancel()
             }
         }
@@ -183,7 +185,10 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         if (queueStale || timeline !== queueTimeline) {
             // Cleared first: a track remembered from another thread meanwhile must mark it stale again.
             queueStale = false
-            queueTimeline = timeline
+            if (timeline !== queueTimeline) {
+                occurrences = List(c.mediaItemCount) { c.getMediaItemAt(it).queueOccurrence }
+                queueTimeline = timeline
+            }
             val fresh = List(c.mediaItemCount) { trackFor(c.getMediaItemAt(it)) }
             // Most library changes don't touch the queue. The same instance lets the UI skip it.
             if (fresh != queue) queue = fresh
@@ -204,6 +209,8 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
             current = current,
             queue = queue,
             currentIndex = index,
+            queueRevision = extras.getLong(Commands.EXTRA_QUEUE_REVISION, -1L),
+            queueOccurrences = occurrences,
             isPlaying = c.isPlaying,
             isBuffering = c.playbackState == Player.STATE_BUFFERING && c.playWhenReady,
             positionMs = c.currentPosition.coerceAtLeast(0),
@@ -314,27 +321,28 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         }
     }
 
-    override fun removeFromQueue(index: Int) = exec { c ->
-        if (index in 0 until c.mediaItemCount) c.removeMediaItem(index)
-    }
+    override fun removeFromQueue(index: Int, expected: PlayerState) =
+        editQueue(Commands.REMOVE_FROM_QUEUE, expected, from = index)
 
-    override fun clearUpNext(expectedQueue: List<Track>, expectedCurrentIndex: Int) = exec(deferUntilConnected = false) { c ->
-        if (!c.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return@exec
-        val currentIndex = c.currentMediaItemIndex
-        val count = c.mediaItemCount
-        val upcoming = upNextIndices(count, currentIndex)
-        if (currentIndex != expectedCurrentIndex || upcoming.isEmpty() || count != expectedQueue.size) return@exec
-        if (expectedQueue.indices.any { expectedQueue[it].id != c.getMediaItemAt(it).mediaId }) return@exec
-        c.sendCustomCommand(SessionCommand(Commands.CLEAR_UP_NEXT, Bundle.EMPTY), Bundle().apply {
-            putInt(Commands.ARG_INDEX, currentIndex)
-            putLong(Commands.EXTRA_QUEUE_REVISION, c.sessionExtras.getLong(Commands.EXTRA_QUEUE_REVISION, -1L))
-        })
-    }
+    override fun clearUpNext(expected: PlayerState) = editQueue(Commands.CLEAR_UP_NEXT, expected)
 
-    override fun moveInQueue(from: Int, to: Int) = exec { c ->
-        val n = c.mediaItemCount
-        if (from in 0 until n && to in 0 until n && from != to) c.moveMediaItem(from, to)
-    }
+    override fun moveInQueue(from: Int, to: Int, expected: PlayerState) =
+        editQueue(Commands.MOVE_IN_QUEUE, expected, from, to)
+
+    // An edit made against a disconnected controller must never run on a future connection.
+    private fun editQueue(action: String, expected: PlayerState, from: Int = -1, to: Int = -1) =
+        exec(deferUntilConnected = false) { c ->
+            if (!c.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) || !expected.sameQueueAs(_state.value)) return@exec
+            if (expected.queueRevision < 0 || expected.queueOccurrences.size != expected.queue.size) return@exec
+            val signature = queueSignature(expected.queue.size, expected.queueOccurrences::get) ?: return@exec
+            c.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), Bundle().apply {
+                putInt(Commands.ARG_INDEX, expected.currentIndex)
+                putLong(Commands.EXTRA_QUEUE_REVISION, expected.queueRevision)
+                putByteArray(Commands.ARG_OCCURRENCES, signature)
+                putInt(Commands.ARG_FROM, from)
+                putInt(Commands.ARG_TO, to)
+            })
+        }
 
     override fun setShuffle(enabled: Boolean) = exec { it.shuffleModeEnabled = enabled }
 

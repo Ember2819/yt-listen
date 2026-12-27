@@ -245,6 +245,9 @@ data class PlayerState(
     val speed: Float = 1f,
     val sleepTimerEndsAt: Long? = null, // epoch ms, null = off
     val sleepAtEndOfTrack: Boolean = false,
+    /** Structural queue changes only. Two occurrences of one track have distinct identities. */
+    val queueRevision: Long = 0,
+    val queueOccurrences: List<Long> = emptyList(),
 )
 
 enum class SortOrder { RECENTLY_ADDED, RECENTLY_PLAYED, TITLE, CHANNEL, DURATION, MOST_PLAYED }

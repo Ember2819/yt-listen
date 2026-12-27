@@ -27,13 +27,13 @@ class QueueEditsTest {
         player.playPause()
         val before = player.state.value
 
-        player.clearUpNext(before.queue, before.currentIndex)
+        player.clearUpNext(before)
 
-        val expected = before.copy(queue = history + current)
+        val expected = before.copy(queue = history + current, queueRevision = before.queueRevision + 1)
         assertEquals(expected, player.state.value)
         assertSame(duplicate, player.state.value.queue.first())
         assertSame(current, player.state.value.queue.last())
-        player.clearUpNext(before.queue, before.currentIndex)
+        player.clearUpNext(before)
         assertEquals(expected, player.state.value)
     }
 
@@ -44,7 +44,7 @@ class QueueEditsTest {
         player.next()
         val advanced = player.state.value
 
-        player.clearUpNext(presented.queue, presented.currentIndex)
+        player.clearUpNext(presented)
 
         assertEquals(advanced, player.state.value)
     }
@@ -55,7 +55,7 @@ class QueueEditsTest {
         player.addToQueue(track("added"))
         val edited = player.state.value
 
-        player.clearUpNext(presented.queue, presented.currentIndex)
+        player.clearUpNext(presented)
 
         assertEquals(edited, player.state.value)
     }
@@ -63,10 +63,40 @@ class QueueEditsTest {
     @Test fun progressDoesNotInvalidateConfirmationButReorderingDoes() {
         val queue = listOf(track("current"), track("a"), track("b"))
         val player = FakePlayerController(queue, simulate = false)
-        player.clearUpNext(listOf(queue[0], queue[2], queue[1]), 0)
+        player.clearUpNext(player.state.value.copy(queue = listOf(queue[0], queue[2], queue[1])))
         assertEquals(queue, player.state.value.queue)
-        player.clearUpNext(queue.map { it.copy(progress = 0.75f) }, 0)
+        player.clearUpNext(player.state.value.copy(queue = queue.map { it.copy(progress = 0.75f) }))
         assertEquals(queue.take(1), player.state.value.queue)
+    }
+
+    @Test fun replacingAnIdenticalQueueInvalidatesAllPendingEdits() {
+        val queue = listOf(track("A"), track("B"), track("A"))
+        val player = FakePlayerController(queue, simulate = false)
+        val old = player.state.value
+        player.playQueue(queue)
+        val current = player.state.value
+        player.clearUpNext(old)
+        player.moveInQueue(1, 0, old)
+        player.removeFromQueue(2, old)
+        assertSame(current, player.state.value)
+
+        player.moveInQueue(1, 0, current)
+        val moved = player.state.value
+        assertEquals(listOf("B", "A", "A"), moved.queue.map { it.id })
+        assertEquals(1, moved.currentIndex)
+        player.removeFromQueue(1, moved)
+        assertSame(moved, player.state.value)
+        player.removeFromQueue(0, moved)
+        assertEquals(listOf("A", "A"), player.state.value.queue.map { it.id })
+        assertEquals(0, player.state.value.currentIndex)
+    }
+
+    @Test fun equalRevisionCannotMaskADifferentOccurrenceOrTimeline() {
+        val displayed = PlayerState(queue = listOf(track("A"), track("A")), currentIndex = 0,
+            queueRevision = 31, queueOccurrences = listOf(1L, 2L))
+        assertTrue(displayed.sameQueueAs(displayed.copy(positionMs = 23_000)))
+        assertTrue(!displayed.sameQueueAs(displayed.copy(queueOccurrences = listOf(2L, 1L))))
+        assertTrue(!displayed.sameQueueAs(displayed.copy(queueRevision = -1)))
     }
 
     private fun track(id: String) = Track(
