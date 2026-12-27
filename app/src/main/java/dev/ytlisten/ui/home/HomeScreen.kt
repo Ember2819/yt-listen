@@ -223,6 +223,16 @@ fun HomeScreen() {
                                     TrackShelf(home.recent, playing, showMenu)
                                 }
                             }
+                            if (home.rediscover.isNotEmpty()) {
+                                item("rediscover") {
+                                    ShelfTitle("Rediscover", "Shuffle") { model.playRediscover(home.rediscover) }
+                                    TrackShelf(
+                                        home.rediscover, playing, showMenu,
+                                        localArtworkOnly = true,
+                                        onPlay = { model.playRediscover(home.rediscover, it.id) },
+                                    )
+                                }
+                            }
                             if (home.channels.isNotEmpty()) {
                                 item("channels") {
                                     ShelfTitle("Your channels", "See all") { nav.openLibrary(1) }
@@ -447,7 +457,14 @@ private fun HomeShelf(content: LazyListScope.() -> Unit) {
 }
 
 @Composable
-private fun TrackShelf(tracks: List<Track>, playing: PlaybackMarker, onMenu: (Track) -> Unit, resume: Boolean = false) {
+private fun TrackShelf(
+    tracks: List<Track>,
+    playing: PlaybackMarker,
+    onMenu: (Track) -> Unit,
+    resume: Boolean = false,
+    localArtworkOnly: Boolean = false,
+    onPlay: ((Track) -> Unit)? = null,
+) {
     val app = LocalApp.current
     val colors = Slate.colors
     val shape = RoundedCornerShape(Radius.s)
@@ -457,13 +474,22 @@ private fun TrackShelf(tracks: List<Track>, playing: PlaybackMarker, onMenu: (Tr
             val current = track.id == playing.id
             Column(
                 Modifier.width(width).tappable(
-                    onClick = { if (resume) app.resume(track) else app.play(tracks, index) },
+                    onClick = {
+                        when {
+                            onPlay != null -> onPlay(track)
+                            resume -> app.resume(track)
+                            else -> app.play(tracks, index)
+                        }
+                    },
                     onLongClick = { onMenu(track) }, onClickLabel = if (resume) "Resume" else "Play",
                     onLongClickLabel = "Track options",
                 ),
             ) {
                 Box(Modifier.fillMaxWidth().height(if (resume) 120.dp else width)) {
-                    Artwork(track.thumbnailUrl, Modifier.fillMaxSize(), shape, trimLetterbox = !resume)
+                    val artwork = track.thumbnailUrl?.takeIf {
+                        !localArtworkOnly || it.startsWith("file://") || it.startsWith('/')
+                    }
+                    Artwork(artwork, Modifier.fillMaxSize(), shape, trimLetterbox = !resume)
                     if (resume) {
                         Box(
                             Modifier.align(Alignment.BottomEnd).padding(8.dp).size(32.dp).background(colors.bg, CircleShape),

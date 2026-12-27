@@ -5,7 +5,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SortOrder
@@ -40,6 +39,7 @@ data class HomeState(
     val favourites: List<Track>,
     val channels: List<SavedChannel>,
     val playlists: List<HomePlaylist>,
+    val rediscover: List<Track> = emptyList(),
 ) {
     val isEmpty: Boolean get() = recent.isEmpty() && channels.isEmpty() && playlists.isEmpty()
 }
@@ -47,7 +47,10 @@ data class HomeState(
 private const val RESUME_MARGIN_MS = 15_000L
 
 internal fun Track.isResumable(): Boolean =
-    lastPositionMs > RESUME_MARGIN_MS &&
+    lastPositionMs > RESUME_MARGIN_MS && hasUnfinishedPosition()
+
+internal fun Track.hasUnfinishedPosition(): Boolean =
+    lastPositionMs > 0 &&
         (durationSec <= 0 || lastPositionMs < durationSec * 1000 - RESUME_MARGIN_MS)
 
 // Keep only a shelf's worth of history, even when thousands of tracks have been played.
@@ -126,7 +129,7 @@ internal class HomePlaylistCache {
     }
 }
 
-/** [all] arrives in most-recently-added order. Keep that order for playback from each shelf. */
+/** [all] arrives in most-recently-added order, which the library shelves retain. */
 internal fun homeState(
     all: List<Track>,
     channels: List<SavedChannel>,
@@ -134,19 +137,13 @@ internal fun homeState(
     hidden: Set<String>,
     playlistCache: HomePlaylistCache = HomePlaylistCache(),
     pinnedPlaylistIds: List<Long> = emptyList(),
+    trackShelfCache: HomeTrackShelfCache = HomeTrackShelfCache(),
 ): HomeState {
     val tracks = if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
     val (collections, playlistShortcuts) = playlistCache.resolve(tracks, playlists, pinnedPlaylistIds)
     val slots = 6 - playlistShortcuts.size
     val resume = tracks.lastHeard(10) { it.isResumable() }
-    val offline = mutableListOf<Track>()
-    val downloads = mutableListOf<Track>()
-    val favourites = mutableListOf<Track>()
-    for (track in tracks) {
-        if (track.downloadState == DownloadState.DONE && track.localPath != null) offline.add(track)
-        if (track.downloadState.showInDownloadStatus) downloads.add(track)
-        if (track.favorite) favourites.add(track)
-    }
+    val (offline, downloads, favourites, rediscover) = trackShelfCache.resolve(tracks)
     // Give finished tracks priority here. Incomplete ones already have a dedicated resume shelf.
     val history = tracks.lastHeard(slots + resume.size) { it.lastPlayedAt != null || it.playCount > 0 }
     val shortcuts = (
@@ -165,11 +162,13 @@ internal fun homeState(
         favourites = favourites,
         channels = channels,
         playlists = collections,
+        rediscover = rediscover,
     )
 }
 
 class HomeViewModel(private val deps: UiDeps, private val app: AppViewModel) : ViewModel() {
     private val playlistCache = HomePlaylistCache()
+    private val trackShelfCache = HomeTrackShelfCache()
 
     val state: StateFlow<HomeState?> = combine(
         deps.library.tracks(SortOrder.RECENTLY_ADDED),
@@ -178,11 +177,20 @@ class HomeViewModel(private val deps: UiDeps, private val app: AppViewModel) : V
         app.hidden,
         deps.settings.settings.map { it.pinnedPlaylistIds }.distinctUntilChanged(),
     ) { tracks, channels, playlists, hidden, pinnedPlaylistIds ->
-        homeState(tracks, channels, playlists, hidden, playlistCache, pinnedPlaylistIds)
+        homeState(tracks, channels, playlists, hidden, playlistCache, pinnedPlaylistIds, trackShelfCache)
     }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(5000), null)
 
     var refreshing by mutableStateOf(false)
         private set
+
+    fun playRediscover(tracks: List<Track>, selectedId: String? = null) {
+        val hidden = app.hidden.value
+        val visible = if (hidden.isEmpty()) tracks else tracks.filterNot { it.id in hidden }
+        if (visible.isEmpty() || (selectedId != null && visible.none { it.id == selectedId })) return
+        val queue = rediscoverQueue(visible, selectedId, deps.hasNetwork())
+        if (queue == null) app.message("Connect to the internet to stream these tracks.")
+        else app.play(queue.tracks, queue.index, shuffle = selectedId == null)
+    }
 
     fun refresh() {
         if (refreshing) return
