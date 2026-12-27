@@ -22,8 +22,30 @@ Compile check: `./gradlew :app:compileDebugKotlin -q`. Full APK: `./gradlew :app
 UI → `AppContainer` (`search`, `library`, `player`, `settings`) → engine.
 `library.addVideo()` inserts a Track (QUEUED) and enqueues a WorkManager download job, which
 resolves an audio stream through the extractor fallback chain, downloads it to app storage, and updates the row.
-`player` is a facade over a Media3 `MediaController` connected to `PlaybackService` (MediaSessionService), so
+`player` is a facade over a Media3 `MediaController` connected to `PlaybackService` (MediaLibraryService), so
 playback survives screen-off and shows the native media notification / lockscreen / quick-settings player.
+
+### Queue and listening history
+
+The service assigns an occurrence number to each queue entry, including repeated tracks. The controller sends the
+displayed queue revision, current index and a digest of the occurrence numbers with remove, drag and clear requests.
+The service verifies these before editing. A playlist addition uses a single Media3 batch.
+
+`ShufflingPlayer` reorders the ranges on either side of the current source to keep its position and buffer.
+The saved order uses indices into the saved queue because occurrence numbers are local to the process. Startup and
+Media3 resumption share one restore. Unsaved streams retain a title, artist and duration in the local playback store.
+The resolver obtains a new stream URL on demand. A saved track removed from the library drops out on restore.
+
+`PlaybackBookmarks` orders long-track position writes and reads. A newer seek cancels a pending resume.
+Listening time uses the elapsed clock and splits at local midnight. Stats resets run in sequence with writes,
+so a delayed flush can only count the portion of playback after the reset.
+
+### Offline downloads
+
+Playlist downloads take the missing IDs confirmed by the listener and recheck membership and local files before
+queuing each track. Workers for an ID run one at a time. A worker commits completion only if the row is still
+downloading and the file move succeeds. Progressive transfers check response ranges and compare any saved prefix
+when a server ignores a range request. HLS and progressive transfers keep incompatible partials separate.
 
 ## Now playing and appearance
 `SpectrumTap` reads decoded PCM between silence skipping and speed adjustment. It timestamps 16 FFT bands for
@@ -66,20 +88,25 @@ length within seconds; no unasked-for live/cover/sped-up versions). The matches 
 shared-link sheet, library, downloads and player treat them like any YouTube video.
 
 ## Navidrome (Subsonic) servers
-`extract/Navidrome.kt` lets the listener stream their own music from a Navidrome server (or any Subsonic-API server)
-instead of downloading it. `NavidromeRepository` (`core/Contracts.kt`) signs in and browses albums, artists, playlists
-and search results; songs come back as ordinary `VideoItem`s with `nd.<song id>` ids (`NavidromeId`), so the player,
-queue, library and stats treat them like any other track. `StreamResolver` sends those ids to `NavidromeBackend`,
-which returns a signed `/rest/stream` URL (the original file, or 128 kbps MP3 on Data saver). Adding a server song
-to the library downloads it from the server like any other track. Plays are scrobbled back to the server.
+`extract/Navidrome.kt` lets the listener stream or download their own music from a Navidrome or Subsonic server.
+`NavidromeRepository` (`core/Contracts.kt`) signs in and browses albums, artists, playlists and search results.
+Songs are ordinary `VideoItem`s with IDs of the form `nd.<account>~<song id>`. The account key is derived from the
+normalised server URL and username, so changing the password preserves the library. Pre-upgrade `nd.<song id>`
+rows stay bound to their original account. Backups include that key in track IDs and playlist entries when known.
+A legacy backup with no account information depends on the user connecting the original account first.
+
+`StreamResolver` sends those IDs to `NavidromeBackend`, which returns a signed `/rest/stream` URL (the original
+file, or 128 kbps MP3 on Data saver). Sign-in changes invalidate remote resolutions and cancel server transfers.
+Signed cover URLs stay out of the track database, system media metadata and backups. Downloaded songs and local
+artwork remain available offline. Scrobbles and server lyrics require the matching account.
 
 The connected server has its own tab. `core/ServerMix.kt` sequences up to 25 distinct server songs
 from random tracks, starred tracks, frequent albums or the newest albums. Previewing and regenerating
 a mix are read-only. Save checks the account again and calls `createPlaylist` with the ordered song IDs.
 Disconnecting clears the tab’s saved back stack, including mix previews.
 
-- The password is never stored: requests carry `t = md5(password + salt)` and `s = salt`, per the Subsonic API.
-  Servers that refuse tokens (error 41, e.g. LDAP sign-in) get the hex-encoded password (`p=enc:…`) instead.
+- The usual sign-in stores a token and salt for Subsonic requests. Servers that refuse tokens (error 41, e.g.
+  LDAP sign-in) require a reversible hex-encoded password (`p=enc:…`) in the same private sign-in store.
 - The sign-in lives in its own DataStore file (`navidrome.preferences_pb`), excluded from backups
   (`res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`).
 - `usesCleartextTraffic` is on so `http://` servers on a home network or VPN work; everything else Listen talks to is

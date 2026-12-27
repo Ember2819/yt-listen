@@ -19,26 +19,31 @@
 ## Features
 
 - Search YouTube videos and channels, and follow channels in your library
+- Search saved playlists and channels in **Library**. Open a playlist’s menu to pin it to the top or add its tracks to the queue in saved order. Pinned playlists with tracks also come first in Home shortcuts
+- Use **Find in playlist** to match track titles and channels, and sort by title, channel or duration. Play and shuffle use the visible tracks. The saved order stays the same
+- Choose **Download playlist** to queue missing audio for the whole playlist, including tracks hidden by a search. Check the count before confirming. Tracks you add later need a separate download
 - Import public or unlisted YouTube and YouTube Music playlists from **Library → Playlists → Import link** or share a link to Listen. Preview the track count and choose whether to download the audio. New tracks stream by default
 - Open **Now playing → Lyrics** for free synced or plain lyrics. Tap a timed line to seek. Listen looks up the song on LRCLIB when you open the view. Songs on your Navidrome server use only that server
 - Jump around long mixes and podcasts by chapter. **Now playing** parts the seek bar where chapters start and names the one playing. Tap the name to see them all. They come from YouTube’s own chapters or a tracklist with times in the description, and downloads keep them offline
 - Add the resizable **Listen** player widget from your Android launcher for artwork and playback controls
 - Ask Android Auto to play a saved song, artist or playlist by name. A general play request resumes your queue
-- Use **Settings → Library backup** to export a compressed `.listen` file or merge one into your library. It includes tracks, favourites, ordered playlists, saved channels and per-track play history. Audio and sign-in details stay on the device. Server songs require the original Navidrome server
+- Use **Settings → Library backup** to export a compressed `.listen` file or merge one into your library. It includes tracks, favourites, ordered playlists, saved channels and per-track play history. Audio, playlist pins and sign-in details stay on the device
 - Play and download music straight from SoundCloud: share, paste or copy a link to a track, set or artist. Tracks SoundCloud doesn't stream freely (Go+, DRM-protected or blocked in your region) are found on YouTube instead
 - Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
-- Search itself only searches YouTube
-- Downloads audio to your device for offline playback
+- The main Search tab searches YouTube. Library filters work offline
 - Connect a Navidrome or Subsonic server in **Settings → Navidrome** to unlock its own tab. Browse albums, artists and playlists, search your server, or shuffle the whole collection
+- To stream a restored server song, use the original server address and username. Older backups lack an account identifier, so connect to that account before importing them
 - Open **Navidrome → Mixes** for a random selection, favourites, most-played albums or recent additions. Refresh for a new mix, play it immediately or save it as a playlist on your server. Mixes use only your server’s songs
 - Home shortcuts for recent listening and playlists, with filters for favourites, playlists and offline tracks
+- **Rediscover** on Home brings back up to ten saved tracks you’ve played at least three times and last heard four or more weeks ago. It appears once three tracks qualify and leaves unfinished tracks in Continue listening
 - A live frequency spectrum in Now playing, drawn from playback audio without microphone access
 - Turn on **Settings → Playback → Haptic bass** to feel kick drums and bass lines as vibrations, at your media vibration strength
 - Turn on **Settings → Appearance → Dither accents** for spectrum bars that dissolve into pixels, textured playback bars that dissolve into a dithered playhead, and dithered fades on Home and above the bottom bar. Adjust the strength with **Dither intensity**
-- Nine colour palettes in System, Light, Dark or Black mode. In **Settings → Appearance**, choose your own photo or a built-in wallpaper and adjust blur from 0 to 100%
+- Fifteen colour palettes in System, Light, Dark or Black mode. In **Settings → Appearance**, choose your own photo or a built-in wallpaper and adjust blur from 0 to 100%
 - Pick **Arcticons** in **Settings → Appearance → App icon** for a white-outline launcher icon. For launchers with a custom icon picker, use the [transparent PNG](assets/icon-arcticons.png)
 - Background playback with lock-screen and notification controls
-- Queue, shuffle, repeat, playlists and a sleep timer
+- Tap **View queue** after adding tracks. **Clear up next** removes only the tracks after the current one. Shuffle, repeat and the queue position survive a restart
+- Set a sleep timer for a duration or choose **End of track**. Skipping the selected track cancels the end-of-track timer
 - Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp
 - Built-in updates from GitHub Releases
 

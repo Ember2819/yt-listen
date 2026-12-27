@@ -172,14 +172,15 @@ internal fun LibraryImportResult.summary(): String {
         if (tracksUpdated > 0) add("Updated ${plural(tracksUpdated, "existing track")}.")
         if (playlistsUpdated > 0) add("Added songs to ${plural(playlistsUpdated, "existing playlist")}.")
         if (skippedTracks > 0) add("Skipped ${plural(skippedTracks, "unsupported track")}.")
-        if (serverTracksAdded > 0) add("Server tracks need the original Navidrome server.")
+        if (serverTracksAdded > 0) add("Stream server tracks with the original Navidrome account.")
         if (isEmpty()) add("Everything in this backup is already in your library.")
     }.joinToString(" ")
 }
 
 internal const val IMPORT_CONSEQUENCES =
     "Merge tracks, favourites, playlists and channels. Existing downloads and titles stay in place. " +
-        "New tracks stream until you download them. Play history and channel auto-download preferences are included."
+        "New tracks stream until you download them. Play history and channel auto-download preferences are included. " +
+        "For older backups with server tracks, sign in to the original Navidrome account first."
 
 /** The rows inside the "Library backup" settings group. */
 @Composable
@@ -214,7 +215,7 @@ internal fun LibraryBackupContent(
                 Text("Export or import your library", style = Slate.type.bodyStrong)
                 Text(
                     "Save tracks, favourites, playlists, channels and per-track play history in a small .${LibraryTransfer.EXTENSION} file. " +
-                        "Audio, sign-in details and daily listening stats stay on this device.",
+                        "Audio, playlist pins, sign-in details and daily listening stats stay on this device.",
                     style = Slate.type.small,
                     color = colors.textSecondary,
                 )
