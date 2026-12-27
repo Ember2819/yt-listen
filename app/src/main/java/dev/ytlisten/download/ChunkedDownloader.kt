@@ -135,7 +135,7 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
             // A whole-file response must match the saved prefix before we append or accept EOF.
             val whole = !useRangeParam && r.code == 200
             val prefixLength = if (whole) start else 0L
-            val range = if (r.code == 206) responseRange(r.header("Content-Range"), start, end) else null
+            val range = if (r.code == 206) responseRange(r.headers("Content-Range").singleOrNull(), start, end) else null
             val totalFromServer = range?.total ?: if (whole) body.contentLength() else -1L
             if (whole && (r.header("Content-Range") != null || totalFromServer in 0L until start)) {
                 throw StreamRejectedException(r.code, "Unexpected whole-file response")
@@ -144,6 +144,10 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
                 throw StreamRejectedException(r.code, "Stream size changed during download")
             }
             val expected = range?.length ?: if (whole) Long.MAX_VALUE else end - start + 1
+            val declared = body.contentLength()
+            if (declared > expected || (range != null && declared >= 0 && declared != expected)) {
+                throw StreamRejectedException(r.code, "Response length does not match the requested range")
+            }
             var written = 0L
             val buf = ByteArray(64 * 1024)
             // A retried chunk replaces any partial bytes from the failed attempt.
@@ -174,6 +178,12 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
                     val n = input.read(buf, 0, minOf(buf.size.toLong(), expected - written).toInt())
                     serverSession?.checkCurrent()
                     if (n < 0) break
+                    // A close-delimited or chunked response has no length to compare above. Check its
+                    // end before appending the last bytes, or a retry could trust a corrupt complete part.
+                    if (!whole && declared < 0 && written + n == expected && input.read() != -1) {
+                        raf.setLength(start)
+                        throw StreamRejectedException(r.code, "Response exceeds the requested range")
+                    }
                     raf.write(buf, 0, n)
                     written += n
                     if (written - lastReport > 256 * 1024) { lastReport = written; onChunkProgress(written, totalFromServer) }

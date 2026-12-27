@@ -249,6 +249,28 @@ class ChunkedDownloaderTest {
         assertThrows(IOException::class.java) { transfer(-1) }
     }
 
+    @Test fun duplicateResponseRangesCannotHideAConflictingOffset() {
+        serveAfterPrefix {
+            "206 Partial Content\r\nContent-Range: bytes 0-3/8\r\nContent-Range: bytes 4-7/8" to prefix
+        }
+        assertEquals(206, assertThrows(StreamRejectedException::class.java) { transfer(-1) }.code)
+        assertArrayEquals(prefix, part.readBytes())
+    }
+
+    @Test fun partialResponseWithAContradictoryLengthCannotHideTrailingBytes() {
+        serveAfterPrefix {
+            "206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nContent-Length: 8" to data.copyOf(8)
+        }
+        assertEquals(206, assertThrows(StreamRejectedException::class.java) { transfer(-1) }.code)
+        assertArrayEquals(prefix, part.readBytes())
+    }
+
+    @Test fun partialResponseWithoutLengthCannotContainMoreThanItsRange() {
+        serveAfterPrefix { "206 Partial Content\r\nContent-Range: bytes 4-7/8" to data.copyOf(8) }
+        assertEquals(206, assertThrows(StreamRejectedException::class.java) { transfer(-1) }.code)
+        assertArrayEquals(prefix, part.readBytes())
+    }
+
     @Test fun aMatchingPartialFileResumesAtItsExactLength() {
         val partial = data.copyOf(12_345)
         part.writeBytes(partial)
