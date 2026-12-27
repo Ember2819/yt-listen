@@ -475,7 +475,7 @@ class LibraryBackupTest {
         assertTrue(plan.newPlaylists.isEmpty())
     }
 
-    @Test fun incompleteContainmentKeepsTheStablePairing() {
+    @Test fun incompleteContainmentKeepsTheExactPair() {
         val source = sampleLibrary.copy(
             playlists = listOf(PlaylistEntity(1, "Twin", 100), PlaylistEntity(2, "Twin", 100)),
             refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, sc, 0)),
@@ -486,9 +486,34 @@ class LibraryBackupTest {
         val backup = read(export(source))
 
         val (merged, summary) = local.import(backup)
+        assertEquals(1, summary.playlistsUpdated)
+        assertEquals(listOf(sc), merged.trackIdsOf(1))
+        assertEquals(listOf(yt, nd), merged.trackIdsOf(2))
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
+    }
+
+    @Test fun exactPairStaysUntouchedWhenFallbackAppendsAndCreatesCopies() {
+        val source = sampleLibrary.copy(
+            tracks = sampleLibrary.tracks + track(yt2),
+            playlists = List(4) { PlaylistEntity(it + 1L, "Twin", 100) },
+            refs = listOf(
+                PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, yt, 0),
+                PlaylistTrackRef(3, nd, 0), PlaylistTrackRef(3, sc, 1), PlaylistTrackRef(4, yt2, 0),
+            ),
+        )
+        val local = source.copy(
+            playlists = source.playlists.take(3).reversed(),
+            refs = listOf(PlaylistTrackRef(1, yt2, 0), PlaylistTrackRef(2, sc, 0), PlaylistTrackRef(3, sc, 0)),
+        )
+        val backup = read(export(source))
+
+        val (merged, summary) = local.import(backup)
+        assertEquals(1, summary.playlistsAdded)
         assertEquals(2, summary.playlistsUpdated)
-        assertEquals(listOf(sc, nd), merged.trackIdsOf(1))
-        assertEquals(listOf(yt, sc), merged.trackIdsOf(2))
+        assertEquals(listOf(yt2), merged.trackIdsOf(1))
+        assertEquals(listOf(sc, nd), merged.trackIdsOf(2))
+        assertEquals(listOf(sc, yt), merged.trackIdsOf(3))
+        assertEquals(listOf(nd, sc), merged.trackIdsOf(4))
         assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
     }
 
@@ -543,6 +568,33 @@ class LibraryBackupTest {
         assertTrue(plan.newPlaylists.isEmpty())
         assertTrue(plan.appends.isEmpty())
         assertEquals(LibraryImportResult(0, 0, 0, 0), summary)
+    }
+
+    @Test fun largeIncompleteGroupReimportsWithStableIdOrder() {
+        val count = 404
+        val localOnly = "abcdefghij0"
+        val repeated = "abcdefghij1"
+        val source = sampleLibrary.copy(
+            tracks = sampleLibrary.tracks + listOf(track(yt2), track(repeated)),
+            playlists = List(count) { PlaylistEntity(it + 1L, "Twin", 100) },
+            refs = listOf(
+                PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, yt, 0),
+                PlaylistTrackRef(3, nd, 0), PlaylistTrackRef(3, sc, 1), PlaylistTrackRef(4, yt2, 0),
+            ) + List(count - 4) { PlaylistTrackRef(it + 5L, repeated, 0) },
+        )
+        val local = source.copy(
+            tracks = source.tracks + track(localOnly),
+            refs = listOf(PlaylistTrackRef(1, yt2, 0), PlaylistTrackRef(2, sc, 0)) +
+                List(count - 2) { PlaylistTrackRef(it + 3L, localOnly, 0) },
+        )
+        val backup = read(export(source))
+
+        // On reimport the repeated membership alone exhausts the containment budget.
+        val (merged, summary) = local.import(backup)
+        assertEquals(count, summary.playlistsUpdated)
+        assertEquals(listOf(yt2, nd), merged.trackIdsOf(1))
+        assertEquals(listOf(localOnly, yt2), merged.trackIdsOf(4))
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
     }
 
     @Test fun mergesIntoExistingTracksWithoutLosingAnything() {

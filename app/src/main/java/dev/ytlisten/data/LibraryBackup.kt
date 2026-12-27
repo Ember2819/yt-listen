@@ -368,9 +368,9 @@ internal data class ImportPlan(
  *  - Playlists are matched by name and creation time, so two different playlists with the same name stay apart and
  *    one already imported is found again. If both fields coincide, prefer identical track memberships, then
  *    local playlists that contain all the backed-up tracks. Use these matches when they cover the smaller
- *    group. When coverage is incomplete or the search reaches its work limit, pair in backup order to the
- *    oldest local IDs. A matched playlist keeps its order and gains missing tracks at the end. A playlist
- *    renamed since import counts as a different one.
+ *    group. Otherwise pair in backup order to the oldest local IDs, keeping exact matches when containment
+ *    is guaranteed to finish on reimport. A matched playlist keeps its order and gains missing tracks at the
+ *    end. A playlist renamed since import counts as a different one.
  *  - Channels are matched by id; existing ones are left alone. New ones keep their auto-download setting, starting
  *    from the next refresh (only uploads published after that are added).
  */
@@ -467,19 +467,30 @@ internal object LibraryImportPlanner {
             // their remaining endpoints could pair by transitivity of containment.
             val used = group.mapNotNullTo(HashSet()) { matches[it.index] }
             val remainingCandidates = candidates.filter { it !in used }
+            val remainingIncoming = group.filter { matches[it.index] == null }
             // Search from the end so any copies left to create are the earliest of their membership.
             // On reimport those copies are matched exactly first, leaving the same successful searches.
-            val remainingIncoming = group.filter { matches[it.index] == null }.asReversed()
+            val searchOrder = remainingIncoming.asReversed()
             // Size the budget from the whole backup group so newly exact copies leave it unchanged.
             val budget = minOf(2_000_000L, group.sumOf { 256L + 8L * it.value.trackIds.size })
-            val owners = matchByContainment(remainingIncoming, remainingCandidates.map { memberships.getValue(it) }, unmatched, budget)
+            val owners = matchByContainment(searchOrder, remainingCandidates.map { memberships.getValue(it) }, unmatched, budget)
             if (owners == null) {
-                // Appending can create new exact or containment matches. Use ID order for the entire group
-                // when falling back, so reimporting either uses that same order or needs no appends.
-                group.forEachIndexed { offset, playlist -> matches[playlist.index] = candidates.getOrNull(offset) }
+                // Keeping exact pairs leaves a full containment matching after appends. The same exact
+                // pairs and any new copies can be matched exactly on reimport, so the remaining work can
+                // be bounded by today's unmatched lists. Each search visits each possible pair at most once.
+                val checksPerCandidate = remainingIncoming.sumOf { 1L + it.value.trackIds.size }
+                if (checksPerCandidate <= budget / remainingIncoming.size / remainingCandidates.size) {
+                    remainingIncoming.forEachIndexed { offset, playlist ->
+                        matches[playlist.index] = remainingCandidates.getOrNull(offset)
+                    }
+                } else {
+                    // A search that runs out of budget on reimport needs the same ID-order pairing,
+                    // even if appends have changed which playlists match exactly.
+                    group.forEachIndexed { offset, playlist -> matches[playlist.index] = candidates.getOrNull(offset) }
+                }
             } else {
                 for ((local, owner) in owners.withIndex()) {
-                    if (owner >= 0) matches[remainingIncoming[owner].index] = remainingCandidates[local]
+                    if (owner >= 0) matches[searchOrder[owner].index] = remainingCandidates[local]
                 }
             }
         }
