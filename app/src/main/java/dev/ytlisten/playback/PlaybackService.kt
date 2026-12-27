@@ -86,7 +86,8 @@ class PlaybackService : MediaLibraryService() {
 
     private var sleepJob: Job? = null
     private var sleepEndsAt: Long? = null
-    private var sleepAtEndOfTrack = false
+    private var sleepOccurrence: Long? = null
+    private val sleepAtEndOfTrack get() = sleepOccurrence != null
     private var queueRevision = 0L
     /** "Loop playlists": with repeat off, a finished queue starts over from its first track. */
     private var loopQueue = false
@@ -269,11 +270,12 @@ class PlaybackService : MediaLibraryService() {
 
     private fun snapshot(): PlaybackSnapshot {
         val queue = queueForSave()
+        val start = QueueStart.forSave(exo.currentMediaItemIndex, exo.currentPosition, exo.playbackState == Player.STATE_ENDED)
         return PlaybackSnapshot(
             queueIds = queue.ids,
             streams = queue.streams,
-            index = exo.currentMediaItemIndex,
-            positionMs = exo.currentPosition.coerceAtLeast(0),
+            index = start.index,
+            positionMs = start.positionMs,
             shuffle = exo.shuffleModeEnabled,
             repeat = when (exo.repeatMode) { Player.REPEAT_MODE_ALL -> RepeatMode.ALL; Player.REPEAT_MODE_ONE -> RepeatMode.ONE; else -> RepeatMode.OFF },
             speed = exo.playbackParameters.speed,
@@ -422,6 +424,8 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Skipping or replacing the armed occurrence must not put a later track to sleep.
+            if (sleepAtEndOfTrack && sleepOccurrence != mediaItem?.queueOccurrence) setSleepAtEndOfTrack(false)
             countedCurrent = false
             errorRetries = 0
             // Credit the time so far to the track that just ended, then start timing the new one.
@@ -474,6 +478,8 @@ class PlaybackService : MediaLibraryService() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
+                // Replaying a single item may seek within the same window without a transition.
+                countedCurrent = false
                 exo.currentMediaItem?.mediaId?.let { id -> engine.scope.launch { engine.library.savePosition(id, 0) } }
                 if (sleepAtEndOfTrack) setSleepAtEndOfTrack(false)
                 // playWhenReady is false when a sleep timer paused at the end, which must not loop.
@@ -684,8 +690,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun setSleepAtEndOfTrack(enabled: Boolean) {
-        sleepAtEndOfTrack = enabled
-        exo.pauseAtEndOfMediaItems = enabled
+        sleepOccurrence = if (enabled) exo.currentMediaItem?.queueOccurrence?.takeIf { it != 0L } else null
+        exo.pauseAtEndOfMediaItems = sleepAtEndOfTrack
         publishExtras()
     }
 
@@ -769,7 +775,14 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
                 Commands.SET_SLEEP_TIMER -> setSleepTimer(args.getInt(Commands.ARG_MINUTES, 0))
-                Commands.SET_SLEEP_END_OF_TRACK -> setSleepAtEndOfTrack(args.getBoolean(Commands.ARG_ENABLED, false))
+                Commands.SET_SLEEP_END_OF_TRACK -> {
+                    val enabled = args.getBoolean(Commands.ARG_ENABLED, false)
+                    val expected = args.getLong(Commands.ARG_OCCURRENCE, 0L)
+                    if (enabled && expected != 0L && expected != exo.currentMediaItem?.queueOccurrence) {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_INVALID_STATE))
+                    }
+                    setSleepAtEndOfTrack(enabled)
+                }
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -895,6 +908,7 @@ object Commands {
     const val REMOVE_FROM_QUEUE = "dev.ytlisten.REMOVE_FROM_QUEUE"
     const val MOVE_IN_QUEUE = "dev.ytlisten.MOVE_IN_QUEUE"
     const val ARG_OCCURRENCES = "occurrences"
+    const val ARG_OCCURRENCE = "occurrence"
     const val ARG_FROM = "from"
     const val ARG_TO = "to"
     const val EXTRA_QUEUE_REVISION = "queue_revision"

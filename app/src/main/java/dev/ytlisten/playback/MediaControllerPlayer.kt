@@ -362,8 +362,15 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         c.sendCustomCommand(SessionCommand(Commands.SET_SLEEP_TIMER, Bundle.EMPTY), Bundle().apply { putInt(Commands.ARG_MINUTES, minutes) })
     }
 
-    override fun setSleepAtEndOfTrack(enabled: Boolean) = exec { c ->
-        c.sendCustomCommand(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY), Bundle().apply { putBoolean(Commands.ARG_ENABLED, enabled) })
+    override fun setSleepAtEndOfTrack(enabled: Boolean) = exec(deferUntilConnected = !enabled) { c ->
+        val args = Bundle().apply {
+            putBoolean(Commands.ARG_ENABLED, enabled)
+            if (enabled) {
+                val target = c.currentMediaItem?.queueOccurrence?.takeIf { it != 0L } ?: return@exec
+                putLong(Commands.ARG_OCCURRENCE, target)
+            }
+        }
+        c.sendCustomCommand(SessionCommand(Commands.SET_SLEEP_END_OF_TRACK, Bundle.EMPTY), args)
     }
 
     companion object {
