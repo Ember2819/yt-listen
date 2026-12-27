@@ -214,29 +214,29 @@ class PlaybackService : MediaLibraryService() {
         trackResolver.invalidate(id, rejected = false)
     }
 
-    private fun discardStaleServerBuffers(): Boolean {
+    private fun discardStaleServerBuffers() {
         val current = exo.currentMediaItem
         if (current != null && trackResolver.hasStaleServerBuffer(current.serverSourceKey)) {
             closeRemoteSource(current.mediaId)
-            return true
+            return
         }
         val currentIndex = exo.currentMediaItemIndex
-        var replaced = false
         for (index in 0 until exo.mediaItemCount) {
             if (index == currentIndex) continue
             val item = exo.getMediaItemAt(index)
             if (trackResolver.hasStaleServerBuffer(item.serverSourceKey)) {
                 // Recreate this occurrence's source in place, keeping the playing source and its position.
                 exo.replaceMediaItem(index, item.withFreshServerSource())
-                replaced = true
             }
         }
-        return replaced
     }
 
     /** Flush buffered audio on Media3's playback thread before the new account becomes visible. */
     private suspend fun beforeServerChange() = withContext(Dispatchers.Main.immediate) {
-        if (!scope.isActive || !discardStaleServerBuffers()) return@withContext
+        if (!scope.isActive) return@withContext
+        discardStaleServerBuffers()
+        // The application thread may already see an all-local queue while the renderer is still
+        // processing a removal of the old server item. Wait for those earlier edits as well.
         val flushed = CompletableDeferred<Unit>()
         if (Handler(exo.playbackLooper).post { flushed.complete(Unit) }) {
             select<Unit> {
