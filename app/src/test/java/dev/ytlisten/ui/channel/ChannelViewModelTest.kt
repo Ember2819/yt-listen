@@ -1,0 +1,244 @@
+package dev.ytlisten.ui.channel
+
+import androidx.lifecycle.viewModelScope
+import dev.ytlisten.core.ChannelDetails
+import dev.ytlisten.core.ChannelItem
+import dev.ytlisten.core.Page
+import dev.ytlisten.core.SearchRepository
+import dev.ytlisten.core.VideoItem
+import dev.ytlisten.ui.common.AppViewModel
+import dev.ytlisten.ui.common.UiDeps
+import dev.ytlisten.ui.preview.FakeContainer
+import java.io.IOException
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChannelViewModelTest {
+    private data class Cursor(val value: String)
+
+    private val resolvedChannel = ChannelItem("resolved-channel", "Channel", null)
+    private val first = video("first")
+    private val second = video("second")
+    private val third = video("third")
+    private lateinit var app: AppViewModel
+    private lateinit var model: ChannelViewModel
+
+    @Before fun setup() {
+        Dispatchers.setMain(StandardTestDispatcher())
+    }
+
+    @After fun teardown() {
+        if (::model.isInitialized) model.viewModelScope.cancel()
+        if (::app.isInitialized) app.viewModelScope.cancel()
+        Dispatchers.resetMain()
+    }
+
+    @Test fun duplicateAndEmptyPagesAdvanceAndCyclesKeepTheLastVideos() = runTest {
+        val requests = mutableListOf<Any?>()
+        val overlap = Cursor("overlap")
+        createModel(firstPage = { details(listOf(first, first), overlap) }) { token ->
+            requests += token
+            when (token) {
+                overlap -> Page(listOf(first.copy(title = "Duplicate")), "empty")
+                "empty" -> Page(emptyList(), "new")
+                "new" -> Page(listOf(first, second, second), "last")
+                "last" -> Page(listOf(third), overlap.copy())
+                else -> error("Unexpected token $token")
+            }
+        }
+        runCurrent()
+        assertEquals(listOf(first), model.videos)
+        model.startSelecting(first.id)
+        model.toggle("unloaded")
+
+        model.loadMore()
+        model.loadMore()
+        runCurrent()
+        assertEquals(listOf(overlap, "empty", "new"), requests)
+        assertEquals(listOf(first, second), model.videos)
+        assertEquals(setOf(first.id), model.selection)
+        assertEquals("last", model.nextPage)
+        model.toggleAll()
+        assertEquals(setOf(first.id, second.id), model.selection)
+
+        model.loadMore()
+        runCurrent()
+        assertEquals(listOf(overlap, "empty", "new", "last"), requests)
+        assertEquals(listOf(first, second, third), model.videos)
+        assertNull(model.nextPage)
+        assertFalse(model.pagingPaused)
+        assertFalse(model.loadingMore)
+    }
+
+    @Test fun emptyFirstPageCanPauseAndResumeAtItsAdvancingToken() = runTest {
+        val requests = mutableListOf<Any?>()
+        createModel(firstPage = { details(emptyList(), 1) }) { token ->
+            requests += token
+            when (token) {
+                1, 2, 3 -> Page(emptyList(), (token as Int) + 1)
+                4 -> Page(listOf(first), 4)
+                else -> error("Unexpected token $token")
+            }
+        }
+        runCurrent()
+        model.loadMore()
+        runCurrent()
+        assertTrue(model.videos.isEmpty())
+        assertTrue(model.pagingPaused)
+        assertFalse(model.loadingMore)
+        assertEquals(4, model.nextPage)
+
+        model.loadMore()
+        runCurrent()
+        assertEquals(listOf(1, 2, 3), requests)
+        model.loadMore(retry = true)
+        runCurrent()
+        assertEquals(listOf(1, 2, 3, 4), requests)
+        assertEquals(listOf(first), model.videos)
+        assertNull(model.nextPage)
+        assertFalse(model.pagingPaused)
+    }
+
+    @Test fun retryRequestsOnlyTheFailedPageAndRemainsManualUntilItSucceeds() = runTest {
+        val requests = mutableListOf<Any?>()
+        var fail = true
+        createModel(firstPage = { details(listOf(first), "overlap") }) { token ->
+            requests += token
+            when (token) {
+                "overlap" -> Page(listOf(first), "failed")
+                "failed" -> if (fail) throw IOException() else Page(listOf(second), null)
+                else -> error("Unexpected token $token")
+            }
+        }
+        runCurrent()
+        model.loadMore()
+        runCurrent()
+        assertEquals("failed", model.nextPage)
+        assertNotNull(model.moreError)
+        assertFalse(model.loadingMore)
+        model.loadMore()
+        runCurrent()
+        assertEquals(listOf("overlap", "failed"), requests)
+
+        fail = false
+        model.loadMore(retry = true)
+        model.loadMore(retry = true)
+        runCurrent()
+        assertEquals(listOf("overlap", "failed", "failed"), requests)
+        assertEquals(listOf(first, second), model.videos)
+        assertNull(model.nextPage)
+        assertNull(model.moreError)
+        assertFalse(model.loadingMore)
+    }
+
+    @Test fun reloadDiscardsStaleFailuresAndResetsTokensAndSelections() = runTest {
+        lateinit var oldPage: Continuation<Page<VideoItem>>
+        lateinit var oldLoad: Continuation<ChannelDetails>
+        lateinit var newPage: Continuation<Page<VideoItem>>
+        var loads = 0
+        val requests = mutableListOf<Any?>()
+        createModel(firstPage = {
+            when (++loads) {
+                1 -> details(listOf(first, second), "overlap")
+                2 -> suspendCoroutine { oldLoad = it }
+                3 -> details(listOf(second), "overlap")
+                4 -> details(emptyList(), null)
+                else -> error("Unexpected channel load")
+            }
+        }) { token ->
+            requests += token
+            when (requests.size) {
+                1 -> Page(emptyList(), "pending")
+                2 -> suspendCoroutine { oldPage = it }
+                3 -> Page(emptyList(), "pending")
+                4 -> suspendCoroutine { newPage = it }
+                else -> error("Unexpected token $token")
+            }
+        }
+        runCurrent()
+        model.startSelecting("unloaded")
+        assertTrue(model.selection.isEmpty())
+        model.toggleAll()
+        model.loadMore()
+        runCurrent()
+        assertTrue(model.loadingMore)
+        model.load()
+        model.loadMore()
+        runCurrent()
+        assertTrue(model.loading)
+        assertFalse(model.loadingMore)
+        assertEquals(listOf("overlap", "pending"), requests)
+
+        model.load()
+        runCurrent()
+        assertEquals(listOf(second), model.videos)
+        assertEquals(setOf(second.id), model.selection)
+        assertTrue(model.selecting)
+        model.loadMore()
+        runCurrent()
+        oldLoad.resumeWithException(IOException())
+        oldPage.resumeWithException(IOException())
+        runCurrent()
+        assertNull(model.error)
+        assertNull(model.moreError)
+        assertTrue(model.loadingMore)
+        assertEquals("pending", model.nextPage)
+
+        newPage.resume(Page(listOf(third), "overlap"))
+        runCurrent()
+        assertEquals(listOf("overlap", "pending", "overlap", "pending"), requests)
+        assertEquals(listOf(second, third), model.videos)
+        assertNull(model.nextPage)
+        assertFalse(model.loadingMore)
+
+        model.load()
+        runCurrent()
+        assertTrue(model.videos.isEmpty())
+        assertTrue(model.selection.isEmpty())
+        assertFalse(model.selecting)
+    }
+
+    private fun createModel(
+        firstPage: suspend () -> ChannelDetails,
+        more: suspend (Any?) -> Page<VideoItem>,
+    ) {
+        val base = FakeContainer.create(empty = true)
+        val search = object : SearchRepository by base.search {
+            override suspend fun channel(channelIdOrUrl: String): ChannelDetails {
+                assertEquals("@handle", channelIdOrUrl)
+                return firstPage()
+            }
+
+            override suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem> {
+                assertEquals(resolvedChannel.id, channelId)
+                return more(page)
+            }
+        }
+        val deps = UiDeps(base.settings, search, base.library, base.player)
+        app = AppViewModel(deps)
+        model = ChannelViewModel("@handle", deps, app)
+    }
+
+    private fun details(items: List<VideoItem>, token: Any?) = ChannelDetails(resolvedChannel, null, Page(items, token))
+
+    private fun video(id: String) = VideoItem(id, id, "Channel", resolvedChannel.id, 180, null)
+}

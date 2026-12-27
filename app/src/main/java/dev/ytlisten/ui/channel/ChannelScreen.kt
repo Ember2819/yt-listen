@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -135,7 +136,14 @@ fun ChannelScreen(channelId: String) {
     }
 
     BackHandler(model.selecting) { model.stopSelecting() }
-    OnNearEnd(state, model.videos.size) { if (model.videos.isNotEmpty()) model.loadMore() }
+    val nextPage = model.nextPage
+    if (nextPage != null && !model.loading && !model.loadingMore && model.moreError == null && !model.pagingPaused) {
+        if (model.videos.isEmpty()) {
+            LaunchedEffect(nextPage) { model.loadMore() }
+        } else {
+            OnNearEnd(state, model.videos.size) { model.loadMore() }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -186,9 +194,6 @@ fun ChannelScreen(channelId: String) {
                         }
                     }
                 }
-                if (model.videos.isEmpty()) {
-                    item(key = "noVideos") { EmptyState(Illustration.Wave, "No videos", "This channel hasn't published anything we can play.") }
-                }
                 items(model.videos, key = { it.id }) { video ->
                     VideoRow(
                         video,
@@ -207,9 +212,21 @@ fun ChannelScreen(channelId: String) {
                         selected = video.id in model.selection,
                     )
                 }
-                if (model.loadingMore) item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
-                model.moreError?.let { message ->
-                    item(key = "moreError") { InlineError(message, { model.loadMore(retry = true) }) }
+                val moreError = model.moreError
+                when {
+                    model.loadingMore -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    moreError != null -> item(key = "moreError") {
+                        InlineError(moreError, { model.loadMore(retry = true) })
+                    }
+                    model.pagingPaused -> item(key = "continue") {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            PillButton("Load more", { model.loadMore(retry = true) })
+                        }
+                    }
+                    model.videos.isEmpty() && nextPage != null -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    model.videos.isEmpty() -> item(key = "noVideos") {
+                        EmptyState(Illustration.Wave, "No videos", "This channel hasn't published anything we can play.")
+                    }
                 }
             }
         }

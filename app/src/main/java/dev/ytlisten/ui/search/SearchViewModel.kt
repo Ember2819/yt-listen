@@ -12,6 +12,7 @@ import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.attempt
 import dev.ytlisten.ui.common.findSupportedLink
 import dev.ytlisten.ui.common.friendlyError
+import dev.ytlisten.ui.common.loadNextPages
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -20,8 +21,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-private const val MAX_PAGES_PER_LOAD_MORE = 3
 
 val SearchItem.key: String
     get() = when (this) {
@@ -166,23 +165,13 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
         results = current.copy(loadingMore = true)
         val wanted = filter
         moreJob = viewModelScope.launch {
-            var token = firstToken
-            repeat(MAX_PAGES_PER_LOAD_MORE) { index ->
-                val request = attempt { deps.search.search(value, wanted, token) }
-                ensureActive()
-                val page = request.getOrElse {
-                    results = results.copy(loadingMore = false, moreError = friendlyError(it))
-                    return@launch
-                }
-                consumedPages += token
-                val next = page.nextPage?.takeUnless { it in consumedPages }
-                val merged = (current.items + page.items).distinctBy { it.key }
-                val addedItems = merged.size > current.items.size
-                // An advancing cursor can lead past a page of duplicates or unsupported items.
-                val paused = next != null && !addedItems && index == MAX_PAGES_PER_LOAD_MORE - 1
-                val keepLoading = next != null && !addedItems && !paused
-                results = SearchResults(merged, next, loadingMore = keepLoading, pagingPaused = paused)
-                token = next?.takeIf { keepLoading } ?: return@launch
+            loadNextPages(
+                current.items, firstToken, consumedPages, SearchItem::key,
+                fetch = { deps.search.search(value, wanted, it) },
+            ) { page, loadingMore, paused ->
+                results = SearchResults(page.items, page.nextPage, loadingMore = loadingMore, pagingPaused = paused)
+            }.onFailure {
+                results = results.copy(loadingMore = false, moreError = friendlyError(it))
             }
         }
     }
