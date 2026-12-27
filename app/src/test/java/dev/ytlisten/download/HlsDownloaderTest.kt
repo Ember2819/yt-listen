@@ -26,6 +26,7 @@ import org.junit.Test
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -206,15 +207,24 @@ class HlsDownloaderTest {
         }
     }
 
-    @Test fun aSlowWriterDoesNotCauseTheNextResponseToBeDownloadedTwice() = runBlocking {
+    @Test fun aSlowWriterDoesNotCauseTheNextResponseToBeDownloadedTwice() {
+        assertSlowWriterCompletes(serialServer = false)
+    }
+
+    @Test fun aSpeculativeTimeoutWaitsForTheEarlierSegmentBeforeRetrying() {
+        assertSlowWriterCompletes(serialServer = true)
+    }
+
+    private fun assertSlowWriterCompletes(serialServer: Boolean) = runBlocking {
         val release = CountDownLatch(1)
         val requests = AtomicInteger()
         val second = ByteArray(1024 * 1024 + 1) { 2 }
-        val secondSent = CompletableDeferred<Unit>()
+        val secondRequested = CompletableDeferred<Unit>()
         val client = Http.downloadClient.newBuilder().addInterceptor { chain ->
             if (chain.request().url.encodedPath != "/second") return@addInterceptor chain.proceed(chain.request())
             requests.incrementAndGet()
-            secondSent.complete(Unit)
+            secondRequested.complete(Unit)
+            if (serialServer && release.count > 0) throw SocketTimeoutException("Still serving the first segment")
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(200).message("OK").body(second.toResponseBody()).build()
         }.build()
@@ -232,7 +242,7 @@ class HlsDownloaderTest {
         val job = async(Dispatchers.IO) { HlsDownloader(client = client).join(stream, target) {} }
         try {
             withTimeout(5_000) {
-                secondSent.await()
+                secondRequested.await()
                 while (target.length() == 0L) delay(10)
             }
             delay(1_500)
@@ -240,7 +250,7 @@ class HlsDownloaderTest {
             release.countDown()
         }
         job.await()
-        assertEquals(1, requests.get())
+        assertEquals(if (serialServer) 2 else 1, requests.get())
         assertArrayEquals(byteArrayOf(1, 1) + second, target.readBytes())
     }
 

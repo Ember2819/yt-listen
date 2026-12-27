@@ -24,6 +24,7 @@ import okhttp3.ResponseBody
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
@@ -133,7 +134,7 @@ internal class HlsDownloader(
         @Volatile private var writing = false
 
         suspend fun downloadSegment(url: String, headers: Map<String, String>, previous: Deferred<Unit>?) {
-            val appended = fetch(url, headers) { _, body ->
+            val appended = fetch(url, headers, previous) { _, body ->
                 // Start requests in parallel, but let only the next writer read its body. A slow
                 // writer can take as long as it needs without discarding the responses behind it.
                 if (previous != null) {
@@ -198,10 +199,12 @@ internal class HlsDownloader(
     private suspend fun <T> fetch(
         url: String,
         headers: Map<String, String>,
+        previous: Deferred<Unit>? = null,
         read: suspend (Response, ResponseBody) -> T,
     ): T {
         var delayMs = 1_000L
-        for (attempt in 1..ATTEMPTS) {
+        var failures = 0
+        while (true) {
             try {
                 val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
                 return client.newCall(request).useDownloadResponse { r ->
@@ -215,12 +218,18 @@ internal class HlsDownloader(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
-                if (e is StreamRejectedException || e is PermanentFailure || attempt == ATTEMPTS) throw e
+                if (e is StreamRejectedException || e is PermanentFailure) throw e
+                // A serial server may be busy sending the previous segment. A speculative
+                // request must not exhaust its retries or cancel that working transfer.
+                if (e is SocketTimeoutException && previous != null && !previous.isCompleted) {
+                    previous.await()
+                    continue
+                }
+                if (++failures == ATTEMPTS) throw e
                 delay(delayMs)
                 delayMs *= 2
             }
         }
-        error("unreachable")
     }
 
     private suspend fun remux(input: File, output: File) {
