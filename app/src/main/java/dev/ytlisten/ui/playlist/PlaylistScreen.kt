@@ -493,6 +493,8 @@ private fun PlaylistSortButton(selected: PlaylistSort, onSelect: (PlaylistSort) 
 @Composable
 private fun AddTracksSheet(playlist: Playlist, model: PlaylistViewModel, onDismiss: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    // The overlay is recreated with a new key. Save its scroll position with the owning screen.
+    val list = rememberLazyListState()
     val haptics = rememberHaptics()
     val members = remember(playlist.trackIds) { playlist.trackIds.toSet() }
     val options by model.addTrackOptions.collectAsStateWithLifecycle()
@@ -505,7 +507,6 @@ private fun AddTracksSheet(playlist: Playlist, model: PlaylistViewModel, onDismi
     SlateSheet(onDismiss) { close ->
         Column(Modifier.navigationBarsPadding()) {
             SectionHeader("Add tracks", count = "${members.size} in playlist", actionLabel = "Done", onAction = { close {} })
-            val list = rememberLazyListState()
             SlateTextField(
                 query,
                 {
