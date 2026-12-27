@@ -48,7 +48,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,7 +90,6 @@ import dev.ytlisten.ui.theme.Slate
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 
 @Composable
 fun SheetAction(
@@ -206,7 +204,6 @@ fun TrackActionsSheet(
     val nav = LocalNav.current
     val library = LocalDeps.current.library
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
     val saved = rememberInLibrary(track.id)
     val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(track)
@@ -283,7 +280,14 @@ fun TrackActionsSheet(
                 }))
             }
             if (downloaded) {
-                add(SongAction(Icons.Rounded.MusicNote, "Share audio file", { close { scope.launch { shareAudioFile(context, current) } } }))
+                add(SongAction(Icons.Rounded.MusicNote, "Share audio file", {
+                    close {
+                        // The sheet is gone by the time a large file finishes copying.
+                        app.perform("Couldn't share the audio file") {
+                            if (!shareAudioFile(context, current)) app.message("This track is no longer downloaded.")
+                        }
+                    }
+                }))
             }
             if (saved && (downloaded || streaming)) {
                 add(SongAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { renaming = true }))
