@@ -297,30 +297,17 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         c.play()
     }
 
-    override fun playNext(track: Track) {
-        remember(listOf(track))
-        exec { c ->
-            val item = MediaItems.forController(track)
-            if (c.mediaItemCount == 0) {
-                c.setMediaItem(item); c.prepare(); c.play()
-            } else {
-                c.addMediaItem((c.currentMediaItemIndex + 1).coerceAtMost(c.mediaItemCount), item)
-            }
-        }
-    }
+    override fun playNext(track: Track) = enqueue(listOf(track), playNext = true)
 
-    override fun addToQueue(tracks: List<Track>) {
+    override fun addToQueue(tracks: List<Track>) = enqueue(tracks, playNext = false)
+
+    private fun enqueue(tracks: List<Track>, playNext: Boolean) {
         if (tracks.isEmpty()) return
         remember(tracks)
-        val items = tracks.map(MediaItems::forController)
-        exec { c ->
-            val wasEmpty = c.mediaItemCount == 0
-            c.addMediaItems(items)
-            if (wasEmpty) {
-                c.prepare()
-                c.play()
-            }
-        }
+        val items = tracks.mapTo(ArrayList(tracks.size), MediaItems::forController)
+        // Only the service can know whether a paused queue is still being restored.
+        items[0] = items[0].withQueueRequest(playNext)
+        exec { it.addMediaItems(items) }
     }
 
     override fun removeFromQueue(index: Int, expected: PlayerState) =

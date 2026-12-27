@@ -8,7 +8,21 @@ import java.util.concurrent.atomic.AtomicLong
 
 private const val EXTRA_OCCURRENCE = "dev.ytlisten.QUEUE_OCCURRENCE"
 private const val EXTRA_STREAM = "dev.ytlisten.QUEUE_STREAM"
+private const val EXTRA_PLAY_NEXT = "dev.ytlisten.PLAY_NEXT"
 private val nextOccurrence = AtomicLong()
+
+/** The first item carries the app's intent through Media3's normal batch transport. */
+internal fun MediaItem.withQueueRequest(playNext: Boolean): MediaItem = buildUpon()
+    .setRequestMetadata(
+        MediaItem.RequestMetadata.Builder().setExtras(Bundle().apply { putBoolean(EXTRA_PLAY_NEXT, playNext) }).build(),
+    )
+    .build()
+
+internal val MediaItem.queueRequest: Boolean?
+    get() = requestMetadata.extras?.takeIf { it.containsKey(EXTRA_PLAY_NEXT) }?.getBoolean(EXTRA_PLAY_NEXT)
+
+/** Local tag attached by the service after rebuilding the incoming items. */
+internal data class QueueAddition(val playNext: Boolean, val startMs: Long)
 
 /** Service-assigned identity for one appearance of a track, retained on move and shuffle. */
 internal val MediaItem.queueOccurrence: Long

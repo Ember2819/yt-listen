@@ -804,7 +804,9 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> = scope.future {
-            withContext(Dispatchers.IO) {
+            val playNext = if (controller.packageName == packageName) mediaItems.firstOrNull()?.queueRequest else null
+            if (playNext != null) restoring?.join()
+            val items = withContext(Dispatchers.IO) {
                 val byId = engine.library.getEntities(mediaItems.map { it.mediaId }.distinct()).associateBy { it.id }
                 mediaItems.map { item ->
                     val resolved = byId[item.mediaId]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
@@ -812,6 +814,12 @@ class PlaybackService : MediaLibraryService() {
                     resolved.asNewOccurrence(stream = item.mediaId !in byId)
                 }.toMutableList()
             }
+            if (playNext != null && items.isNotEmpty()) {
+                val first = items.first()
+                val startMs = if (exo.mediaItemCount == 0) bookmarks.resumePosition(first.mediaId) else 0L
+                items[0] = first.buildUpon().setTag(QueueAddition(playNext, startMs)).build()
+            }
+            items
         }
 
         override fun onSetMediaItems(

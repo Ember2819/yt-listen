@@ -129,6 +129,28 @@ class ShufflingPlayer(
         if (exo.shuffleModeEnabled) shuffleNow() else originalOrder = null
     }
 
+    override fun addMediaItems(mediaItems: MutableList<MediaItem>) {
+        val addition = mediaItems.firstOrNull()?.localConfiguration?.tag as? QueueAddition
+            ?: return super.addMediaItems(mediaItems)
+        val items = mediaItems.toMutableList()
+        items[0] = items.first().buildUpon().setTag(null).build()
+        applyAddition(items, addition)
+    }
+
+    /** Decide on the player thread, after restore and any earlier commands. */
+    internal fun applyAddition(items: List<MediaItem>, addition: QueueAddition) {
+        if (exo.mediaItemCount == 0) {
+            originalOrder = null
+            exo.setMediaItems(items, 0, addition.startMs)
+            exo.prepare()
+            exo.play()
+        } else if (addition.playNext) {
+            exo.addMediaItems(exo.currentMediaItemIndex + 1, items)
+        } else {
+            exo.addMediaItems(items)
+        }
+    }
+
     override fun setMediaItems(mediaItems: MutableList<MediaItem>) {
         super.setMediaItems(mediaItems); afterNewPlaylist()
     }

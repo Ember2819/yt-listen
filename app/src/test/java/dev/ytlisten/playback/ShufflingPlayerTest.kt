@@ -3,6 +3,7 @@ package dev.ytlisten.playback
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -16,6 +17,9 @@ class ShufflingPlayerTest {
     private var shuffle = false
     private var currentIndex = 0
     private var mutations = 0
+    private var positionMs = 0L
+    private var prepared = false
+    private var playing = false
 
     /** Just the playlist half of an ExoPlayer. */
     @Suppress("UNCHECKED_CAST")
@@ -44,7 +48,22 @@ class ShufflingPlayerTest {
                 mutations++
                 null
             }
-            "setMediaItems" -> { items.clear(); items += args[0] as List<MediaItem>; null }
+            "setMediaItems" -> {
+                items.clear()
+                items += args[0] as List<MediaItem>
+                if (args.size == 3) {
+                    currentIndex = args[1] as Int
+                    positionMs = args[2] as Long
+                }
+                null
+            }
+            "addMediaItems" -> {
+                val index = if (args.size == 1) items.size else args[0] as Int
+                items.addAll(index, args.last() as List<MediaItem>)
+                null
+            }
+            "prepare" -> { prepared = true; null }
+            "play" -> { playing = true; null }
             else -> null
         }
     } as ExoPlayer
@@ -53,6 +72,29 @@ class ShufflingPlayerTest {
     private fun ids() = items.map { it.mediaId }
     private fun item(id: String) = MediaItem.Builder().setMediaId(id).build()
     private fun queue() = ordered.mapTo(ArrayList(), ::item)
+
+    @Test fun anEmptyQueueStartsAtTheFirstTracksBookmark() {
+        val player = ShufflingPlayer(exo)
+        player.applyAddition(listOf(item("long"), item("next")), QueueAddition(false, 1_500_000L))
+        assertEquals(listOf("long", "next"), ids())
+        assertEquals(0, currentIndex)
+        assertEquals(1_500_000L, positionMs)
+        assertTrue(prepared)
+        assertTrue(playing)
+    }
+
+    @Test fun additionsRespectAQueueRestoredBeforeDispatch() {
+        val player = ShufflingPlayer(exo)
+        val request = QueueAddition(false, 1_500_000L)
+        player.setMediaItems(arrayListOf(item("before"), item("paused"), item("later")), 1, 14_095L)
+        player.applyAddition(listOf(item("a"), item("b")), request)
+        player.applyAddition(listOf(item("next")), QueueAddition(true, 0))
+        assertEquals(listOf("before", "paused", "next", "later", "a", "b"), ids())
+        assertEquals(1, currentIndex)
+        assertEquals(14_095L, positionMs)
+        assertFalse(prepared)
+        assertFalse(playing)
+    }
 
     @Test fun turningShuffleOffRestoresTheOrder() {
         val player = ShufflingPlayer(exo)
