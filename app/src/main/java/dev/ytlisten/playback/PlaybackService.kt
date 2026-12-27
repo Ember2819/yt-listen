@@ -1,8 +1,10 @@
 package dev.ytlisten.playback
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
@@ -13,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -41,6 +44,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.Engine
+import dev.ytlisten.data.ListeningClockSample
+import dev.ytlisten.data.ListeningSession
 import dev.ytlisten.data.PlaybackSnapshot
 import dev.ytlisten.data.QueuedStream
 import dev.ytlisten.data.restoredTracks
@@ -118,6 +123,11 @@ class PlaybackService : MediaLibraryService() {
     private val spectrum = SpectrumTap()
     private lateinit var haptics: HapticBass
     private var widgets: PlaybackWidgetBridge? = null
+    private val listeningClockChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            flushListening()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -174,6 +184,8 @@ class PlaybackService : MediaLibraryService() {
         widgets = PlaybackWidgetBridge(this, exo)
 
         observeSettings()
+        val clockChanges = IntentFilter(Intent.ACTION_TIME_CHANGED).apply { addAction(Intent.ACTION_TIMEZONE_CHANGED) }
+        ContextCompat.registerReceiver(this, listeningClockChanges, clockChanges, ContextCompat.RECEIVER_NOT_EXPORTED)
         restoreIfEmpty()
         startPeriodicSave()
     }
@@ -186,6 +198,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        unregisterReceiver(listeningClockChanges)
         stopObservingServer?.invoke()
         saveState()
         widgets?.release()
@@ -632,39 +645,35 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- listening stats: wall-clock time spent actually playing, credited per track and day ----
 
-    private var listenId: String? = null
-    private var listenTitle = ""
-    private var listenChannel = ""
-    private var listenSince = 0L // elapsedRealtime of the last flush
+    private var listening: ListeningSession? = null
+
+    private fun listeningClockSample() = ListeningClockSample(SystemClock.elapsedRealtime(), ZonedDateTime.now())
 
     private fun startListening() {
-        if (listenId != null) return
+        if (listening != null) return
         val item = exo.currentMediaItem ?: return
-        listenId = item.mediaId
-        listenTitle = item.mediaMetadata.title?.toString().orEmpty()
-        listenChannel = item.mediaMetadata.artist?.toString().orEmpty()
-        listenSince = SystemClock.elapsedRealtime()
+        listening = ListeningSession(
+            item.mediaId,
+            item.mediaMetadata.title?.toString().orEmpty(),
+            item.mediaMetadata.artist?.toString().orEmpty(),
+            listeningClockSample(),
+        )
     }
 
     /** Records the time since the last flush; keeps timing. Called often so a killed process loses little. */
     private fun flushListening() {
-        val id = listenId ?: return
-        val now = SystemClock.elapsedRealtime()
-        val since = listenSince
-        listenSince = now
-        if (now <= since) return
-        val title = listenTitle
-        val channel = listenChannel
-        val end = ZonedDateTime.now()
-        engine.scope.launch {
-            runCatching { engine.library.recordListening(id, title, channel, since, now, end) }
+        val current = listening ?: return
+        val interval = current.flush(listeningClockSample()) ?: return
+        val appEngine = engine
+        appEngine.scope.launch {
+            runCatching { appEngine.library.recordListening(current.id, current.title, current.channel, interval) }
                 .onFailure { Log.w(TAG, "Couldn't record listening time", it) }
         }
     }
 
     private fun stopListening() {
         flushListening()
-        listenId = null
+        listening = null
     }
 
     private fun updateWakeMode(item: MediaItem) {

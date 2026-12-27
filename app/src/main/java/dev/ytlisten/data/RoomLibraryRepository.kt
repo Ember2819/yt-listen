@@ -40,7 +40,6 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
-import java.time.ZonedDateTime
 
 // Older Android SQLite versions allow 999 bind parameters. This query binds one per ID.
 private const val TRACK_ID_BIND_LIMIT = 999
@@ -66,20 +65,6 @@ internal fun TrackDao.observeTrackSelection(
         // Publish all batches together from the same database snapshot.
         observeInvalidations().map { readInTransaction(readSelection) }
     }
-}
-
-/** Split elapsed playback at local day boundaries. A local day can be shorter or longer than 24 hours. */
-internal fun listeningByDay(end: ZonedDateTime, ms: Long): Map<Long, Long> {
-    val days = mutableMapOf<Long, Long>()
-    val until = end.toInstant()
-    var cursor = until.minusMillis(ms)
-    while (cursor < until) {
-        val day = cursor.atZone(end.zone).toLocalDate()
-        val next = minOf(until, day.plusDays(1).atStartOfDay(end.zone).toInstant())
-        days[day.toEpochDay()] = next.toEpochMilli() - cursor.toEpochMilli()
-        cursor = next
-    }
-    return days
 }
 
 class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
@@ -517,10 +502,10 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
             db.listening().record(day, id, title, channelName, ms = 0, plays = 1)
         }
 
-    suspend fun recordListening(
-        id: String, title: String, channelName: String, startElapsed: Long, endElapsed: Long, wallEnd: ZonedDateTime,
-    ) = listeningRecording.recordListening(startElapsed, endElapsed) { ms ->
-        for ((day, elapsed) in listeningByDay(wallEnd, ms)) {
+    internal suspend fun recordListening(
+        id: String, title: String, channelName: String, interval: ListeningInterval,
+    ) = listeningRecording.recordListening(interval) { days ->
+        for ((day, elapsed) in days) {
             db.listening().record(day, id, title, channelName, elapsed, plays = 0)
         }
     }

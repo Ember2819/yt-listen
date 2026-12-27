@@ -5,25 +5,61 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 
 class ListeningStatsRecordingTest {
+    private val newYork = ZoneId.of("America/New_York")
+
+    @Test fun zoneChangeDuringPlaybackKeepsAccruedTimeOnItsOriginalDay() = runTest {
+        val recording = ListeningStatsRecording { 0L }
+        val start = sample(1_000L, "2026-12-27T04:59:54Z")
+        val session = ListeningSession("id", "title", "channel", start)
+
+        val beforeChange = requireNotNull(session.flush(sample(8_000L, "2026-12-27T05:00:01Z", newYork)))
+        val beforePause = requireNotNull(session.flush(sample(9_000L, "2026-12-27T05:00:02Z", newYork)))
+        val day = LocalDate.of(2026, 12, 27).toEpochDay()
+        val writes = mutableListOf<Map<Long, Long>>()
+        recording.recordListening(beforeChange) { writes += it }
+        recording.recordListening(beforePause) { writes += it }
+
+        assertEquals(listOf(mapOf(day to 7_000L), mapOf(day to 1_000L)), writes)
+        assertEquals(beforeChange.endElapsed, beforePause.startElapsed)
+    }
+
     @Test fun pauseAfterResetKeepsOnlyPostResetTimeEvenIfWallClockChanges() = runTest {
         val recording = ListeningStatsRecording { 5_000L }
-        val beforeReset = Instant.parse("2026-12-26T00:00:00Z")
-
         recording.clear {}
-        for (instant in listOf(beforeReset.minusSeconds(3_600), beforeReset.plusSeconds(3_600))) {
-            val wallEnd = instant.atZone(ZoneOffset.UTC)
+        val start = sample(1_000L, "2026-12-27T23:59:54Z")
+        val day = start.wall.toLocalDate().toEpochDay()
+        for (changedWall in listOf("2026-12-26T12:00:00Z", "2026-12-29T12:00:00Z")) {
+            val session = ListeningSession("id", "title", "channel", start)
+            val changed = sample(8_000L, changedWall)
+            val beforeChange = requireNotNull(session.flush(changed))
+            val beforePause = requireNotNull(session.flush(ListeningClockSample(9_000L, changed.wall.plusSeconds(1))))
             val days = mutableMapOf<Long, Long>()
-            recording.recordListening(start = 1_000L, end = 5_020L) { ms ->
-                days.putAll(listeningByDay(wallEnd, ms))
-            }
-            assertEquals(mapOf(wallEnd.toLocalDate().toEpochDay() to 20L), days)
+
+            recording.recordListening(beforeChange) { days.putAll(it) }
+            recording.recordListening(beforePause) { days.putAll(it) }
+
+            assertEquals(mapOf(day to 2_000L, day + 1 to 1_000L, changed.wall.toLocalDate().toEpochDay() to 1_000L), days)
         }
+    }
+
+    @Test fun clockChangeOnTheSameElapsedTickStillReanchorsPlayback() = runTest {
+        val start = sample(0L, "2026-12-27T04:59:54Z")
+        val session = ListeningSession("id", "title", "channel", start)
+
+        assertNull(session.flush(sample(0L, "2026-12-27T04:59:54Z", newYork)))
+        val interval = requireNotNull(session.flush(sample(1_000L, "2026-12-27T04:59:55Z", newYork)))
+        val days = mutableMapOf<Long, Long>()
+        ListeningStatsRecording { 0L }.recordListening(interval) { days.putAll(it) }
+        assertEquals(mapOf(LocalDate.of(2026, 12, 26).toEpochDay() to 1_000L), days)
     }
 
     @Test fun resetWhileStoppedRejectsDelayedFlushAndPlay() = runTest {
@@ -32,13 +68,13 @@ class ListeningStatsRecordingTest {
         val oldPlay = recording.capturePlay()
 
         recording.clear { rows.clear() }
-        recording.recordListening(start = 1_000L, end = 5_000L) { rows += "delayed pause" }
+        recording.recordListening(interval(1_000L, 5_000L)) { rows += "delayed pause" }
         recording.recordPlay(oldPlay) { rows += "delayed play" }
         assertTrue(rows.isEmpty())
 
         val newPlay = recording.capturePlay()
         recording.recordPlay(newPlay) { rows += "new play" }
-        recording.recordListening(start = 5_000L, end = 5_500L) { rows += "$it ms" }
+        recording.recordListening(interval(5_000L, 5_500L)) { rows += "${it.values.single()} ms" }
         assertEquals(listOf("new play", "500 ms"), rows)
     }
 
@@ -47,7 +83,7 @@ class ListeningStatsRecordingTest {
         val resumeWrite = CompletableDeferred<Unit>()
         val rows = mutableListOf<String>()
         val oldWrite = launch(start = CoroutineStart.UNDISPATCHED) {
-            recording.recordListening(start = 1_000L, end = 4_000L) {
+            recording.recordListening(interval(1_000L, 4_000L)) {
                 rows += "first day"
                 resumeWrite.await()
                 rows += "second day"
@@ -78,7 +114,7 @@ class ListeningStatsRecordingTest {
         val writes = launch(start = CoroutineStart.UNDISPATCHED) {
             recording.recordPlay(oldPlay) { rows += "old play" }
             recording.recordPlay(newPlay) { rows += "new play" }
-            recording.recordListening(start = 1_000L, end = 5_020L) { rows += "$it ms" }
+            recording.recordListening(interval(1_000L, 5_020L)) { rows += "${it.values.single()} ms" }
         }
 
         val rowsWhileDeleting = rows.toList()
@@ -100,8 +136,14 @@ class ListeningStatsRecordingTest {
         recording.clear { rows.clear() }
 
         recording.recordPlay(betweenResets) { rows += "between resets" }
-        recording.recordListening(start = 4_000L, end = 5_050L) { rows += "delayed flush" }
-        recording.recordListening(start = 5_050L, end = 5_111L) { rows += "$it ms" }
+        recording.recordListening(interval(4_000L, 5_050L)) { rows += "delayed flush" }
+        recording.recordListening(interval(5_050L, 5_111L)) { rows += "${it.values.single()} ms" }
         assertEquals(listOf("11 ms"), rows)
     }
+
+    private fun sample(elapsed: Long, instant: String, zone: ZoneId = ZoneOffset.UTC) =
+        ListeningClockSample(elapsed, Instant.parse(instant).atZone(zone))
+
+    private fun interval(start: Long, end: Long) =
+        ListeningInterval(start, end, Instant.ofEpochMilli(end).atZone(ZoneOffset.UTC))
 }
