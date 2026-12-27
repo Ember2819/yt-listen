@@ -18,6 +18,7 @@ import dev.ytlisten.extract.MusicLinkException
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.PlaylistUnavailableException
 import dev.ytlisten.extract.YouTubeLinks
+import dev.ytlisten.ui.components.ToastState
 import dev.ytlisten.ui.settings.LibraryTransfer
 import dev.ytlisten.ui.theme.Wallpaper
 import dev.ytlisten.ui.server.serverStatus
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -41,10 +43,19 @@ import kotlinx.coroutines.launch
 
 data class UiMessage(
     val text: String,
-    val actionLabel: String? = null,
     val durationMs: Long = 2800,
-    val onAction: (() -> Unit)? = null,
+    val action: UiMessageAction? = null,
 )
+
+sealed interface UiMessageAction {
+    val label: String
+
+    class Callback(override val label: String, val onAction: (() -> Unit)?) : UiMessageAction
+
+    data object OpenQueue : UiMessageAction {
+        override val label = "View queue"
+    }
+}
 
 sealed interface LinkState {
     data object Idle : LinkState
@@ -108,10 +119,21 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     internal val backup = LibraryTransfer(library, viewModelScope)
 
     private val messageChannel = Channel<UiMessage>(Channel.BUFFERED)
-    val messages = messageChannel.receiveAsFlow()
+    internal val toasts = ToastState()
+
+    init {
+        viewModelScope.launch {
+            // Keep the active toast and its original deadline across configuration changes.
+            messageChannel.receiveAsFlow().collectLatest { message ->
+                val toast = toasts.show(message)
+                delay(message.durationMs)
+                toasts.dismiss(toast)
+            }
+        }
+    }
 
     fun message(text: String, actionLabel: String? = null, durationMs: Long = 2800, onAction: (() -> Unit)? = null) {
-        messageChannel.trySend(UiMessage(text, actionLabel, durationMs, onAction))
+        messageChannel.trySend(UiMessage(text, durationMs, actionLabel?.let { UiMessageAction.Callback(it, onAction) }))
     }
 
     /** Runs an engine call that outlives the screen that asked for it, reporting failures. */
@@ -242,16 +264,27 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
 
     fun enqueue(video: VideoItem) = perform { enqueueTrack(trackFor(video)) }
 
-    fun playNextTrack(track: Track) {
-        notificationWish.value = true
-        if (player.state.value.current == null) player.playQueue(listOf(track)) else player.playNext(track)
-        message("Playing next")
-    }
+    fun playNextTrack(track: Track) = queueTrack(track, playNext = true)
 
-    fun enqueueTrack(track: Track) {
+    fun enqueueTrack(track: Track) = queueTrack(track, playNext = false)
+
+    private fun queueTrack(track: Track, playNext: Boolean) {
         notificationWish.value = true
-        if (player.state.value.current == null) player.playQueue(listOf(track)) else player.addToQueue(track)
-        message("Added to queue")
+        val text = when {
+            player.state.value.current == null -> {
+                player.playQueue(listOf(track))
+                "Starting playback"
+            }
+            playNext -> {
+                player.playNext(track)
+                "Playing next"
+            }
+            else -> {
+                player.addToQueue(track)
+                "Added to queue"
+            }
+        }
+        messageChannel.trySend(UiMessage(text, action = UiMessageAction.OpenQueue))
     }
 
     // endregion

@@ -83,6 +83,7 @@ import dev.ytlisten.ui.dither.DitherIllustration
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.player.MiniPlayerHeight
 import dev.ytlisten.ui.player.PlayerHost
+import dev.ytlisten.ui.player.PlayerOverlay
 import dev.ytlisten.ui.player.PlayerSheetState
 import dev.ytlisten.ui.player.rememberPlayerSheetState
 import dev.ytlisten.ui.share.SharedLinkSheet
@@ -97,7 +98,6 @@ import dev.ytlisten.ui.theme.SlateTheme
 import dev.ytlisten.ui.theme.WallpaperBackground
 import dev.ytlisten.ui.theme.rememberWallpaper
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
@@ -178,6 +178,7 @@ private fun Shell(
     val app = LocalApp.current
     val controller = rememberNavController()
     val sheet = rememberPlayerSheetState()
+    val playerOverlay = rememberSaveable { mutableStateOf(PlayerOverlay.None) }
     val focus = LocalFocusManager.current
     val colors = Slate.colors
     val server by app.serverStatus.collectAsStateWithLifecycle()
@@ -326,23 +327,17 @@ private fun Shell(
     // The nav has to clear the screen edge, not just move down by its own height.
     val navHidePx = navBottomPx + with(density) { (Dock.NavHeight + 4.dp).toPx() }
 
-    val toasts = remember { ToastState() }
-    LaunchedEffect(app) {
-        // A newer message replaces the one showing and restarts the clock.
-        app.messages.collectLatest { message ->
-            val toast = toasts.show(message)
-            delay(message.durationMs)
-            toasts.dismiss(toast)
-        }
-    }
-
     CompositionLocalProvider(LocalNav provides nav) {
         Box(Modifier.fillMaxSize().background(colors.bg)) {
             LocalWallpaper.current?.let { WallpaperBackground(it) }
             OverlayScaffold(
                 // Above sheets and modals, so a message is never hidden by what caused it.
                 foreground = { blocked ->
-                    Toasts(toasts, sheet, miniBottom, navTravel, hasPlayer, blocked) { navShown.value }
+                    Toasts(
+                        app.toasts, sheet, miniBottom, navTravel, hasPlayer, blocked,
+                        onOpenQueue = { playerOverlay.value = PlayerOverlay.Queue },
+                        navShown = { navShown.value },
+                    )
                 },
             ) {
                 CompositionLocalProvider(LocalBottomInset provides bottomInset) {
@@ -361,6 +356,7 @@ private fun Shell(
                     sheet,
                     dockBottom = { navBottomPx + navShown.value * navTravelPx },
                     restingDockBottom = restingMiniBottomPx,
+                    overlayState = playerOverlay,
                 )
                 FloatingNav(
                     selected = tab,
@@ -409,10 +405,11 @@ private fun BoxScope.Toasts(
     navTravel: Dp,
     hasPlayer: Boolean,
     blocked: Boolean,
+    onOpenQueue: () -> Unit,
     navShown: () -> Float,
 ) {
     if (blocked) {
-        ToastHost(state, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
+        ToastHost(state, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp), onOpenQueue)
         return
     }
     val app = LocalApp.current
@@ -429,6 +426,7 @@ private fun BoxScope.Toasts(
             .padding(bottom = bottom.coerceAtLeast(0.dp))
             // Follows the dock down when the nav tucks itself away.
             .graphicsLayer { translationY = if (sheet.expanded || raised) 0f else (1f - navShown()) * navTravel.toPx() },
+        onOpenQueue = onOpenQueue,
     )
 }
 

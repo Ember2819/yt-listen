@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -125,13 +126,20 @@ private class SheetMorph(
  * the card can follow the nav as it hides. [restingDockBottom] is that gap with the nav showing.
  */
 @Composable
-fun PlayerHost(
+internal fun PlayerHost(
     sheet: PlayerSheetState,
     dockBottom: () -> Float,
     restingDockBottom: Float,
     modifier: Modifier = Modifier,
+    overlayState: MutableState<PlayerOverlay> = rememberSaveable { mutableStateOf(PlayerOverlay.None) },
 ) {
     val state = rememberPlayerSummary()
+    var overlay by overlayState
+    val shownOverlay = overlay
+    val dismissOverlay: () -> Unit = { if (overlay == shownOverlay) overlay = PlayerOverlay.None }
+    // The queue can open before the controller publishes its first track and then update in place.
+    if (shownOverlay == PlayerOverlay.Queue) QueueSheet(state, dismissOverlay)
+
     val current = state.current
     // Declared before any early return so the first appearance animates in too.
     val presence = animateFloatAsState(if (current != null) 1f else 0f, Motion.gentle(), label = "presence")
@@ -140,13 +148,17 @@ fun PlayerHost(
     var last by remember { mutableStateOf<Track?>(null) }
     if (current != null) last = current
     val track = current ?: last ?: return
-    if (current == null && gone) return
+    if (current == null && gone) {
+        if (shownOverlay != PlayerOverlay.None && shownOverlay != PlayerOverlay.Queue) {
+            LaunchedEffect(shownOverlay) { dismissOverlay() }
+        }
+        return
+    }
 
     val player = LocalDeps.current.player
     val clock = rememberPlaybackClock(player)
     val colors = Slate.colors
     val chapters = rememberChapters(track)
-    var overlay by rememberSaveable { mutableStateOf(PlayerOverlay.None) }
 
     val showFull by remember(sheet) { derivedStateOf { sheet.progress > 0.001f } }
     val showMini by remember(sheet) { derivedStateOf { sheet.progress < 0.98f } }
@@ -154,7 +166,7 @@ fun PlayerHost(
 
     // Composed only while open, so it registers last and outranks handlers on the screens beneath.
     if (sheet.expanded && current != null) {
-        PredictiveBackHandler { events ->
+        PredictiveBackHandler(enabled = shownOverlay != PlayerOverlay.Queue) { events ->
             try {
                 events.collect { sheet.peek(it.progress) }
                 sheet.collapse()
@@ -300,16 +312,15 @@ fun PlayerHost(
         }
     }
 
-    when (overlay) {
-        PlayerOverlay.None -> Unit
-        PlayerOverlay.Queue -> QueueSheet(state) { overlay = PlayerOverlay.None }
-        PlayerOverlay.Sleep -> SleepTimerSheet(state) { overlay = PlayerOverlay.None }
-        PlayerOverlay.Speed -> SpeedSheet(state) { overlay = PlayerOverlay.None }
-        PlayerOverlay.Lyrics -> LyricsSheet(track, clock, state.isPlaying || state.isBuffering) { overlay = PlayerOverlay.None }
+    when (shownOverlay) {
+        PlayerOverlay.None, PlayerOverlay.Queue -> Unit
+        PlayerOverlay.Sleep -> SleepTimerSheet(state, dismissOverlay)
+        PlayerOverlay.Speed -> SpeedSheet(state, dismissOverlay)
+        PlayerOverlay.Lyrics -> LyricsSheet(track, clock, state.isPlaying || state.isBuffering, dismissOverlay)
         PlayerOverlay.Chapters ->
-            if (chapters.isNotEmpty()) ChaptersSheet(chapters, clock, state.isPlaying) { overlay = PlayerOverlay.None }
+            if (chapters.isNotEmpty()) ChaptersSheet(chapters, clock, state.isPlaying, dismissOverlay)
             // On to a track without any.
-            else LaunchedEffect(Unit) { overlay = PlayerOverlay.None }
-        PlayerOverlay.Menu -> TrackActionsSheet(track, onDismiss = { overlay = PlayerOverlay.None }, showQueueActions = false)
+            else LaunchedEffect(Unit) { dismissOverlay() }
+        PlayerOverlay.Menu -> TrackActionsSheet(track, onDismiss = dismissOverlay, showQueueActions = false)
     }
 }
