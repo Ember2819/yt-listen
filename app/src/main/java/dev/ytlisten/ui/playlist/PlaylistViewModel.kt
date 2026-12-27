@@ -13,19 +13,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
 internal data class PlaylistState(
     /** Null once the playlist no longer exists. */
     val playlist: Playlist?,
     val tracks: List<Track>,
+    val trackMetadata: List<PlaylistTrackMetadata>,
     val library: List<Track>,
     val downloads: PlaylistDownloadSummary,
+    val downloadRefreshVersion: Long,
 )
 
 internal class PlaylistViewModel(
@@ -36,22 +39,32 @@ internal class PlaylistViewModel(
     private val edits = Mutex()
     private val queueing = MutableStateFlow(false)
     val queueingDownloads: StateFlow<Boolean> = queueing
+    private val downloadRefresh = MutableStateFlow(0L)
+    val downloadRefreshVersion: StateFlow<Long> = downloadRefresh
+    private val downloadCache = PlaylistDownloadCache(deps.library::hasOfflineAudio)
+    private var trackMetadata = emptyList<PlaylistTrackMetadata>()
 
     val state: StateFlow<PlaylistState?> = combine(
         deps.library.playlists(),
         deps.library.tracks(SortOrder.RECENTLY_ADDED),
         app.hidden,
-    ) { playlists, all, hidden ->
+        downloadRefresh.filter { it > 0L },
+    ) { playlists, all, hidden, refreshVersion ->
         val playlist = playlists.firstOrNull { it.id == id }
-        val library = all.filterNot { it.id in hidden }
+        val library = if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
         val byId = library.associateBy { it.id }
         val tracks = playlist?.trackIds.orEmpty().mapNotNull { byId[it] }.distinctBy { it.id }
-        val downloads = withContext(Dispatchers.IO) { tracks.downloadSummary(deps.library::hasOfflineAudio) }
-        PlaylistState(playlist, tracks, library, downloads)
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        trackMetadata = tracks.playlistMetadata(trackMetadata)
+        val downloads = downloadCache.summarize(tracks, refreshVersion)
+        PlaylistState(playlist, tracks, trackMetadata, library, downloads, refreshVersion)
+    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun refreshDownloads() {
+        downloadRefresh.update { it + 1 }
+    }
 
     fun download(confirmedTrackIds: Set<String>) {
-        if (!queueing.compareAndSet(expect = false, update = true)) return
+        if (confirmedTrackIds.isEmpty() || !queueing.compareAndSet(expect = false, update = true)) return
         app.perform("Couldn't start playlist downloads") {
             try {
                 val queued = deps.library.downloadPlaylist(id, confirmedTrackIds - app.hidden.value)

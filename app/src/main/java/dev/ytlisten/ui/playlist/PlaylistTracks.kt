@@ -9,7 +9,30 @@ internal enum class PlaylistSort(val label: String) {
     DURATION("Duration"),
 }
 
-internal fun List<Track>.sortedForPlaylist(sort: PlaylistSort): List<Track> = when (sort) {
+internal data class PlaylistTrackMetadata(
+    val index: Int,
+    val id: String,
+    val title: String,
+    val channelName: String,
+    val durationSec: Long,
+)
+
+/** Keep the same sort and search inputs when only the rows' live details have changed. */
+internal fun List<Track>.playlistMetadata(previous: List<PlaylistTrackMetadata> = emptyList()): List<PlaylistTrackMetadata> {
+    val unchanged = size == previous.size && indices.all { index ->
+        val track = this[index]
+        val saved = previous[index]
+        track.id == saved.id && track.title == saved.title &&
+            track.channelName == saved.channelName && track.durationSec == saved.durationSec
+    }
+    if (unchanged) return previous
+
+    return mapIndexed { index, track ->
+        PlaylistTrackMetadata(index, track.id, track.title, track.channelName, track.durationSec)
+    }
+}
+
+internal fun List<PlaylistTrackMetadata>.sortedForPlaylist(sort: PlaylistSort): List<PlaylistTrackMetadata> = when (sort) {
     PlaylistSort.ORIGINAL -> this
     PlaylistSort.TITLE -> sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
     PlaylistSort.CHANNEL -> sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.channelName })
@@ -18,7 +41,7 @@ internal fun List<Track>.sortedForPlaylist(sort: PlaylistSort): List<Track> = wh
 
 private val querySeparator = Regex("[\\s\\p{Z}]+")
 
-internal fun List<Track>.findInPlaylist(query: String): List<Track> {
+internal fun List<PlaylistTrackMetadata>.findInPlaylist(query: String): List<PlaylistTrackMetadata> {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return this
     val terms = trimmed.split(querySeparator)
@@ -26,6 +49,8 @@ internal fun List<Track>.findInPlaylist(query: String): List<Track> {
         terms.all { track.title.contains(it, ignoreCase = true) || track.channelName.contains(it, ignoreCase = true) }
     }
 }
+
+internal fun List<PlaylistTrackMetadata>.tracksFrom(tracks: List<Track>): List<Track> = map { tracks[it.index] }
 
 /** Restores the track beside its nearest surviving neighbours in the saved order. */
 internal fun playlistRestoreIndex(originalIds: List<String>, removedIndex: Int, currentIds: List<String>): Int {

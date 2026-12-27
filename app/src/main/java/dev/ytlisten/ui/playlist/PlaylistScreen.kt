@@ -65,6 +65,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.Track
@@ -116,6 +118,8 @@ fun PlaylistScreen(playlistId: Long) {
     val model = depsViewModel(key = "playlist:$playlistId") { deps, app -> PlaylistViewModel(playlistId, deps, app) }
     val state by model.state.collectAsStateWithLifecycle()
     val queueing by model.queueingDownloads.collectAsStateWithLifecycle()
+    val refreshVersion by model.downloadRefreshVersion.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshDownloads() }
     val app = LocalApp.current
     val nav = LocalNav.current
     val context = LocalContext.current
@@ -135,8 +139,11 @@ fun PlaylistScreen(playlistId: Long) {
 
     val playlist = state?.playlist
     val tracks = state?.tracks.orEmpty()
-    val sorted = remember(tracks, sort) { tracks.sortedForPlaylist(sort) }
-    val visible = remember(sorted, query) { sorted.findInPlaylist(query) }
+    val metadata = state?.trackMetadata.orEmpty()
+    val sorted = remember(metadata, sort) { metadata.sortedForPlaylist(sort) }
+    val matches = remember(sorted, query) { sorted.findInPlaylist(query) }
+    val visible = remember(tracks, matches) { if (matches === metadata) tracks else matches.tracksFrom(tracks) }
+    val downloads = state?.takeIf { it.downloadRefreshVersion == refreshVersion }?.downloads
     val filtering = query.isNotBlank()
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val gone = state != null && playlist == null
@@ -260,15 +267,12 @@ fun PlaylistScreen(playlistId: Long) {
                     PlaylistSortButton(sort) { sort = it }
                 }
             }
-            val downloads = state?.downloads
-            if (downloads != null && downloads.total > 0) item(key = "download") {
+            if (tracks.isNotEmpty()) item(key = "download") {
                 PlaylistDownloadRow(downloads, queueing) {
-                    finishTyping()
-                    downloadRequest = PlaylistDownloadRequest(
-                        tracks.mapTo(mutableSetOf()) { it.id },
-                        downloads,
-                        filtering && visible.size < tracks.size,
-                    )
+                    if (downloads != null && refreshVersion == model.downloadRefreshVersion.value) {
+                        finishTyping()
+                        downloadRequest = PlaylistDownloadRequest(downloads, filtering && visible.size < tracks.size)
+                    }
                 }
             }
             item(key = "section") {
@@ -329,10 +333,13 @@ fun PlaylistScreen(playlistId: Long) {
             "Queue $batch for offline listening. This applies to the whole playlist ($total).$scope",
             "Download",
             {
-                model.download(request.trackIds)
-                if (NotificationPermission.relevant && !NotificationPermission.granted(context) && !NotificationPermission.asked(context)) {
-                    NotificationPermission.markAsked(context)
-                    notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (downloadRequest === request) {
+                    downloadRequest = null
+                    model.download(request.summary.missingTrackIds)
+                    if (NotificationPermission.relevant && !NotificationPermission.granted(context) && !NotificationPermission.asked(context)) {
+                        NotificationPermission.markAsked(context)
+                        notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                 }
             },
             { downloadRequest = null },
@@ -354,22 +361,20 @@ fun PlaylistScreen(playlistId: Long) {
 }
 
 private data class PlaylistDownloadRequest(
-    val trackIds: Set<String>,
     val summary: PlaylistDownloadSummary,
     val includesHiddenResults: Boolean,
 )
 
 @Composable
-private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary, queueing: Boolean, onClick: () -> Unit) {
-    val complete = summary.offline == summary.total
+private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary?, queueing: Boolean, onClick: () -> Unit) {
+    val complete = summary != null && summary.offline == summary.total
     val title = when {
         queueing -> "Queueing downloads…"
+        summary == null -> "Checking downloads…"
         complete -> "Playlist downloaded"
         summary.missing == 0 -> "Downloads in progress"
         else -> "Download playlist"
     }
-    val status = "${summary.offline} of ${summary.total} offline" +
-        if (summary.inProgress > 0) " · ${summary.inProgress} in progress" else ""
     val haptics = rememberHaptics()
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
@@ -380,7 +385,7 @@ private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary, queueing: Bool
                     haptics.tick()
                     onClick()
                 },
-                enabled = !queueing && summary.missing > 0,
+                enabled = !queueing && summary != null && summary.missing > 0,
                 role = Role.Button,
             )
             .heightIn(min = 48.dp)
@@ -396,7 +401,11 @@ private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary, queueing: Bool
         )
         Column {
             Text(title, style = Slate.type.bodyStrong, color = Slate.colors.text)
-            Text(status, style = Slate.type.small, color = Slate.colors.textSecondary)
+            if (summary != null) {
+                val status = "${summary.offline} of ${summary.total} offline" +
+                    if (summary.inProgress > 0) " · ${summary.inProgress} in progress" else ""
+                Text(status, style = Slate.type.small, color = Slate.colors.textSecondary)
+            }
         }
     }
 }
