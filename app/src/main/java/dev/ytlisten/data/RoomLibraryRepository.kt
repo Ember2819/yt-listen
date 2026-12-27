@@ -17,6 +17,7 @@ import dev.ytlisten.core.SortOrder
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.hasLocalAudioFile
 import dev.ytlisten.core.offlineDownloadStatus
 import dev.ytlisten.extract.YouTubeLinks
 import kotlinx.coroutines.CancellationException
@@ -57,6 +58,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     private val channels get() = db.channels()
     private val playlists get() = db.playlists()
     private val downloadEdits = Mutex()
+    private val downloadReconciliation = Mutex()
     // Owned by downloadEdits. Keep the claim's identity across pauses and reclaims of the same row.
     private class StoredDownload(val id: String, val replace: Boolean)
     private val storedDownloadClaims = mutableMapOf<String, StoredDownload>()
@@ -95,6 +97,34 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     override fun recentSearches(): Flow<List<String>> = db.recentSearches().observe()
 
     override fun storageUsed(): Flow<Long> = tracks.storageUsed().distinctUntilChanged()
+
+    override suspend fun reconcileCompletedDownloads() {
+        // Startup and the Downloads tab can request the same scan.
+        if (!downloadReconciliation.tryLock()) return
+        try {
+            withContext(Dispatchers.IO) {
+                val context = currentCoroutineContext()
+                val invalid = tracks.completedDownloads().filterNot { download ->
+                    context.ensureActive()
+                    hasLocalAudioFile(download.localPath)
+                }
+                if (invalid.isEmpty()) return@withContext
+
+                downloadEdits.withLock {
+                    // The worker publishes DONE and moves the file in one Room transaction.
+                    // Recheck inside a transaction so a worker can't replace the file during repair.
+                    db.withTransaction {
+                        for ((id, path) in invalid) {
+                            context.ensureActive()
+                            if (!hasLocalAudioFile(path)) tracks.invalidateCompletedDownload(id, path)
+                        }
+                    }
+                }
+            }
+        } finally {
+            downloadReconciliation.unlock()
+        }
+    }
 
     // ---- tracks ----
 

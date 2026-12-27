@@ -95,6 +95,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
@@ -144,6 +146,7 @@ import dev.ytlisten.ui.theme.Slate
 import kotlinx.coroutines.launch
 
 private val tabs = listOf("Tracks", "Channels", "Playlists", "Downloads")
+private const val DOWNLOADS_TAB = 3
 
 private val SortOrder.label: String
     get() = when (this) {
@@ -173,6 +176,9 @@ fun LibraryScreen() {
     val bottom = LocalBottomInset.current
 
     BackHandler(selecting) { model.clearSelection() }
+    if (tab == DOWNLOADS_TAB) {
+        LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshDownloads() }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -216,7 +222,7 @@ fun LibraryScreen() {
                     model.clearSelection()
                     app.libraryTab.value = it
                 },
-                badges = mapOf(3 to overview.downloadBadgeCount),
+                badges = mapOf(DOWNLOADS_TAB to overview.downloadBadgeCount),
             )
             val holder = rememberSaveableStateHolder()
             AnimatedContent(

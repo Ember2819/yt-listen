@@ -35,6 +35,11 @@ class YtListenApp : Application() {
         }
 
         engine.scope.launch {
+            runCatching { engine.library.reconcileCompletedDownloads() }
+                .onFailure { Log.w(TAG, "Couldn't reconcile completed downloads", it) }
+        }
+
+        engine.scope.launch {
             runCatching { engine.db.tracks().removeSignedArtwork() }
                 .onFailure { Log.w(TAG, "Couldn't remove old server artwork URLs", it) }
             runCatching { engine.downloads.schedulePeriodicChannelRefresh() }

@@ -51,6 +51,8 @@ interface LibraryRepository {
     fun storageUsed(): Flow<Long>
     /** Whether this completed download has a nonempty local audio file. Call off the main thread. */
     fun hasOfflineAudio(track: Track): Boolean = track.hasLocalAudioFile()
+    /** Refresh saved download records against local storage. */
+    suspend fun reconcileCompletedDownloads() = Unit
 
     suspend fun addVideo(video: VideoItem)
     suspend fun addVideos(videos: List<VideoItem>)
@@ -94,9 +96,11 @@ interface LibraryRepository {
     suspend fun clearListeningStats()
 }
 
-internal fun Track.hasLocalAudioFile(): Boolean {
-    if (downloadState != DownloadState.DONE) return false
-    val file = localPath?.let(::File) ?: return false
+internal fun Track.hasLocalAudioFile(): Boolean =
+    downloadState == DownloadState.DONE && hasLocalAudioFile(localPath)
+
+internal fun hasLocalAudioFile(path: String?): Boolean {
+    val file = path?.let(::File) ?: return false
     return file.isFile && file.length() > 0
 }
 
