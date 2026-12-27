@@ -150,12 +150,18 @@ private const val SHARED_DIR = "shared"
 /** A receiver may still be opening the previous URI when the listener shares another track. */
 internal fun copyForSharing(source: File, dir: File): File? {
     if (!source.isFile) return null
+    val expected = source.length()
+    if (expected <= 0) return null
     dir.mkdirs()
     val staleBefore = System.currentTimeMillis() - 60 * 60_000L
     dir.listFiles()?.filter { it.lastModified() < staleBefore }?.forEach { it.delete() }
     val copy = File.createTempFile("track-", ".${source.extension.ifEmpty { "m4a" }}", dir)
     try {
-        source.inputStream().use { input -> copy.outputStream().use { output -> input.copyTo(output) } }
+        val copied = source.inputStream().use { input -> copy.outputStream().use { output -> input.copyTo(output) } }
+        if (copied != expected) {
+            copy.delete()
+            return null
+        }
         return copy
     } catch (e: Exception) {
         copy.delete()

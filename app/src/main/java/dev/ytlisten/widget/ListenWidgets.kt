@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.PlaybackSnapshot
@@ -381,8 +382,9 @@ private fun WidgetState.restoreTrack(
 ): WidgetState {
     val cached = takeIf { it.track?.mediaId == track.id }
     val duration = cached?.progress?.durationMs ?: track.durationSec.takeIf { it > 0L }?.times(1_000L)
+    val artwork = if (NavidromeId.isSong(track.id)) null else cached?.track?.artworkUri ?: track.thumbnailUrl
     return WidgetState(
-        track = WidgetTrack(track.id, track.title, track.channelName, cached?.track?.artworkUri ?: track.thumbnailUrl),
+        track = WidgetTrack(track.id, track.title, track.channelName, artwork),
         playing = false,
         progress = duration?.let { WidgetModel.sampleProgress(positionMs, it, 0L, advancing = false, speed = 1f) },
         upNext = next?.title,

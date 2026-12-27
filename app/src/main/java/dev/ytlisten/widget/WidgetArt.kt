@@ -39,11 +39,10 @@ internal object WidgetArtLoader {
     suspend fun load(context: Context, track: WidgetTrack): WidgetArtwork? = withContext(Dispatchers.IO) {
         try {
             val square = Engine.get(context).storage.squareThumbFile(track.mediaId)
-            val data: Any = when {
-                square.exists() -> square
-                !track.artworkUri.isNullOrBlank() -> track.artworkUri
-                else -> return@withContext null
-            }
+            // Older widget and library records may contain a signed server URL. Use only
+            // the cached square for those songs, even before startup maintenance finishes.
+            val data: Any = if (square.isFile) square
+            else track.storedArtworkUri?.takeIf { it.isNotBlank() } ?: return@withContext null
             val request = ImageRequest.Builder(context)
                 .data(data)
                 .size(SIZE)

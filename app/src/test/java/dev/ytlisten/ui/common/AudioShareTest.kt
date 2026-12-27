@@ -41,4 +41,10 @@ class AudioShareTest {
         assertNull(copyForSharing(audio, shared))
         assertFalse(shared.exists())
     }
+
+    @Test fun anEmptyDownloadNeverReachesTheShareChooser() {
+        audio.writeBytes(byteArrayOf())
+        assertNull(copyForSharing(audio, shared))
+        assertFalse(shared.exists())
+    }
 }

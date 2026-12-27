@@ -296,6 +296,20 @@ class WidgetModelTest {
         assertEquals(WidgetState.EMPTY, restored)
     }
 
+    @Test fun restoringAServerTrackDiscardsSignedArtworkFromBothCaches() = runBlocking {
+        for (id in listOf("nd.song", "nd.${"a".repeat(32)}~song")) {
+            val signed = "https://music.example.org/rest/getCoverArt?t=secret"
+            val current = entity(id, "Server song").copy(thumbnailUrl = signed)
+            val snapshot = PlaybackSnapshot(listOf(id), 0, 0, false, RepeatMode.OFF, 1f)
+            val cached = WidgetState(WidgetTrack(id, "Cached", "Artist", signed), playing = false)
+            for (state in listOf(WidgetState.EMPTY, cached)) {
+                val restored = state.restoreFromQueue(snapshot, { current }) { error("Only one track") }
+                assertEquals("Server song", restored.track?.title)
+                assertNull(restored.track?.artworkUri)
+            }
+        }
+    }
+
     @Test fun aRestoredQueueTakesItsPositionAndNextTrackFromPlayback() = runBlocking {
         val cached = WidgetStore.storedForm(playing.stopped())
         val current = entity("abc", "Renamed song")
