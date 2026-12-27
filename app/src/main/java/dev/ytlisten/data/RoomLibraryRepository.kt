@@ -22,6 +22,8 @@ import dev.ytlisten.extract.YouTubeLinks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -220,6 +222,33 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                 throw e
             }
             true
+        }
+    }
+
+    /** WorkManager can lose a request between the Room commit and enqueue, e.g. on process death. */
+    internal suspend fun recoverPendingDownloads() {
+        val pending = listOf(DownloadState.QUEUED.name, DownloadState.RESOLVING.name, DownloadState.DOWNLOADING.name)
+        for (id in tracks.pendingIds()) {
+            try {
+                downloadEdits.withLock {
+                    if (engine.downloads.isActive(id)) return@withLock
+                    // The listener may have paused or removed it during the startup scan.
+                    if (tracks.transition(id, pending, DownloadState.QUEUED.name, null) == 0) return@withLock
+                    try {
+                        engine.downloads.enqueue(id)
+                    } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        tracks.transition(
+                            id, listOf(DownloadState.QUEUED.name), DownloadState.FAILED.name,
+                            "Couldn't restart download. Tap to retry.",
+                        )
+                        throw e
+                    }
+                }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "Couldn't recover download for $id", e)
+            }
         }
     }
 

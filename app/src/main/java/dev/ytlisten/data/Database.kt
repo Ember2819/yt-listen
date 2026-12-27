@@ -198,8 +198,8 @@ interface TrackDao {
     @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM tracks WHERE downloadState = 'DONE'")
     fun storageUsed(): Flow<Long>
 
-    @Query("SELECT * FROM tracks WHERE downloadState IN ('QUEUED','RESOLVING','DOWNLOADING')")
-    suspend fun pending(): List<TrackEntity>
+    @Query("SELECT id FROM tracks WHERE downloadState IN ('QUEUED','RESOLVING','DOWNLOADING')")
+    suspend fun pendingIds(): List<String>
 
     @Query("SELECT id FROM tracks")
     suspend fun allIds(): List<String>
