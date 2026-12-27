@@ -46,6 +46,12 @@ class SoundCloudStreamTest {
         assertNull(YouTubeLinks.collection("https://soundcloud.com/forss/flickermood"))
     }
 
+    @Test fun sharingASingleSoundCloudTrackAsAPlaylistKeepsItsName() {
+        val link = YouTubeLinks.playlistUrls(listOf(track)).single()
+        assertEquals(YouTubeLinks.Collection("Mix", listOf(track)), YouTubeLinks.collection("Mix\n1 track · 4 min\n$link"))
+        assertNull(YouTubeLinks.collection("Track title\n$link"))
+    }
+
     private fun stream(format: MediaFormat, kbps: Int, delivery: DeliveryMethod) = AudioStream.Builder()
         .setId("$format$kbps$delivery").setContent("https://cdn.example/$format/$kbps/$delivery", true)
         .setMediaFormat(format).setAverageBitrate(kbps).setDeliveryMethod(delivery).build()
