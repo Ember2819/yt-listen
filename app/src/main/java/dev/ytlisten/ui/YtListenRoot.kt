@@ -254,8 +254,14 @@ private fun Shell(
             playerOverlay.value = PlayerOverlay.None
             sheet.collapse()
             focus.clearFocus()
-            if (controller.currentDestination?.hasRoute<SettingsRoute>() != true) nav.openSettings()
-            controller.currentBackStackEntry?.requestUpdatesFocus(updatesRequest)
+            if (controller.currentDestination?.hasRoute<SettingsRoute>() != true) {
+                nav.openSettings()
+                // Switching tabs can restore Listening stats on top of Settings.
+                controller.popBackStack(SettingsRoute, inclusive = false)
+            }
+            val settings = controller.currentBackStackEntry ?: return@LaunchedEffect
+            if (!settings.destination.hasRoute<SettingsRoute>()) return@LaunchedEffect
+            settings.requestUpdatesFocus(updatesRequest)
             onUpdatesRequestRouted(updatesRequest)
         }
     }
