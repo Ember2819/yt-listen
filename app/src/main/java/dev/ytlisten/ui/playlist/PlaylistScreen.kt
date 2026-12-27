@@ -142,6 +142,7 @@ fun PlaylistScreen(playlistId: Long) {
 
     val playlist = state?.playlist
     val tracks = state?.tracks.orEmpty()
+    val totalDurationSec = state?.totalDurationSec ?: 0
     val metadata = state?.trackMetadata.orEmpty()
     val needle = query.trim()
     val requestedSort = sort
@@ -250,7 +251,7 @@ fun PlaylistScreen(playlistId: Long) {
             return@Column
         }
         LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(listState), listState, PaddingValues(bottom = bottom + 8.dp)) {
-            if (!searching) item(key = "header") { PlaylistOverview(playlist, tracks) }
+            if (!searching) item(key = "header") { PlaylistOverview(playlist, tracks, totalDurationSec) }
             item(key = "playback") {
                 Row(
                     Modifier.padding(horizontal = 20.dp).padding(top = if (searching) 4.dp else 20.dp),
@@ -362,7 +363,7 @@ fun PlaylistScreen(playlistId: Long) {
             showQueueActions = visible?.any { it.id == track.id } == true,
         )
     }
-    if (adding) state?.let { AddTracksSheet(it, model) { adding = false } }
+    if (adding && playlist != null) AddTracksSheet(playlist, model) { adding = false }
     downloadRequest?.takeIf { playlist != null }?.let { request ->
         val batch = plural(request.summary.missing, "track")
         val total = plural(request.summary.total, "track")
@@ -446,7 +447,7 @@ private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary?, queueing: Boo
 }
 
 @Composable
-private fun PlaylistOverview(playlist: Playlist, tracks: List<Track>) {
+private fun PlaylistOverview(playlist: Playlist, tracks: List<Track>, totalDurationSec: Long) {
     Column(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp)) {
         PlaylistArt(tracks, Modifier.size(184.dp), radius = Radius.l)
         Spacer(Modifier.height(20.dp))
@@ -457,9 +458,8 @@ private fun PlaylistOverview(playlist: Playlist, tracks: List<Track>) {
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
-        val length = remember(tracks) { tracks.sumOf { it.durationSec.coerceAtLeast(0) } }
         Text(
-            plural(tracks.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
+            plural(tracks.size, "track") + if (totalDurationSec > 0) " · ${formatTotal(totalDurationSec)}" else "",
             Modifier.padding(top = 4.dp),
             style = Slate.type.small,
             color = Slate.colors.textSecondary,
@@ -494,14 +494,16 @@ private fun PlaylistSortButton(selected: PlaylistSort, onSelect: (PlaylistSort) 
 }
 
 @Composable
-private fun AddTracksSheet(state: PlaylistState, model: PlaylistViewModel, onDismiss: () -> Unit) {
+private fun AddTracksSheet(playlist: Playlist, model: PlaylistViewModel, onDismiss: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val haptics = rememberHaptics()
-    val members = remember(state.playlist) { state.playlist?.trackIds?.toSet().orEmpty() }
-    val visible = remember(state.library, query) {
+    val members = remember(playlist.trackIds) { playlist.trackIds.toSet() }
+    val options by model.addTrackOptions.collectAsStateWithLifecycle()
+    val library = options.orEmpty()
+    val visible = remember(library, query) {
         val needle = query.trim()
-        if (needle.isEmpty()) state.library
-        else state.library.filter { it.title.contains(needle, true) || it.channelName.contains(needle, true) }
+        if (needle.isEmpty()) library
+        else library.filter { it.title.contains(needle, true) || it.channelName.contains(needle, true) }
     }
     SlateSheet(onDismiss) { close ->
         Column(Modifier.navigationBarsPadding()) {
@@ -515,11 +517,11 @@ private fun AddTracksSheet(state: PlaylistState, model: PlaylistViewModel, onDis
                     .ditherScrollEdges(list, top = 28.dp, bottom = 28.dp, color = Slate.colors.surface),
                 list,
             ) {
-                if (visible.isEmpty()) {
+                if (options != null && visible.isEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                             Text(
-                                if (state.library.isEmpty()) "Your library is empty." else "Nothing matches.",
+                                if (library.isEmpty()) "Your library is empty." else "Nothing matches.",
                                 style = Slate.type.body,
                                 color = Slate.colors.textSecondary,
                             )

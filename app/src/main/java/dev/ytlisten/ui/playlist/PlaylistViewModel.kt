@@ -8,32 +8,46 @@ import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.plural
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal data class PlaylistState(
+internal class PlaylistState(
     /** Null once the playlist no longer exists. */
     val playlist: Playlist?,
     val tracks: List<Track>,
     val trackMetadata: List<PlaylistTrackMetadata>,
-    val library: List<Track>,
+    val totalDurationSec: Long,
     val downloads: PlaylistDownloadSummary,
     val downloadRefreshVersion: Long,
+)
+
+internal data class AddTrackOption(
+    val id: String,
+    val title: String,
+    val channelName: String,
+    val thumbnailUrl: String?,
+    val durationSec: Long,
 )
 
 internal class PlaylistViewModel(
     private val id: Long,
     private val deps: UiDeps,
     private val app: AppViewModel,
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private val edits = Mutex()
     private val queueing = MutableStateFlow(false)
@@ -42,21 +56,42 @@ internal class PlaylistViewModel(
     val downloadRefreshVersion: StateFlow<Long> = downloadRefresh
     private val downloadCache = PlaylistDownloadCache(deps.library::hasOfflineAudio)
     private var trackMetadata = emptyList<PlaylistTrackMetadata>()
+    private var totalDurationSec = 0L
+    private val projectionScope = viewModelScope + dispatcher
 
-    val state: StateFlow<PlaylistState?> = combine(
-        deps.library.playlists(),
-        deps.library.tracks(SortOrder.RECENTLY_ADDED),
-        app.hidden,
-        downloadRefresh.filter { it > 0L },
-    ) { playlists, all, hidden, refreshVersion ->
-        val playlist = playlists.firstOrNull { it.id == id }
-        val library = if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
-        val byId = library.associateBy { it.id }
-        val tracks = playlist?.trackIds.orEmpty().mapNotNull { byId[it] }.distinctBy { it.id }
-        trackMetadata = tracks.playlistMetadata(trackMetadata)
+    // The sheet shares the screen's Room query and projects its rows only while collected.
+    private val library = deps.library.tracks(SortOrder.RECENTLY_ADDED)
+        .conflate()
+        .shareIn(projectionScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
+    private val membership = deps.library.playlists()
+        .map { playlists -> playlists.firstOrNull { it.id == id } }
+        .distinctUntilChanged()
+        .map { playlist -> playlist to playlist?.trackIds.orEmpty().toSet() }
+    private val selected = combine(membership, library, app.hidden) { (playlist, members), all, hidden ->
+        val rows = if (members.isEmpty()) emptyList() else all.filter { it.id in members && it.id !in hidden }
+        playlist to rows
+    }.distinctUntilChanged()
+
+    // Deduplicate before publishing so Compose can use snapshot identity without comparing the rows.
+    val state: StateFlow<PlaylistState?> = combine(selected, downloadRefresh.filter { it > 0L }) { (playlist, rows), refreshVersion ->
+        val byId = rows.associateBy { it.id }
+        val tracks = playlist?.trackIds.orEmpty().distinct().mapNotNull(byId::get)
+        val metadata = tracks.playlistMetadata(trackMetadata)
+        if (metadata !== trackMetadata) {
+            trackMetadata = metadata
+            totalDurationSec = metadata.sumOf { it.durationSec.coerceAtLeast(0) }
+        }
         val downloads = downloadCache.summarize(tracks, refreshVersion)
-        PlaylistState(playlist, tracks, trackMetadata, library, downloads, refreshVersion)
-    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        PlaylistState(playlist, tracks, trackMetadata, totalDurationSec, downloads, refreshVersion)
+    }.stateIn(projectionScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val addTrackOptions: StateFlow<List<AddTrackOption>?> = combine(library, app.hidden) { all, hidden ->
+        all.mapNotNull { track ->
+            if (track.id in hidden) null else AddTrackOption(
+                track.id, track.title, track.channelName, track.thumbnailUrl, track.durationSec,
+            )
+        }
+    }.stateIn(projectionScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), null)
 
     fun refreshDownloads() {
         downloadRefresh.update { it + 1 }
