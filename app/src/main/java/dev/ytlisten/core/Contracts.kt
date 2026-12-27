@@ -242,6 +242,8 @@ data class AppUpdate(
     val apkUrl: String,          // asset matching this device's ABI (or a universal APK)
     val apkSizeBytes: Long,
     val htmlUrl: String,
+    val apkAssetId: Long? = null,
+    val apkSha256: String? = null,
 )
 
 sealed interface UpdateState {

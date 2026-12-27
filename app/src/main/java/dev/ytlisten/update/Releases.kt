@@ -100,7 +100,14 @@ class SemVer private constructor(private val core: List<Long>, private val pre: 
 /** Tag without a leading "v". */
 fun versionFromTag(tag: String): String = tag.trim().let { if (it.startsWith("v", true) && it.getOrNull(1)?.isDigit() == true) it.substring(1) else it }
 
-data class ReleaseAsset(val name: String, val url: String, val size: Long, val contentType: String?)
+data class ReleaseAsset(
+    val name: String,
+    val url: String,
+    val size: Long,
+    val contentType: String?,
+    val id: Long? = null,
+    val sha256: String? = null,
+)
 
 data class GitHubRelease(
     val tag: String,
@@ -123,16 +130,23 @@ data class GitHubRelease(
 }
 
 object ReleaseJson {
+    private val sha256Hex = Regex("[0-9a-f]{64}")
+
     fun release(e: JsonElement?): GitHubRelease? {
         val o = e.obj() ?: return null
         val tag = o.str("tag_name") ?: return null
         val assets = o["assets"].arr().orEmpty().mapNotNull { a ->
             val ao = a.obj() ?: return@mapNotNull null
+            // Older release assets may have no digest. Never ignore an invalid advertised SHA-256.
+            val sha256 = ao.str("digest")?.lowercase()?.takeIf { it.startsWith("sha256:") }?.substringAfter(':')
+            if (sha256 != null && !sha256Hex.matches(sha256)) return@mapNotNull null
             ReleaseAsset(
                 name = ao.str("name") ?: return@mapNotNull null,
                 url = ao.str("browser_download_url") ?: return@mapNotNull null,
                 size = ao.long("size") ?: 0L,
                 contentType = ao.str("content_type"),
+                id = ao.long("id"),
+                sha256 = sha256,
             )
         }
         return GitHubRelease(

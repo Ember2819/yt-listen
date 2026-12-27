@@ -71,6 +71,28 @@ class UpdateWorkTest {
         assertEquals(UpdateState.UpToDate(123), state.value)
     }
 
+    @Test fun startupCleanupCannotRemoveAnActiveDownload() = runTest {
+        val work = UpdateWork(backgroundScope, state)
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val install = launch {
+            work.run(install = true) {
+                started.complete(Unit)
+                finish.await()
+                events += "renamed partial file"
+            }
+        }
+        started.await()
+        val cleanup = launch(start = CoroutineStart.UNDISPATCHED) {
+            work.cleanUp { events += "removed old updates" }
+        }
+        assertTrue(events.isEmpty())
+        finish.complete(Unit)
+        joinAll(install, cleanup)
+        assertEquals(listOf("renamed partial file", "removed old updates"), events)
+    }
+
     @Test fun departingScreenDoesNotStartAnotherCheckOrLoseTheFirstOne() = runTest {
         val work = UpdateWork(backgroundScope, state)
         val started = CompletableDeferred<Unit>()

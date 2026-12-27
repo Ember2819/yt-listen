@@ -27,6 +27,7 @@ import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.MessageDigest
 import java.text.DateFormat
 import java.util.Date
 import java.util.concurrent.TimeUnit
@@ -115,6 +116,8 @@ class GitHubUpdateManager(
                 apkUrl = asset.url,
                 apkSizeBytes = asset.size,
                 htmlUrl = release.htmlUrl,
+                apkAssetId = asset.id,
+                apkSha256 = asset.sha256,
             ),
         )
     }
@@ -231,10 +234,11 @@ class GitHubUpdateManager(
         }
     }
 
-    private fun apkFile(update: AppUpdate) = File(updatesDir, "listen-${update.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_")}.apk")
+    private fun apkFile(update: AppUpdate) = File(updatesDir, update.cacheName())
 
-    private fun cachedApk(update: AppUpdate): File? =
-        apkFile(update).takeIf { it.isFile && (update.apkSizeBytes <= 0 || it.length() == update.apkSizeBytes) }
+    private suspend fun cachedApk(update: AppUpdate): File? = withContext(Dispatchers.IO) {
+        apkFile(update).takeIf { it.matchesAsset(update) }
+    }
 
     /** await() observes cancellation until the headers arrive. A blocked body read needs the same treatment. */
     private suspend fun <T> Call.readBody(block: () -> T): T = withContext(Dispatchers.IO) {
@@ -258,6 +262,7 @@ class GitHubUpdateManager(
                 if (!resp.isSuccessful) throw UpdateError("The download failed (HTTP ${resp.code}).")
                 val body = resp.body ?: throw UpdateError("The download was empty.")
                 val total = update.apkSizeBytes.takeIf { it > 0 } ?: body.contentLength()
+                val digest = update.apkSha256?.let { MessageDigest.getInstance("SHA-256") }
                 var done = 0L
                 var lastEmit = 0L
                 call.readBody {
@@ -268,7 +273,11 @@ class GitHubUpdateManager(
                             ensureActive()
                             val n = input.read(buf)
                             if (n < 0) break
+                            if (update.apkSizeBytes > 0 && done + n > update.apkSizeBytes) {
+                                throw UpdateError("The download is larger than the published APK. Check for updates again.")
+                            }
                             out.write(buf, 0, n)
+                            digest?.update(buf, 0, n)
                             done += n
                             val now = System.currentTimeMillis()
                             if (total > 0 && now - lastEmit > 120) {
@@ -280,6 +289,9 @@ class GitHubUpdateManager(
                 }
                 if (update.apkSizeBytes > 0 && done != update.apkSizeBytes) {
                     throw UpdateError("The download was incomplete ($done of ${update.apkSizeBytes} bytes). Try again.")
+                }
+                if (digest != null && digest.digest().toHexString() != update.apkSha256) {
+                    throw UpdateError("The download doesn't match the published APK. Check for updates again.")
                 }
             }
             publish(UpdateState.Downloading(update, 1f))
@@ -321,11 +333,13 @@ class GitHubUpdateManager(
     }
 
     /** Deletes a downloaded APK once it has been installed (or is otherwise stale). */
-    fun cleanUpOldDownloads() {
+    suspend fun cleanUpOldDownloads() {
         val local = SemVer.installed(currentVersion, BuildConfig.BUILD_TYPE) ?: return
-        updatesDir.listFiles()?.forEach { f ->
-            val v = SemVer.parse(f.name.removePrefix("listen-").removeSuffix(".part").removeSuffix(".apk"))
-            if (v == null || v <= local) f.delete()
+        work.cleanUp {
+            updatesDir.listFiles()?.forEach { f ->
+                val v = cachedVersion(f.name)
+                if (v == null || v <= local) f.delete()
+            }
         }
     }
 

@@ -46,6 +46,9 @@ internal class UpdateWork(
         task.join()
     }
 
+    /** Startup cleanup must not unlink the partial file from a new download. */
+    suspend fun cleanUp(block: () -> Unit) = files.withLock { block() }
+
     @Synchronized
     fun dismiss() {
         installing?.cancel()
