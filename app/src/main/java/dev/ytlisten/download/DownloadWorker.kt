@@ -44,11 +44,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val engine = Engine.get(context)
     private val dao get() = engine.db.tracks()
     private val videoId: String? = params.inputData.getString(KEY_VIDEO_ID)
-    private var serverSession: Long? = null
+    private var serverSession: ServerDownloadSession? = null
 
     private fun checkServerSession() {
-        val session = serverSession ?: return
-        check(session == engine.navidromeStore.sessionId) { "Server account changed. Reconnect and retry." }
+        serverSession?.checkCurrent()
     }
 
     override suspend fun doWork(): Result {
@@ -102,20 +101,22 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var progressTitle = track.title
 
         val serverSong = NavidromeId.isSong(id)
-        if (serverSong) {
-            serverSession = engine.navidromeStore.sessionId
+        val session = if (serverSong) ServerDownloadSession(engine.navidromeStore.sessionIds) else null
+        serverSession = session
+        val legacyOrigin = if (session != null) {
             val account = engine.navidromeStore.current()
-            check(account?.acceptsSong(id) == true) { "Connect to the original server account and retry." }
-            // Legacy partials have no origin and cannot be safely resumed across a server change.
-            if (NavidromeId.origin(id) == null) withContext(Dispatchers.IO) { storage.deletePartial(id) }
-        }
+            session.checkCurrent()
+            check(account != null && account.acceptsSong(id)) { "Connect to the original server account and retry." }
+            account.origin.takeIf { NavidromeId.origin(id) == null }
+        } else null
         // Only the resolver has the current sign-in's artwork URL for a server song.
         var thumbJob = if (serverSong) null else engine.scope.launchThumb(id, track.thumbnailUrl)
 
         for (round in 0 until MAX_RESOLVE_ROUNDS) {
             if (dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.DOWNLOADING.name, DownloadState.RESOLVING.name), DownloadState.RESOLVING.name, null) == 0) return
             val stream: ResolvedStream = try {
-                engine.resolver.resolve(id, exclude = excluded, useCache = excluded.isEmpty())
+                val resolve = suspend { engine.resolver.resolve(id, exclude = excluded, useCache = excluded.isEmpty()) }
+                if (session != null) session.whileCurrent(block = resolve) else resolve()
             } catch (e: AllSourcesFailedException) {
                 failures += e.failures
                 return finishWithFallback(track, settings.enableYtDlpFallback, failures)
@@ -125,7 +126,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             dao.backfill(id, stream.title, stream.channelName, stream.channelId, stream.durationSec)
             stream.title?.let { progressTitle = it }
             try {
-                downloadStream(id, progressTitle, stream)
+                downloadStream(id, progressTitle, stream, legacyOrigin)
                 thumbJob?.join()
                 return
             } catch (e: StreamRejectedException) {
@@ -171,7 +172,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         }
     }
 
-    private suspend fun downloadStream(id: String, title: String, stream: ResolvedStream) {
+    private suspend fun downloadStream(id: String, title: String, stream: ResolvedStream, legacyOrigin: String?) {
         val storage = engine.storage
         val part = storage.partFile(id)
         val meta = storage.partMetaFile(id)
@@ -191,7 +192,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             }
         }
         val size = if (stream.isHls) HlsDownloader().download(stream, part, meta, onProgress)
-        else ChunkedDownloader().download(stream, part, meta, onProgress)
+        else ChunkedDownloader().download(stream, part, meta, legacyOrigin, serverSession, onProgress)
         if (size <= 0) throw IOException("Downloaded file is empty")
         if (!finishDownload(id, part, stream.ext, stream.source, stream.mimeType)) return
         if (stream.chapters.isNotEmpty()) engine.chapters.save(id, stream.chapters)
@@ -206,6 +207,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 checkServerSession()
                 val size = file.length()
                 if (dao.markDone(id, dest.absolutePath, size, source, mime) == 0) return@withTransaction false
+                checkServerSession()
                 // A failed move rolls back the state change. No observer sees DONE before the file exists.
                 if (size == 0L || !file.renameTo(dest)) throw IOException("Couldn't move finished download into place")
                 true

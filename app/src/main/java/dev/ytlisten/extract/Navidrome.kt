@@ -29,10 +29,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -41,7 +44,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * A signed-in Navidrome (Subsonic) account. Requests are signed with `t = md5(password + salt)` and `s = salt`, so the
@@ -276,8 +278,9 @@ class NavidromeStore(
 ) {
     private val store = context.applicationContext.navidromeStore
     // Signed stream URLs are only valid within the sign-in that created them, even on the same host.
-    private val revision = AtomicLong()
-    internal val sessionId: Long get() = revision.get()
+    private val revision = MutableStateFlow(0L)
+    internal val sessionId: Long get() = revision.value
+    internal val sessionIds = revision.asStateFlow()
 
     private object K {
         val url = stringPreferencesKey("url")
@@ -337,7 +340,7 @@ class NavidromeStore(
                 p[K.token] = account.token
             }
         }
-        revision.incrementAndGet()
+        revision.update { it + 1 }
     }
 }
 

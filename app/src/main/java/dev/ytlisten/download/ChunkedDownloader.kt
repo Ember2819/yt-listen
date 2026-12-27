@@ -11,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -20,28 +21,37 @@ import kotlin.coroutines.coroutineContext
 class StreamRejectedException(val code: Int, message: String) : IOException(message)
 
 @Serializable
-private data class PartMeta(val ext: String, val contentLength: Long, val source: String)
+private data class PartMeta(val ext: String, val contentLength: Long, val source: String, val legacyOrigin: String? = null)
 
 /**
  * Downloads [ResolvedStream]s in ranged chunks (YouTube throttles large unranged requests), resuming from a
  * `.part` file, with per-chunk retries and exponential backoff.
  */
-class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
+internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
 
     /**
      * Downloads into [part] (resuming if [meta] matches this stream), reporting progress 0..1.
      * Returns the number of bytes in the completed part file.
      */
-    suspend fun download(stream: ResolvedStream, part: File, meta: File, onProgress: suspend (Float) -> Unit): Long =
+    suspend fun download(
+        stream: ResolvedStream,
+        part: File,
+        meta: File,
+        legacyOrigin: String? = null,
+        serverSession: ServerDownloadSession? = null,
+        onProgress: suspend (Float) -> Unit,
+    ): Long =
         withContext(Dispatchers.IO) {
+            serverSession?.checkCurrent()
             part.parentFile?.mkdirs()
-            // Resume only when the partial file came from an identical stream (same format & size).
+            // Legacy IDs need a separate account binding in addition to the stream's format and size.
             val previous = runCatching { Http.json.decodeFromString(PartMeta.serializer(), meta.readText()) }.getOrNull()
             val sameStream = previous != null && previous.source == stream.source && previous.ext == stream.ext &&
-                stream.contentLength > 0 && previous.contentLength == stream.contentLength
+                stream.contentLength > 0 && previous.contentLength == stream.contentLength && previous.legacyOrigin == legacyOrigin
             if (!sameStream) {
                 if (part.exists() && !part.delete()) throw IOException("Couldn't discard the previous partial download")
-                meta.writeText(Http.json.encodeToString(PartMeta.serializer(), PartMeta(stream.ext, stream.contentLength, stream.source)))
+                val current = PartMeta(stream.ext, stream.contentLength, stream.source, legacyOrigin)
+                meta.writeText(Http.json.encodeToString(PartMeta.serializer(), current))
             }
 
             var total = stream.contentLength
@@ -56,7 +66,7 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                     coroutineContext.ensureActive()
                     val end = if (total > 0) minOf(offset + chunkSize, total) - 1 else offset + chunkSize - 1
                     val (written, learnedTotal, eof) = retrying {
-                        fetchRange(stream, googlevideo && total > 0, offset, end, total, raf) { p, serverTotal ->
+                        fetchRange(stream, googlevideo && total > 0, offset, end, total, raf, serverSession) { p, serverTotal ->
                             val size = if (total > 0) total else serverTotal
                             if (size > 0) onProgress(((offset + p).toFloat() / size).coerceIn(0f, 1f))
                         }
@@ -99,6 +109,7 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
         end: Long,
         total: Long,
         raf: RandomAccessFile,
+        serverSession: ServerDownloadSession?,
         onChunkProgress: suspend (written: Long, totalFromServer: Long) -> Unit,
     ): ChunkResult {
         val url = if (useRangeParam) stream.url + (if ('?' in stream.url) "&" else "?") + "range=$start-$end" else stream.url
@@ -106,8 +117,8 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
         stream.headers.forEach { (k, v) -> builder.header(k, v) }
         if (stream.headers.keys.none { it.equals("User-Agent", true) }) builder.header("User-Agent", Http.BROWSER_UA)
         if (!useRangeParam) builder.header("Range", "bytes=$start-$end")
-        val resp = Http.downloadClient.newCall(builder.build()).await()
-        resp.use { r ->
+        val call = Http.downloadClient.newCall(builder.build())
+        val readResponse: suspend (Response) -> ChunkResult = read@{ r ->
             when (r.code) {
                 401, 403, 404, 410 -> throw StreamRejectedException(r.code, "HTTP ${r.code}")
                 416 -> {
@@ -115,7 +126,7 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                     if (start == 0L || (size != null && size != start) || total > start) {
                         throw StreamRejectedException(416, "Unexpected end of stream")
                     }
-                    return ChunkResult(0, start, true)
+                    return@read ChunkResult(0, start, true)
                 }
             }
             if (!r.isSuccessful) throw HttpStatusException(r.code, stream.url)
@@ -143,6 +154,7 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                     var remaining = prefixLength
                     while (remaining > 0) {
                         coroutineContext.ensureActive()
+                        serverSession?.checkCurrent()
                         val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
                         if (n < 0) throw IOException("Stream ended early")
                         raf.readFully(saved, 0, n)
@@ -157,7 +169,9 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                 var lastReport = 0L
                 while (written < expected) {
                     coroutineContext.ensureActive()
+                    serverSession?.checkCurrent()
                     val n = input.read(buf, 0, minOf(buf.size.toLong(), expected - written).toInt())
+                    serverSession?.checkCurrent()
                     if (n < 0) break
                     raf.write(buf, 0, n)
                     written += n
@@ -170,7 +184,13 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
             val confirmedEof = whole && start > 0 && totalFromServer == start
             if (written == 0L && !confirmedEof) throw IOException("Server returned no data")
             if (range != null && written != expected) throw IOException("Incomplete response range")
-            return ChunkResult(written, totalFromServer, whole)
+            ChunkResult(written, totalFromServer, whole)
+        }
+        // Await only owns cancellation until headers arrive. Keep the call cancellable while reading its body.
+        return if (serverSession != null) {
+            serverSession.whileCurrent(onChange = call::cancel) { call.await().use { readResponse(it) } }
+        } else {
+            call.await().use { readResponse(it) }
         }
     }
 

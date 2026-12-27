@@ -1,21 +1,32 @@
 package dev.ytlisten.download
 
 import dev.ytlisten.extract.ResolvedStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ChunkedDownloaderTest {
     private val data = ByteArray(100_000) { (it * 31 / 7).toByte() }
     private val prefix = byteArrayOf(1, 2, 3, 4)
     private val dir = File.createTempFile("listen", "dl").apply { delete(); mkdirs() }
     private val part = File(dir, "a.part")
+    private val meta = File(dir, "a.meta")
     private val ranges = CopyOnWriteArrayList<String>()
     private val server = LocalDownloadServer()
 
@@ -36,10 +47,15 @@ class ChunkedDownloaderTest {
         else reply()
     }
 
-    private fun transfer(contentLength: Long): Long = runBlocking {
-        val url = "${server.url}/a"
-        val stream = ResolvedStream(url, "audio/mpeg", "mp3", 128, contentLength, emptyMap(), "test", "test")
-        ChunkedDownloader(chunkSize = 25_000).download(stream, part, File(dir, "a.meta")) {}
+    private fun stream(contentLength: Long) =
+        ResolvedStream("${server.url}/a?u=test-user&t=test-token", "audio/mpeg", "mp3", 128, contentLength, emptyMap(), "test", "test")
+
+    private fun transfer(
+        contentLength: Long,
+        legacyOrigin: String? = null,
+        onProgress: suspend (Float) -> Unit = {},
+    ): Long = runBlocking {
+        ChunkedDownloader(chunkSize = 25_000).download(stream(contentLength), part, meta, legacyOrigin, onProgress = onProgress)
     }
 
     private fun download(contentLength: Long): ByteArray {
@@ -179,5 +195,84 @@ class ChunkedDownloaderTest {
         serve { "200 OK" to data }
         assertArrayEquals(data, download(data.size.toLong()))
         assertEquals("0-24999", ranges.first())
+    }
+
+    @Test fun interruptedLegacyDownloadResumesForTheSameOrigin() {
+        val origin = "a".repeat(32)
+        serve { r -> "206 Partial Content\r\nContent-Range: bytes ${r.first}-${r.last}/${data.size}" to slice(r) }
+        assertThrows(CancellationException::class.java) {
+            transfer(data.size.toLong(), origin) { throw CancellationException("Stopped") }
+        }
+        assertEquals(25_000L, part.length())
+        assertTrue(origin in meta.readText())
+        assertFalse("test-user" in meta.readText())
+        assertFalse("test-token" in meta.readText())
+
+        assertEquals(data.size.toLong(), transfer(data.size.toLong(), origin))
+        assertEquals("25000-49999", ranges[1])
+        assertArrayEquals(data, part.readBytes())
+    }
+
+    @Test fun legacyDownloadDiscardsAnUnboundPartial() {
+        assertLegacyPartialDiscarded("")
+    }
+
+    @Test fun legacyDownloadDiscardsAPartialFromAnotherOrigin() {
+        val previousOrigin = "b".repeat(32)
+        assertLegacyPartialDiscarded(",\"legacyOrigin\":\"$previousOrigin\"")
+    }
+
+    private fun assertLegacyPartialDiscarded(originField: String) {
+        part.writeBytes(ByteArray(12_345))
+        meta.writeText("""{"source":"test","ext":"mp3","contentLength":${data.size}$originField}""")
+        serve { r -> "206 Partial Content\r\nContent-Range: bytes ${r.first}-${r.last}/${data.size}" to slice(r) }
+
+        assertEquals(data.size.toLong(), transfer(data.size.toLong(), "a".repeat(32)))
+        assertEquals("0-24999", ranges.first())
+        assertArrayEquals(data, part.readBytes())
+    }
+
+    @Test fun signOutCancelsARequestStalledBeforeHeaders() {
+        assertSignOutCancelsStalledRequest(sendBody = false)
+    }
+
+    @Test fun signOutCancelsAStalledUnknownLengthBodyWithoutProgress() {
+        assertSignOutCancelsStalledRequest(sendBody = true)
+    }
+
+    private fun assertSignOutCancelsStalledRequest(sendBody: Boolean) = runBlocking {
+        val revisions = MutableStateFlow(1L)
+        val requested = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        server.serveRaw { _, output ->
+            requested.complete(Unit)
+            if (sendBody) {
+                output.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".toByteArray())
+                output.write(prefix)
+                output.flush()
+            }
+            release.await(15, TimeUnit.SECONDS)
+        }
+        val result = async {
+            runCatching {
+                ChunkedDownloader().download(stream(-1), part, meta, serverSession = ServerDownloadSession(revisions)) {
+                    error("Unexpected progress before EOF")
+                }
+            }
+        }
+        try {
+            withTimeout(5_000) {
+                requested.await()
+                if (sendBody) {
+                    while (part.length() < prefix.size) delay(10)
+                }
+                revisions.value++
+                val failure = result.await().exceptionOrNull()
+                assertTrue(failure is IllegalStateException)
+                assertEquals("Server account changed. Reconnect and retry.", failure?.message)
+            }
+        } finally {
+            release.countDown()
+        }
     }
 }
