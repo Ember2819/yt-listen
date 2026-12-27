@@ -77,11 +77,13 @@ internal class HlsDownloader(private val parallel: Int = 4) {
 
     /** Writes every segment into [out], in order. */
     internal suspend fun join(stream: ResolvedStream, out: File, onProgress: suspend (Float) -> Unit) {
-        val files = HlsPlaylist.parse(stream.url, String(fetch(stream.url, stream.headers)))
+        // Relative URIs are based on the final playlist address, which can be on a different CDN.
+        val playlist = fetch(stream.url, stream.headers)
+        val files = HlsPlaylist.parse(playlist.url, playlist.bytes.decodeToString())
         var done = 0
         out.outputStream().use { sink ->
             for (batch in files.chunked(parallel)) {
-                val parts = coroutineScope { batch.map { async { fetch(it, stream.headers) } }.awaitAll() }
+                val parts = coroutineScope { batch.map { async { fetch(it, stream.headers).bytes } }.awaitAll() }
                 parts.forEach { sink.write(it) }
                 done += batch.size
                 onProgress(done.toFloat() / files.size)
@@ -89,7 +91,9 @@ internal class HlsDownloader(private val parallel: Int = 4) {
         }
     }
 
-    private suspend fun fetch(url: String, headers: Map<String, String>): ByteArray {
+    private class Resource(val url: String, val bytes: ByteArray)
+
+    private suspend fun fetch(url: String, headers: Map<String, String>): Resource {
         var delayMs = 1_000L
         for (attempt in 1..ATTEMPTS) {
             try {
@@ -97,7 +101,9 @@ internal class HlsDownloader(private val parallel: Int = 4) {
                 return Http.downloadClient.newCall(request).await().use { r ->
                     if (r.code in REJECTED) throw StreamRejectedException(r.code, "HTTP ${r.code}")
                     if (!r.isSuccessful) throw HttpStatusException(r.code, url)
-                    withContext(Dispatchers.IO) { r.body?.bytes() } ?: throw IOException("Empty response body")
+                    val bytes = withContext(Dispatchers.IO) { r.body?.bytes() }
+                    if (bytes == null || bytes.isEmpty()) throw IOException("Empty response body")
+                    Resource(r.request.url.toString(), bytes)
                 }
             } catch (e: CancellationException) {
                 throw e
