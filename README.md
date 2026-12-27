@@ -43,7 +43,7 @@
 - Pick **Arcticons** in **Settings → Appearance → App icon** for a white-outline launcher icon. For launchers with a custom icon picker, use the [transparent PNG](assets/icon-arcticons.png)
 - Background playback with lock-screen and notification controls
 - Tap **View queue** after adding tracks. **Clear up next** removes only the tracks after the current one. Shuffle, repeat and the queue position survive a restart
-- Choose **Save queue as playlist** to keep the whole queue in listening order, including tracks already played. Each song appears once, at its first position. Saving leaves playback running and starts no downloads
+- Choose **Save queue as playlist** to keep the whole queue in listening order, including tracks already played. Each song appears once, at its first position. Saving leaves playback unchanged and starts no downloads
 - Set a sleep timer for a duration or choose **End of track**. Skipping the selected track cancels the end-of-track timer
 - Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp
 - Built-in updates from GitHub Releases
@@ -56,13 +56,19 @@ The app checks for updates on its own after that. Go to **Settings → Updates**
 
 ## Build
 
-Requires JDK 17 and the Android SDK.
+Install JDK 17 and Android SDK Platform 36. Run `./gradlew :app:assembleDebug` to build the debug APKs, or include the offline tests and Android lint in the same run.
 
 ```sh
-./gradlew :app:assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 ```
 
-The debug build installs as a separate app (`dev.ytlisten.debug`) next to a release build. See [docs/RELEASING.md](docs/RELEASING.md) for signed release builds, and [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organized.
+The debug build installs as a separate app (`dev.ytlisten.debug`) next to a release build. Tests that contact live providers are skipped unless you set `YTLISTEN_LIVE=1`.
+
+### Verifying a release build
+
+Run `./gradlew :app:assembleProbe` to check code and resource shrinking with the debug signing key. The probe build installs as `dev.ytlisten.probe`. Each build produces separate APKs for arm64-v8a, armeabi-v7a and x86_64 under `app/build/outputs/apk/`.
+
+See [docs/RELEASING.md](docs/RELEASING.md) for signed release builds and [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is organized.
 
 ## Disclaimer
 
