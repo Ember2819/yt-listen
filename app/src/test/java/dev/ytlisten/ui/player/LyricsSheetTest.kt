@@ -14,13 +14,15 @@ class LyricsSheetTest {
         for (palette in ColorPalette.entries) {
             for (mode in listOf(ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.BLACK)) {
                 val colors = slateColors(palette, mode, systemDark = false)
-                val past = colors.timedLyricColor(index = 0, active = 1)
-                val current = colors.timedLyricColor(index = 1, active = 1)
-                val upcoming = colors.timedLyricColor(index = 2, active = 1)
+                val active = 1..2
+                val past = colors.timedLyricColor(index = 0, active = active)
+                val current = colors.timedLyricColor(index = 1, active = active)
+                val upcoming = colors.timedLyricColor(index = 3, active = active)
                 assertEquals(colors.textTertiary, past)
                 assertEquals(colors.accent, current)
+                assertEquals(current, colors.timedLyricColor(index = 2, active = active))
                 assertEquals(colors.textSecondary, upcoming)
-                assertEquals(upcoming, colors.timedLyricColor(index = 0, active = -1))
+                assertEquals(upcoming, colors.timedLyricColor(index = 0, active = IntRange.EMPTY))
 
                 val background = colors.surface.luminance()
                 for (tint in listOf(past, current, upcoming)) {

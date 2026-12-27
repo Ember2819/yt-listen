@@ -71,6 +71,15 @@ object Lrc {
         return active
     }
 
+    /** All rows that start at the active timestamp, in display order. */
+    internal fun activeRows(lines: List<LyricLine>, positionMs: Long): IntRange {
+        val last = activeIndex(lines, positionMs)
+        if (last < 0) return IntRange.EMPTY
+        val startMs = lines[last].timeMs
+        val first = if (startMs == Long.MIN_VALUE) 0 else activeIndex(lines, startMs - 1) + 1
+        return first..last
+    }
+
     private fun MatchResult.timeMs(): Long {
         val (minutes, seconds, fraction) = destructured
         val fractionMs = when (fraction.length) {
