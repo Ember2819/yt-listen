@@ -183,6 +183,12 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun get(id: String): TrackEntity?
 
+    @Query(
+        """SELECT tracks.* FROM tracks JOIN playlist_tracks ON tracks.id = playlist_tracks.trackId
+           WHERE playlist_tracks.playlistId = :playlistId AND tracks.id = :trackId""",
+    )
+    suspend fun getPlaylistTrack(playlistId: Long, trackId: String): TrackEntity?
+
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     suspend fun getAll(ids: List<String>): List<TrackEntity>
 
@@ -238,6 +244,12 @@ interface TrackDao {
     /** Conditional transition so a cancelled worker can't overwrite a user action. Returns rows updated. */
     @Query("UPDATE tracks SET downloadState = :state, errorMessage = :error WHERE id = :id AND downloadState IN (:from)")
     suspend fun transition(id: String, from: List<String>, state: String, error: String?): Int
+
+    @Query(
+        """UPDATE tracks SET downloadState = 'FAILED', errorMessage = :error
+           WHERE id = :id AND downloadState = 'QUEUED' AND errorMessage IS NULL""",
+    )
+    suspend fun failQueuedSubmission(id: String, error: String)
 
     @Query("UPDATE tracks SET progress = :progress, downloadState = 'DOWNLOADING' WHERE id = :id AND downloadState IN ('RESOLVING','DOWNLOADING')")
     suspend fun setProgress(id: String, progress: Float): Int

@@ -57,6 +57,9 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     private val channels get() = db.channels()
     private val playlists get() = db.playlists()
     private val downloadEdits = Mutex()
+    // Owned by downloadEdits. Keep the claim's identity across pauses and reclaims of the same row.
+    private class StoredDownload(val id: String, val replace: Boolean)
+    private val storedDownloadClaims = mutableMapOf<String, StoredDownload>()
     private val listeningRecording = ListeningStatsRecording(SystemClock::elapsedRealtime)
 
     override fun tracks(sort: SortOrder): Flow<List<Track>> {
@@ -104,11 +107,41 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     override suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long =
         checkNotNull(storeVideos(videos, download, name))
 
-    /** One transaction keeps a large playlist out of observers until every member is in place. */
     private suspend fun storeVideos(videos: List<VideoItem>, download: Boolean, playlistName: String? = null): Long? {
+        if (!download) return insertVideos(videos, false, playlistName).first
+
+        val (playlistId, claims) = downloadEdits.withLock {
+            // Once the transaction commits, every claim needs to be submitted or superseded.
+            withContext(NonCancellable) {
+                insertVideos(videos, true, playlistName).also { (_, claims) ->
+                    claims.forEach { storedDownloadClaims[it.id] = it }
+                }
+            }
+        }
+        if (claims.isNotEmpty()) withContext(Dispatchers.IO + NonCancellable) {
+            for (claim in claims) {
+                downloadEdits.withLock {
+                    if (!storedDownloadClaims.remove(claim.id, claim)) return@withLock
+                    val current = tracks.get(claim.id) ?: return@withLock
+                    if (current.downloadState != DownloadState.QUEUED.name || current.errorMessage != null) return@withLock
+                    try {
+                        engine.downloads.enqueue(claim.id, replace = claim.replace)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Couldn't schedule download for ${claim.id}", e)
+                        tracks.failQueuedSubmission(claim.id, "Couldn't start download. Tap to retry.")
+                    }
+                }
+            }
+        }
+        return playlistId
+    }
+
+    /** One transaction keeps a large playlist out of observers until every member is in place. */
+    private suspend fun insertVideos(
+        videos: List<VideoItem>, download: Boolean, playlistName: String?,
+    ): Pair<Long?, List<StoredDownload>> {
         val now = System.currentTimeMillis()
-        val toEnqueue = ArrayList<String>()
-        val playlistId = db.withTransaction {
+        return db.withTransaction {
             val items = videos.filter {
                 !it.isLive && (YouTubeLinks.isVideoId(it.id) || SoundCloudId.isTrack(it.id) || NavidromeId.isSong(it.id))
             }.distinctBy { it.id }
@@ -150,41 +183,28 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                     playlists.insertRefs(ids.mapIndexed { i, trackId -> PlaylistTrackRef(newId, trackId, i) })
                 }
             }
-            if (download) {
-                val retryable = listOf(DownloadState.FAILED.name, DownloadState.PAUSED.name, DownloadState.STREAMING.name)
-                items.forEachIndexed { i, v ->
-                    // Existing files and active downloads are left alone.
-                    if (inserted[i] != -1L || tracks.transition(v.id, retryable, DownloadState.QUEUED.name, null) > 0) {
-                        toEnqueue += v.id
-                    }
-                }
-            }
-            id
+            val claims = if (download) items.mapIndexedNotNull { i, video ->
+                val trackId = video.id
+                if (inserted[i] != -1L) return@mapIndexedNotNull StoredDownload(trackId, replace = false)
+                val state = tracks.get(trackId)?.downloadState ?: return@mapIndexedNotNull null
+                val replace = shouldReplaceDownload(state)
+                if (!replace && state != DownloadState.STREAMING.name) return@mapIndexedNotNull null
+                tracks.transition(trackId, listOf(state), DownloadState.QUEUED.name, null)
+                StoredDownload(trackId, replace)
+            } else emptyList()
+            id to claims
         }
-        if (toEnqueue.isNotEmpty()) withContext(Dispatchers.IO + NonCancellable) {
-            // The insert transaction already claimed every row. Finish submitting the rest if one
-            // request fails or the screen goes away, and leave any rejected track retryable.
-            for (trackId in toEnqueue) {
-                downloadEdits.withLock {
-                    try {
-                        engine.downloads.enqueue(trackId)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Couldn't schedule download for $trackId", e)
-                        tracks.transition(
-                            trackId, listOf(DownloadState.QUEUED.name), DownloadState.FAILED.name,
-                            "Couldn't start download. Tap to retry.",
-                        )
-                    }
-                }
-            }
-        }
-        return playlistId
     }
+
+    // A failed or paused worker can still be winding down under the same unique work name.
+    private fun shouldReplaceDownload(state: String): Boolean =
+        state == DownloadState.PAUSED.name || state == DownloadState.FAILED.name
 
     override suspend fun removeTrack(id: String) = downloadEdits.withLock {
         engine.downloads.cancel(id)
         if (NavidromeId.isSong(id) && NavidromeId.origin(id) == null) engine.navidromeStore.onLegacySongRemoved()
         tracks.delete(id) // playlist refs cascade
+        storedDownloadClaims.remove(id)
         withContext(Dispatchers.IO) { engine.storage.deleteAll(id) }
         engine.resolver.invalidate(id)
     }
@@ -195,24 +215,24 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     override suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int {
         val members = playlists.trackIds(id).filter(confirmedTrackIds::contains)
-        return members.count { enqueueDownload(it) }
+        return members.count { enqueueDownload(it, playlistId = id) }
     }
 
-    private suspend fun enqueueDownload(id: String): Boolean = downloadEdits.withLock {
+    private suspend fun enqueueDownload(id: String, playlistId: Long? = null): Boolean = downloadEdits.withLock {
         // Finish this claim and scheduler submission together if the caller leaves during the batch.
         withContext(Dispatchers.IO + NonCancellable) {
-            // A concurrent import or another playlist may have claimed this track already.
             val previous = db.withTransaction {
-                val track = tracks.get(id)?.toTrack() ?: return@withTransaction null
+                // Membership can change while an earlier member's work is being submitted.
+                val row = if (playlistId == null) tracks.get(id) else tracks.getPlaylistTrack(playlistId, id)
+                val track = row?.toTrack() ?: return@withTransaction null
                 if (track.offlineDownloadStatus() != OfflineDownloadStatus.MISSING) return@withTransaction null
                 tracks.setState(id, DownloadState.QUEUED.name, 0f, null)
                 track
             } ?: return@withContext false
+            storedDownloadClaims.remove(id)
             try {
                 engine.resolver.invalidate(id)
-                // A failed or paused worker can still be winding down. Replace only that work.
-                val replace = previous.downloadState == DownloadState.PAUSED || previous.downloadState == DownloadState.FAILED
-                engine.downloads.enqueue(id, replace = replace)
+                engine.downloads.enqueue(id, replace = shouldReplaceDownload(previous.downloadState.name))
             } catch (e: Exception) {
                 db.withTransaction {
                     if (tracks.get(id)?.downloadState == DownloadState.QUEUED.name) {
@@ -260,6 +280,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
             DownloadState.PAUSED.name,
             null,
         )
+        storedDownloadClaims.remove(id)
         tracks.resetProgress(id)
         engine.downloads.cancel(id)
         withContext(Dispatchers.IO) { engine.storage.deletePartial(id) }
@@ -267,6 +288,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     override suspend fun clearDownload(id: String) = downloadEdits.withLock {
         tracks.clearLocal(id)
+        storedDownloadClaims.remove(id)
         engine.downloads.cancel(id)
         withContext(Dispatchers.IO) { engine.storage.deleteAudio(id) }
         engine.resolver.invalidate(id)
