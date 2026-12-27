@@ -324,8 +324,16 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         name.trim().takeIf { it.isNotEmpty() }?.let { playlists.rename(id, it) }
     }
 
-    override suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int?) {
-        if (tracks.get(trackId) == null) return
+    override suspend fun playlistTrackIds(id: Long): List<String>? = db.withTransaction {
+        val ids = playlists.trackIds(id)
+        ids.takeIf { it.isNotEmpty() || playlistExists(id) }
+    }
+
+    private fun playlistExists(id: Long): Boolean =
+        db.query("SELECT 1 FROM playlists WHERE id = ?", arrayOf(id)).use { it.moveToFirst() }
+
+    override suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int?) = db.withTransaction {
+        if (tracks.get(trackId) == null || !playlistExists(playlistId)) return@withTransaction
         if (index == null) playlists.append(playlistId, trackId) else playlists.insertAt(playlistId, trackId, index)
     }
 

@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -86,7 +85,7 @@ internal class PlaylistViewModel(
 
     fun removeWithUndo(trackId: String) = app.perform("Couldn't remove that track") {
         val (originalIds, index) = edits.withLock {
-            val ids = storedTrackIds() ?: return@perform
+            val ids = deps.library.playlistTrackIds(id) ?: return@perform
             val index = ids.indexOf(trackId)
             if (index < 0) return@perform
             deps.library.removeFromPlaylist(id, trackId)
@@ -95,16 +94,13 @@ internal class PlaylistViewModel(
         app.message("Removed from playlist", "Undo", 4500) {
             app.perform("Couldn't add that track") {
                 edits.withLock {
-                    val currentIds = storedTrackIds() ?: return@withLock
+                    val currentIds = deps.library.playlistTrackIds(id) ?: return@withLock
                     if (trackId in currentIds) return@withLock
                     deps.library.addToPlaylist(id, trackId, playlistRestoreIndex(originalIds, index, currentIds))
                 }
             }
         }
     }
-
-    private suspend fun storedTrackIds(): List<String>? =
-        deps.library.playlists().first().firstOrNull { it.id == id }?.trackIds
 
     fun rename(name: String) = app.perform("Couldn't rename the playlist") { deps.library.renamePlaylist(id, name) }
 

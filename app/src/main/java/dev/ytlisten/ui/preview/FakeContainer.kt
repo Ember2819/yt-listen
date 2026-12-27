@@ -298,6 +298,7 @@ class FakeLibraryRepository(
     private fun editPlaylist(id: Long, change: (Playlist) -> Playlist) =
         playlistState.update { list -> list.map { if (it.id == id) change(it) else it } }
     override suspend fun renamePlaylist(id: Long, name: String) = editPlaylist(id) { it.copy(name = name) }
+    override suspend fun playlistTrackIds(id: Long): List<String>? = playlistState.value.firstOrNull { it.id == id }?.trackIds
     override suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int?) = editPlaylist(playlistId) {
         val others = it.trackIds - trackId
         val at = (index ?: others.size).coerceIn(0, others.size)

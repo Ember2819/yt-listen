@@ -1,7 +1,9 @@
 package dev.ytlisten.ui.playlist
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -100,6 +103,7 @@ import dev.ytlisten.ui.components.SwipeToRemove
 import dev.ytlisten.ui.components.TrackActionsSheet
 import dev.ytlisten.ui.components.TrackRow
 import dev.ytlisten.ui.components.appear
+import dev.ytlisten.ui.components.pressScale
 import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.components.tonal
@@ -126,6 +130,7 @@ fun PlaylistScreen(playlistId: Long) {
     val keyboard = LocalSoftwareKeyboardController.current
     var searching by rememberSaveable(playlistId) { mutableStateOf(false) }
     var query by rememberSaveable(playlistId) { mutableStateOf("") }
+    var requestSearchFocus by remember(playlistId) { mutableStateOf(false) }
     var sort by rememberSaveable(playlistId) { mutableStateOf(PlaylistSort.ORIGINAL) }
     var menu by remember { mutableStateOf<Track?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -153,6 +158,7 @@ fun PlaylistScreen(playlistId: Long) {
 
     fun closeSearch() {
         finishTyping()
+        requestSearchFocus = false
         query = ""
         searching = false
     }
@@ -190,9 +196,12 @@ fun PlaylistScreen(playlistId: Long) {
                 onSubmit = ::finishTyping,
                 autoCorrect = false,
             )
-            LaunchedEffect(field) {
-                field.requestFocus()
-                keyboard?.show()
+            LaunchedEffect(requestSearchFocus) {
+                if (requestSearchFocus) {
+                    requestSearchFocus = false
+                    field.requestFocus()
+                    keyboard?.show()
+                }
             }
         } else {
             ScreenHeader("", onBack = nav::back) {
@@ -253,7 +262,10 @@ fun PlaylistScreen(playlistId: Long) {
                 ) {
                     PillButton(
                         "Find in playlist",
-                        { searching = true },
+                        {
+                            requestSearchFocus = true
+                            searching = true
+                        },
                         Modifier.weight(1f),
                         style = PillStyle.Secondary,
                         icon = Icons.Rounded.Search,
@@ -484,13 +496,15 @@ private fun AddTracksSheet(state: PlaylistState, model: PlaylistViewModel, onDis
                 }
                 items(visible, key = { it.id }) { track ->
                     val inside = track.id in members
+                    val presses = remember { MutableInteractionSource() }
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .tappable({
-                                haptics.toggle(!inside)
-                                if (inside) model.remove(track.id) else model.add(track.id)
-                            }, scale = 0.98f, role = Role.Checkbox)
+                            .pressScale(presses, 0.98f)
+                            .toggleable(inside, presses, LocalIndication.current, role = Role.Checkbox) { checked ->
+                                haptics.toggle(checked)
+                                if (checked) model.add(track.id) else model.remove(track.id)
+                            }
                             .padding(horizontal = 20.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

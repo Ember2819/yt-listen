@@ -76,7 +76,9 @@ interface LibraryRepository {
     suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int
     suspend fun deletePlaylist(id: Long)
     suspend fun renamePlaylist(id: Long, name: String)
-    /** Adds at [index] in the playlist's order, or at the end when null. */
+    /** Saved membership in playlist order, or null if the playlist no longer exists. */
+    suspend fun playlistTrackIds(id: Long): List<String>?
+    /** Adds at [index] in the playlist's order, or at the end when null. Does nothing if the playlist is missing. */
     suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int? = null)
     suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
 
