@@ -2,6 +2,7 @@ package dev.ytlisten.update
 
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,6 +53,20 @@ class ReleasesTest {
     }
 
     private fun asset(name: String) = ReleaseAsset(name, "https://x/$name", 1, null)
+
+    @Test fun latestFullReleaseMustHaveAStableTagEvenIfItsApkMatches() {
+        val stable = GitHubRelease("v1.11.0", null, "", false, false, 1, "", listOf(asset("listen-arm64-v8a.apk")))
+        assertTrue(stable.isEligible(includePrereleases = false))
+        for (release in listOf(stable.copy(tag = "v1.12.0-rc.1"), stable.copy(prerelease = true))) {
+            assertFalse(release.isEligible(includePrereleases = false))
+            assertTrue(release.isEligible(includePrereleases = true))
+            assertEquals(stable, newestAndroidRelease(listOf(stable, release), false, listOf("arm64-v8a")))
+        }
+        for (release in listOf(stable.copy(tag = "nightly"), stable.copy(draft = true))) {
+            assertFalse(release.isEligible(includePrereleases = false))
+            assertFalse(release.isEligible(includePrereleases = true))
+        }
+    }
 
     @Test fun picksApkForAbi() {
         val all = listOf(

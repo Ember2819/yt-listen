@@ -132,7 +132,8 @@ class GitHubUpdateManager(
         val abis = Build.SUPPORTED_ABIS.toList()
         val latest = if (includePrereleases) null else {
             // /releases/latest skips drafts and pre-releases; a 404 here means "no full release".
-            ReleaseJson.release(getJson("$base/releases/latest", repo)) ?: return null
+            val release = ReleaseJson.release(getJson("$base/releases/latest", repo)) ?: return null
+            release.takeIf { it.isEligible(includePrereleases = false) }
         }
         if (latest != null && pickApk(latest.assets, abis) != null) return latest
 

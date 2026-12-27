@@ -113,6 +113,12 @@ data class GitHubRelease(
 ) {
     val version: SemVer? get() = SemVer.parse(tag)
     val hasApk: Boolean get() = assets.any { it.name.endsWith(".apk", ignoreCase = true) }
+
+    /** A publisher can mark a beta tag as a full release on GitHub. Respect both signals. */
+    internal fun isEligible(includePrereleases: Boolean): Boolean {
+        val parsed = version ?: return false
+        return !draft && (includePrereleases || (!prerelease && !parsed.isPrerelease))
+    }
 }
 
 object ReleaseJson {
@@ -161,8 +167,7 @@ fun newestAndroidRelease(
  */
 fun newestRelease(releases: List<GitHubRelease>, includePrereleases: Boolean): GitHubRelease? =
     releases
-        .filter { !it.draft && (includePrereleases || (!it.prerelease && it.version?.isPrerelease != true)) }
-        .filter { it.version != null }
+        .filter { it.isEligible(includePrereleases) }
         .maxWithOrNull(compareBy<GitHubRelease> { it.version!! }.thenBy { it.publishedAt })
 
 /**
