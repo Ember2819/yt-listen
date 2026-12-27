@@ -53,6 +53,7 @@
 Download the APK for your device from the [latest release](https://github.com/Ember2819/yt-listen/releases/latest). Most phones need `arm64-v8a`.
 
 The app checks for updates on its own after that. Go to **Settings → Updates** to check manually.
+If an update finishes downloading in the background, return to Listen to confirm the install. Choose **Later** to dismiss it.
 
 ## Build
 

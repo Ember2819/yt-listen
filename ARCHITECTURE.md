@@ -44,6 +44,8 @@ refreshes bounded queries in a single transaction so every batch reflects the sa
 playlist waits for confirmed occurrences, preserves the first eligible copy of each song and keeps existing rows.
 
 `PlaybackBookmarks` orders long-track position writes and reads. A newer seek cancels a pending resume.
+The process-wide `PlaybackSaveSequence` lets the last queue save finish after the service stops. The next
+service waits for that save before restoring. A pending bookmark is resolved in the same write order.
 Listening time uses the elapsed clock and splits at local midnight. Stats resets run in sequence with writes,
 so a delayed flush can only count the portion of playback after the reset.
 
@@ -115,13 +117,16 @@ the URL. The original `nd.<song id>` stays in place for downloads, history, play
 Tracks without a known account remain available offline. Streaming them requires linking the original
 account from the song menu.
 
-Exports put each known account key in the song ID and matching playlist entries. On import, older backups
-can match a saved song by raw ID, original add time, artist and duration, preserving its account. Unmatched
+Exports put each known account key in the song ID and matching playlist entries. For older backups, the
+importer checks the raw ID, add time, title and available metadata before reusing a local song. The local
+`originalServerTitle` helps identify a song after a rename or download and stays out of exports. Unmatched
 older songs remain unlinked unless the listener explicitly selects the displayed account. If the original
-ID collides with a linked song and no account was selected, the import stops before making changes.
+ID conflicts with an existing row and no account was selected, the import stops before making changes.
 
 `StreamResolver` sends those IDs to `NavidromeBackend`, which returns a signed `/rest/stream` URL (the original
-file, or 128 kbps MP3 on Data saver). Sign-in changes invalidate remote resolutions and cancel server transfers.
+file, or 128 kbps MP3 on Data saver). `ServerSessions` serializes sign-in changes with the final download
+commit. A change invalidates remote resolutions, cancels server transfers and waits for Media3 to discard
+stale buffers before publishing the new credentials. Local audio can keep playing.
 Signed cover URLs stay out of the track database, system media metadata and backups. Downloaded songs and local
 artwork remain available offline. Scrobbles and server lyrics require the matching account.
 
@@ -139,11 +144,15 @@ Disconnecting clears the tab’s saved back stack, including mix previews.
 - Server songs have no public link, so share and copy-link actions hide them (`isShareable`).
 
 ## Updates & releases
-`update/` implements `UpdateManager` against GitHub Releases of a public repo set in Settings (no API key).
-APKs are only installed if they are the same package, signed with the same key, and a higher versionCode.
+`update/` implements `UpdateManager` against GitHub Releases of a public repo set in Settings. It chooses
+an Android release with a compatible ABI and keys cached APKs by asset URL, ID and digest. It checks size
+and SHA-256 when provided, then requires the same package and signing key and a higher version code.
+The installer receiver accepts callbacks for the active session. `ListenActivity` launches a pending
+confirmation while resumed. Dismissal clears the pending request and abandons the session.
 Release signing comes from `keystore.properties` (gitignored). Per-ABI versionCode = base × 10 + ABI index.
-Publish with `scripts/release.sh <version> [owner/repo]` (see README).
+See [Releasing](docs/RELEASING.md) for the tag workflow and local builds.
 
 ## Database
-Room schema v1 is the shipped baseline (`app/schemas/`). Never use destructive fallback: add a `Migration` in
-`data/Migrations.kt` for every version bump; `MigrationsTest` enforces this.
+Schemas 1 and 2 in `app/schemas/` shipped in previous releases. Schema 3 adds nullable server account
+and original title fields. Add a migration in `data/Migrations.kt` for every version bump.
+`MigrationsTest` checks migration coverage and the identities of the shipped schemas.
