@@ -55,15 +55,17 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     private var tickerJob: Job? = null
     private val pending = ArrayList<(MediaController) -> Unit>()
 
-    private var libraryById: Map<String, Track> = emptyMap()
-    /** Tracks handed to us directly (covers items not (yet) in the library flow). */
-    private val known = java.util.concurrent.ConcurrentHashMap<String, Track>()
+    private val queueSelection = MutableStateFlow(QueueTrackSelection(emptySet()))
+    private var libraryJob: Job? = null
+    private var librarySnapshot: QueueLibrarySnapshot? = null
+    private val trackHints = QueueTrackHints()
 
     /** The queue as last published. Rebuilding it costs a lookup per item, so it's kept until something in it changes. */
     private var queue: List<Track> = emptyList()
     private var occurrences: List<Long> = emptyList()
     private var queueTimeline: Timeline? = null
-    @Volatile private var queueStale = true
+    private var queueItems: List<MediaItem> = emptyList()
+    private var queueStale = true
 
     /** Whether anything is collecting [state]. With the app closed nothing is, and the position needn't be polled. */
     private var watched = false
@@ -74,13 +76,6 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
                 watched = it
                 if (it) publish() // the position moved on while no one was looking
                 updateTicker()
-            }
-        }
-        scope.launch {
-            library.tracks().map { list -> list.associateBy { it.id } }.flowOn(Dispatchers.Default).collect { index ->
-                libraryById = index
-                queueStale = true
-                publish()
             }
         }
         main.post { connect() }
@@ -123,6 +118,8 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
                 this@MediaControllerPlayer.controller = null
                 controller.removeListener(playerListener)
                 queueTimeline = null
+                queueItems = emptyList()
+                updateLibrarySelection(emptySet())
                 _state.value = _state.value.copy(isPlaying = false, isBuffering = false, queueRevision = -1)
                 tickerJob?.cancel()
             }
@@ -155,19 +152,51 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     // ---- state ----
 
+    private fun updateLibrarySelection(ids: Set<String>) {
+        if (queueSelection.value.ids == ids) return
+        queueSelection.value = QueueTrackSelection(ids)
+        trackHints.retainQueue(ids)
+        if (ids.isEmpty()) {
+            libraryJob?.cancel()
+            libraryJob = null
+            librarySnapshot = null
+        } else if (libraryJob == null) {
+            libraryJob = scope.launch {
+                observeQueueLibrary(queueSelection, library.tracks()).flowOn(Dispatchers.Default).collect { snapshot ->
+                    if (snapshot.selection !== queueSelection.value) return@collect
+                    librarySnapshot = snapshot
+                    queueStale = true
+                    publish()
+                }
+            }
+        }
+    }
+
     private fun trackFor(item: MediaItem): Track {
-        libraryById[item.mediaId]?.let { return it }
-        known[item.mediaId]?.let { return it }
+        val snapshot = librarySnapshot
+        val id = item.mediaId
+        snapshot?.tracks?.get(id)?.let { return it }
+        val hint = trackHints[id]
+        val stream = item.isQueuedStream
+        val awaitingLibrary = snapshot?.selection?.ids?.contains(id) != true
+        // Command hints fill in saved metadata while the first library result for the ID is pending.
+        if (item.queueOccurrence == 0L || (!stream && awaitingLibrary)) {
+            hint?.let { return it }
+        }
         val md = item.mediaMetadata
         return Track(
-            id = item.mediaId,
+            id = id,
             title = md.title?.toString() ?: "",
             channelName = md.artist?.toString() ?: "",
-            channelId = null,
+            channelId = hint?.channelId?.takeIf { stream },
             durationSec = (md.durationMs ?: 0L) / 1000,
-            thumbnailUrl = md.artworkUri?.toString(),
+            thumbnailUrl = md.artworkUri?.toString() ?: hint?.thumbnailUrl?.takeIf { stream },
             addedAt = 0,
-            downloadState = if (md.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true) DownloadState.DONE else DownloadState.QUEUED,
+            downloadState = when {
+                stream -> DownloadState.STREAMING
+                awaitingLibrary && md.extras?.getBoolean(MediaItems.EXTRA_DOWNLOADED) == true -> DownloadState.DONE
+                else -> DownloadState.QUEUED
+            },
             progress = 0f,
             localPath = null,
             fileSizeBytes = 0,
@@ -182,15 +211,17 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     private fun queueOf(c: MediaController): List<Track> {
         val timeline = c.currentTimeline
-        if (queueStale || timeline !== queueTimeline) {
-            // Cleared first: a track remembered from another thread meanwhile must mark it stale again.
+        if (timeline !== queueTimeline) {
+            queueItems = List(c.mediaItemCount) { c.getMediaItemAt(it) }
+            occurrences = queueItems.map { it.queueOccurrence }
+            val ids = queueItems.mapTo(HashSet()) { it.mediaId }
+            updateLibrarySelection(ids)
+            queueTimeline = timeline
+            queueStale = true
+        }
+        if (queueStale) {
             queueStale = false
-            if (timeline !== queueTimeline) {
-                occurrences = List(c.mediaItemCount) { c.getMediaItemAt(it).queueOccurrence }
-                queueTimeline = timeline
-            }
-            val fresh = List(c.mediaItemCount) { trackFor(c.getMediaItemAt(it)) }
-            // Most library changes don't touch the queue. The same instance lets the UI skip it.
+            val fresh = queueItems.map(::trackFor)
             if (fresh != queue) queue = fresh
         }
         return queue
@@ -251,18 +282,25 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     // ---- commands ----
 
-    private fun remember(tracks: List<Track>) {
-        tracks.forEach { known[it.id] = it }
-        queueStale = true
+    private fun execWithTracks(tracks: List<Track>, block: (MediaController) -> Unit) = exec { c ->
+        val previousSelection = queueSelection.value
+        trackHints.remember(tracks)
+        try {
+            block(c)
+        } finally {
+            // Keep the whole batch available until Media3 has installed its optimistic timeline.
+            if (c.currentTimeline !== queueTimeline) publish()
+            if (queueSelection.value === previousSelection) trackHints.retainQueue(previousSelection.ids)
+        }
     }
 
     override fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
         if (tracks.isEmpty()) return
-        remember(tracks)
+        val submitted = tracks.toList()
         // The caller already chose the first track, including when shuffle picked index zero.
-        val start = startIndex.coerceIn(tracks.indices)
-        val items = tracks.map(MediaItems::forController)
-        exec { c ->
+        val start = startIndex.coerceIn(submitted.indices)
+        val items = submitted.map(MediaItems::forController)
+        execWithTracks(submitted) { c ->
             c.setMediaItems(items, start, C.TIME_UNSET)
             c.shuffleModeEnabled = shuffle
             c.prepare()
@@ -303,11 +341,11 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     private fun enqueue(tracks: List<Track>, playNext: Boolean) {
         if (tracks.isEmpty()) return
-        remember(tracks)
-        val items = tracks.mapTo(ArrayList(tracks.size), MediaItems::forController)
+        val submitted = tracks.toList()
+        val items = submitted.mapTo(ArrayList(submitted.size), MediaItems::forController)
         // Only the service can know whether a paused queue is still being restored.
         items[0] = items[0].withQueueRequest(playNext)
-        exec { it.addMediaItems(items) }
+        execWithTracks(submitted) { it.addMediaItems(items) }
     }
 
     override fun removeFromQueue(index: Int, expected: PlayerState) =
