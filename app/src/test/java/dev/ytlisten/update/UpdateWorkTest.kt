@@ -7,6 +7,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -17,6 +18,58 @@ import org.junit.Test
 
 class UpdateWorkTest {
     private val state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+
+    @Test fun anInstallTapDuringARefreshWaitsForItsResultAndRunsOnlyOnce() = runTest {
+        val work = UpdateWork(backgroundScope, state)
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val refresh = launch {
+            work.run { publish ->
+                started.complete(Unit)
+                finish.await()
+                publish(UpdateState.UpToDate(123))
+                events += "checked"
+            }
+        }
+        started.await()
+        val first = launch(start = CoroutineStart.UNDISPATCHED) {
+            work.run(install = true) {
+                assertEquals(UpdateState.UpToDate(123), state.value)
+                events += "rechecked offer"
+            }
+        }
+        val second = launch(start = CoroutineStart.UNDISPATCHED) {
+            work.run(install = true) { events += "duplicate install" }
+        }
+        assertTrue(events.isEmpty())
+        assertFalse(first.isCompleted)
+        finish.complete(Unit)
+        joinAll(refresh, first, second)
+        assertEquals(listOf("checked", "rechecked offer"), events)
+    }
+
+    @Test fun dismissalCancelsAnInstallWaitingOnARefresh() = runTest {
+        val work = UpdateWork(backgroundScope, state)
+        val started = CompletableDeferred<Unit>()
+        val refresh = launch {
+            work.run { publish ->
+                publish(UpdateState.Checking)
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        started.await()
+        var installed = false
+        val tap = launch(start = CoroutineStart.UNDISPATCHED) {
+            work.run(install = true) { installed = true }
+        }
+        work.dismiss()
+        work.run { publish -> publish(UpdateState.UpToDate(123)) }
+        joinAll(refresh, tap)
+        assertFalse(installed)
+        assertEquals(UpdateState.UpToDate(123), state.value)
+    }
 
     @Test fun departingScreenDoesNotStartAnotherCheckOrLoseTheFirstOne() = runTest {
         val work = UpdateWork(backgroundScope, state)

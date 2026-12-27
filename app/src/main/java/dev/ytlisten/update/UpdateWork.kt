@@ -16,15 +16,21 @@ internal class UpdateWork(
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<UpdateState>,
 ) {
-    private var active: Job? = null
+    private var checking: Job? = null
+    private var installing: Job? = null
     private val files = Mutex()
 
-    suspend fun run(block: suspend (publish: (UpdateState) -> Unit) -> Unit) {
+    /** Duplicate taps share one install. A check in progress must finish before the install rechecks its offer. */
+    suspend fun run(install: Boolean = false, block: suspend (publish: (UpdateState) -> Unit) -> Unit) {
         val task = synchronized(this) {
-            active?.takeIf { it.isActive } ?: scope.launch(start = CoroutineStart.LAZY) {
+            val check = checking?.takeIf { it.isActive }
+            val existing = installing?.takeIf { it.isActive } ?: check?.takeUnless { install }
+            existing ?: scope.launch(start = CoroutineStart.LAZY) {
+                check?.join()
                 val owner = coroutineContext.job
                 // A dismissed download must close and remove its partial file before a retry can reuse it.
                 files.withLock {
+                    owner.ensureActive()
                     block { next ->
                         synchronized(this@UpdateWork) {
                             owner.ensureActive()
@@ -33,7 +39,7 @@ internal class UpdateWork(
                     }
                 }
             }.also {
-                active = it
+                if (install) installing = it else checking = it
                 it.start()
             }
         }
@@ -42,8 +48,10 @@ internal class UpdateWork(
 
     @Synchronized
     fun dismiss() {
-        active?.cancel()
-        active = null
+        installing?.cancel()
+        checking?.cancel()
+        installing = null
+        checking = null
         state.value = UpdateState.Idle
     }
 }

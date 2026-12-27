@@ -178,7 +178,7 @@ class GitHubUpdateManager(
         return runCatching { client.newCall(req).await().use { it.isSuccessful } }.getOrDefault(true)
     }
 
-    override suspend fun downloadAndInstall(update: AppUpdate) = work.run { publish ->
+    override suspend fun downloadAndInstall(update: AppUpdate) = work.run(install = true) { publish ->
         val selected = when (val current = _state.value) {
             is UpdateState.Available -> current.update
             is UpdateState.ReadyToInstall -> current.update
@@ -189,7 +189,7 @@ class GitHubUpdateManager(
 
     /** Debug-probe hook: runs the verify + install half of the flow on an APK already on disk. */
     internal suspend fun installLocalApk(apk: File, update: AppUpdate) =
-        work.run { publish -> runDownloadAndInstall(update, apk, publish) }
+        work.run(install = true) { publish -> runDownloadAndInstall(update, apk, publish) }
 
     private suspend fun runDownloadAndInstall(update: AppUpdate, localApk: File?, publish: (UpdateState) -> Unit) {
         try {
