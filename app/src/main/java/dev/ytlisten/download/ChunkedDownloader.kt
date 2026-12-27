@@ -120,11 +120,14 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
             }
             if (!r.isSuccessful) throw HttpStatusException(r.code, stream.url)
             val body = r.body ?: throw IOException("Empty response body")
-            // Server ignored our Range header and is sending the whole file: skip what we already have.
+            // A whole-file response must match the saved prefix before we append or accept EOF.
             val whole = !useRangeParam && r.code == 200
-            val skip = if (whole) start else 0L
+            val prefixLength = if (whole) start else 0L
             val range = if (r.code == 206) responseRange(r.header("Content-Range"), start, end) else null
             val totalFromServer = range?.total ?: if (whole) body.contentLength() else -1L
+            if (whole && (r.header("Content-Range") != null || totalFromServer in 0L until start)) {
+                throw StreamRejectedException(r.code, "Unexpected whole-file response")
+            }
             if (total > 0 && totalFromServer > 0 && totalFromServer != total) {
                 throw StreamRejectedException(r.code, "Stream size changed during download")
             }
@@ -133,14 +136,23 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
             val buf = ByteArray(64 * 1024)
             // A retried chunk replaces any partial bytes from the failed attempt.
             raf.setLength(start)
-            raf.seek(start)
+            raf.seek(start - prefixLength)
             body.byteStream().use { input ->
-                var toSkip = skip
-                while (toSkip > 0) {
-                    coroutineContext.ensureActive()
-                    val n = input.read(buf, 0, minOf(buf.size.toLong(), toSkip).toInt())
-                    if (n < 0) throw IOException("Stream ended early")
-                    toSkip -= n
+                if (prefixLength > 0) {
+                    val saved = ByteArray(buf.size)
+                    var remaining = prefixLength
+                    while (remaining > 0) {
+                        coroutineContext.ensureActive()
+                        val n = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
+                        if (n < 0) throw IOException("Stream ended early")
+                        raf.readFully(saved, 0, n)
+                        for (i in 0 until n) {
+                            if (buf[i] != saved[i]) {
+                                throw StreamRejectedException(r.code, "Whole-file response does not match saved bytes")
+                            }
+                        }
+                        remaining -= n
+                    }
                 }
                 var lastReport = 0L
                 while (written < expected) {
@@ -152,7 +164,11 @@ class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024) {
                     if (written - lastReport > 256 * 1024) { lastReport = written; onChunkProgress(written, totalFromServer) }
                 }
             }
-            if (written == 0L && expected > 0) throw IOException("Server returned no data")
+            if (whole && totalFromServer >= 0 && written != totalFromServer - start) {
+                throw IOException("Incomplete whole-file response")
+            }
+            val confirmedEof = whole && start > 0 && totalFromServer == start
+            if (written == 0L && !confirmedEof) throw IOException("Server returned no data")
             if (range != null && written != expected) throw IOException("Incomplete response range")
             return ChunkResult(written, totalFromServer, whole)
         }
