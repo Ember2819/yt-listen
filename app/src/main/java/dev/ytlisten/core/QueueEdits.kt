@@ -12,3 +12,14 @@ internal fun List<Track>.sameQueueIds(other: List<Track>): Boolean =
 internal fun PlayerState.sameQueueAs(other: PlayerState): Boolean =
     queueRevision == other.queueRevision && queueOccurrences == other.queueOccurrences &&
         currentIndex == other.currentIndex && queue.sameQueueIds(other.queue)
+
+/** Media3 can temporarily show a new track at the end while the service resolves Play next. */
+internal fun PlayerState.canSaveQueue(): Boolean =
+    queueRevision >= 0 && queue.isNotEmpty() && queueOccurrences.size == queue.size && queueOccurrences.all { it > 0 }
+
+data class QueuePlaylistEntry(val occurrence: Long, val video: VideoItem)
+
+/** Exclude retired occurrences before choosing the first copy of each track for the playlist. */
+internal fun List<QueuePlaylistEntry>.playlistVideos(removedThrough: Map<String, Long> = emptyMap()): List<VideoItem> =
+    asSequence().filter { it.occurrence > (removedThrough[it.video.id] ?: 0) }
+        .map { it.video }.distinctBy { it.id }.toList()

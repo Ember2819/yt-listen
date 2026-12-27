@@ -15,11 +15,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ColorPalette
+import dev.ytlisten.core.QueuePlaylistEntry
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.ThemeMode
 import dev.ytlisten.core.WallpaperStyle
+import dev.ytlisten.core.playlistVideos
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -229,6 +231,10 @@ class PlaybackStateStore internal constructor(private val store: DataStore<Prefe
         if (through > 0) removedThrough[id] = through
         removalRevision++
         deleteRow()
+    }
+
+    internal suspend fun playlistVideos(entries: List<QueuePlaylistEntry>) = writes.withLock {
+        entries.playlistVideos(removedThrough)
     }
 
     suspend fun save(snapshot: PlaybackSnapshot, occurrences: LongArray = longArrayOf()): Unit = writes.withLock {

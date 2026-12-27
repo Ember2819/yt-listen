@@ -80,6 +80,9 @@ interface LibraryRepository {
     suspend fun createPlaylist(name: String): Long
     /** Save the playlist and missing tracks together. Reuse an exact match of name and ordered membership. */
     suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long
+    /** Save the current order without scheduling downloads. Null if no eligible occurrences remain. */
+    suspend fun saveQueuePlaylist(name: String, entries: List<QueuePlaylistEntry>): Long? =
+        entries.playlistVideos().takeIf { it.isNotEmpty() }?.let { savePlaylist(name, it, download = false) }
     /** Queue downloads for confirmed tracks that still belong to this playlist. Returns the number queued. */
     suspend fun downloadPlaylist(id: Long, confirmedTrackIds: Set<String>): Int
     suspend fun deletePlaylist(id: Long)

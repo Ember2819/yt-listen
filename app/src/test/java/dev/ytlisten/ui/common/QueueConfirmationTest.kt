@@ -90,7 +90,12 @@ class QueueConfirmationTest {
         assertEquals("Playing next", next.message.text)
         assertEquals("View queue", next.message.action?.label)
         app.toasts.activate(next) { opened++ }
-        assertEquals(before.copy(queue = listOf(tracks[0], tracks[2], tracks[1]), queueRevision = before.queueRevision + 1), player.state.value)
+        val afterNext = before.copy(
+            queue = listOf(tracks[0], tracks[2], tracks[1]),
+            queueOccurrences = listOf(1L, 3L, 2L),
+            queueRevision = before.queueRevision + 1,
+        )
+        assertEquals(afterNext, player.state.value)
 
         app.enqueueTrack(tracks[3])
         runCurrent()
@@ -98,7 +103,14 @@ class QueueConfirmationTest {
         assertEquals("Added to queue", added.message.text)
         assertSame(UiMessageAction.OpenQueue, added.message.action)
         app.toasts.activate(added) { opened++ }
-        assertEquals(before.copy(queue = listOf(tracks[0], tracks[2], tracks[1], tracks[3]), queueRevision = before.queueRevision + 2), player.state.value)
+        assertEquals(
+            afterNext.copy(
+                queue = afterNext.queue + tracks[3],
+                queueOccurrences = afterNext.queueOccurrences + 4L,
+                queueRevision = before.queueRevision + 2,
+            ),
+            player.state.value,
+        )
         assertEquals(2, opened)
     }
 
@@ -176,7 +188,12 @@ class QueueConfirmationTest {
         runCurrent()
 
         assertEquals(listOf(added), batches)
-        assertEquals(before.copy(queue = before.queue + added, queueRevision = before.queueRevision + 1), live.state.value)
+        val expected = before.copy(
+            queue = before.queue + added,
+            queueOccurrences = before.queueOccurrences + listOf(4L, 5L),
+            queueRevision = before.queueRevision + 1,
+        )
+        assertEquals(expected, live.state.value)
         assertTrue(app.wantsNotifications.value)
         assertSame(UiMessageAction.OpenQueue, app.toasts.current?.message?.action)
     }

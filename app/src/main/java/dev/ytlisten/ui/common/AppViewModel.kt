@@ -12,9 +12,11 @@ import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.MusicService
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.PlayerState
+import dev.ytlisten.core.QueuePlaylistEntry
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.canSaveQueue
 import dev.ytlisten.core.sameQueueIds
 import dev.ytlisten.core.sourceUrl
 import dev.ytlisten.extract.MusicLinkException
@@ -132,7 +134,9 @@ internal class QueuePlaylistDraft(val displayed: PlayerState) {
     val removedIds = mutableSetOf<String>()
     var saving = false
 
-    fun matches(state: PlayerState): Boolean = displayed.queueRevision >= 0 &&
+    private val confirmed = displayed.canSaveQueue()
+
+    fun matches(state: PlayerState): Boolean = confirmed &&
         displayed.queueRevision == state.queueRevision && displayed.queueOccurrences == state.queueOccurrences &&
         displayed.queue.sameQueueIds(state.queue)
 }
@@ -294,20 +298,25 @@ class AppViewModel internal constructor(
         draft.saving = true
         perform("Couldn't save that playlist") {
             try {
+                if (!draft.matches(player.state.value)) {
+                    message("Queue changed. Open the save dialog again.")
+                    return@perform
+                }
+                // Parsing and checking artwork URLs for a large queue must not block the UI.
+                val entries = withContext(offlineAudioDispatcher) {
+                    draft.displayed.queue.mapIndexed { index, track ->
+                        QueuePlaylistEntry(draft.displayed.queueOccurrences[index], track.asQueuePlaylistItem())
+                    }
+                }
                 queuePlaylistEdits.withLock {
                     if (!draft.matches(player.state.value)) {
                         message("Queue changed. Open the save dialog again.")
                         return@withLock
                     }
-                    val items = visibleTracks(draft.displayed.queue, draft.removedIds)
-                        .distinctBy { it.id }
-                        .map { it.asQueuePlaylistItem() }
-                    if (items.isEmpty()) {
-                        message("No tracks to save from the queue")
-                        return@withLock
-                    }
-                    library.savePlaylist(name.trim(), items, download = false)
-                    message("Playlist saved")
+                    val excluded = hiddenIds.value + draft.removedIds
+                    val items = if (excluded.isEmpty()) entries else entries.filterNot { it.video.id in excluded }
+                    val saved = library.saveQueuePlaylist(name.trim(), items)
+                    message(if (saved == null) "No tracks to save from the queue" else "Playlist saved")
                 }
             } finally {
                 queuePlaylistDrafts.remove(draft)

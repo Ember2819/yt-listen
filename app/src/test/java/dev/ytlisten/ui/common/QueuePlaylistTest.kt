@@ -3,9 +3,12 @@ package dev.ytlisten.ui.common
 import androidx.lifecycle.viewModelScope
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.QueuePlaylistEntry
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.canSaveQueue
+import dev.ytlisten.core.playlistVideos
 import dev.ytlisten.ui.preview.FakeContainer
 import dev.ytlisten.ui.preview.FakeLibraryRepository
 import dev.ytlisten.ui.preview.FakePlayerController
@@ -62,10 +65,9 @@ class QueuePlaylistTest {
         val storage = FakeLibraryRepository(listOf(saved), emptyList(), simulate = false)
         val submissions = mutableListOf<List<VideoItem>>()
         val library = object : LibraryRepository by storage {
-            override suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long {
-                assertFalse(download)
-                submissions += videos
-                return storage.savePlaylist(name, videos, download)
+            override suspend fun saveQueuePlaylist(name: String, entries: List<QueuePlaylistEntry>): Long? {
+                submissions += entries.playlistVideos()
+                return storage.saveQueuePlaylist(name, entries)
             }
         }
         val player = FakePlayerController(listOf(first, second, first.copy(title = "Later occurrence"), third), simulate = false)
@@ -118,6 +120,22 @@ class QueuePlaylistTest {
         val previouslyDownloaded = checkNotNull(base.library.track("lmnopqrstuv").first())
         assertEquals(DownloadState.STREAMING, previouslyDownloaded.downloadState)
         assertNull(previouslyDownloaded.localPath)
+    }
+
+    @Test fun aTemporaryPlayNextTimelineCannotBeSaved() = runTest {
+        val player = FakePlayerController(listOf(track("abcdefghijk"), track("lmnopqrstuv")), simulate = false)
+        startApp(player)
+        val confirmed = player.state.value
+        assertTrue(confirmed.canSaveQueue())
+        for (tokens in listOf(emptyList(), listOf(1L), listOf(1L, 0L))) {
+            val pending = confirmed.copy(queueOccurrences = tokens)
+            assertFalse(pending.canSaveQueue())
+            assertFalse(QueuePlaylistDraft(pending).matches(pending))
+            assertFalse(QueuePlaylistDraft(confirmed).matches(pending))
+            app.saveQueueAsPlaylist(app.draftQueuePlaylist(pending), "Pending")
+        }
+        runCurrent()
+        assertTrue(base.library.playlists().first().isEmpty())
     }
 
     @Test fun rejectsAReorderOrAReplacementWithTheSameIdsWhileNaming() = runTest {

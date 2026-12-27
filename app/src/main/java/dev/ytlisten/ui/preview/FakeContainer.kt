@@ -331,10 +331,14 @@ class FakeLibraryRepository(
 }
 
 class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerController {
+    private var lastOccurrence = 0L
+    private fun occurrences(count: Int) = List(count) { ++lastOccurrence }
+
     private val value = MutableStateFlow(
         if (initial.isEmpty()) PlayerState() else PlayerState(
             current = initial.first(),
             queue = initial,
+            queueOccurrences = occurrences(initial.size),
             currentIndex = 0,
             isPlaying = true,
             positionMs = 1_620_000,
@@ -359,14 +363,18 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
         }
     }
 
-    private fun show(queue: List<Track>, index: Int, playing: Boolean = true) {
+    private fun show(queue: List<Track>, index: Int, newQueueShuffle: Boolean? = null) {
         val track = queue.getOrNull(index)
+        val newOccurrences = newQueueShuffle?.let { occurrences(queue.size) }
         value.update {
             it.copy(
                 current = track,
                 queue = queue,
+                queueOccurrences = newOccurrences ?: it.queueOccurrences,
+                queueRevision = if (newOccurrences != null) it.queueRevision + 1 else it.queueRevision,
+                shuffle = newQueueShuffle ?: it.shuffle,
                 currentIndex = if (track == null) -1 else index,
-                isPlaying = playing && track != null,
+                isPlaying = track != null,
                 positionMs = 0,
                 durationMs = (track?.durationSec ?: 0) * 1000,
                 bufferedMs = (track?.durationSec ?: 0) * 600,
@@ -375,8 +383,7 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
     }
 
     override fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
-        value.update { it.copy(shuffle = shuffle, queueRevision = it.queueRevision + 1) }
-        show(tracks, startIndex)
+        show(tracks, startIndex, newQueueShuffle = shuffle)
     }
     override fun playPause() = value.update { it.copy(isPlaying = !it.isPlaying) }
     override fun next() {
@@ -394,11 +401,15 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
 
     private fun addTracks(tracks: List<Track>, playNext: Boolean) {
         if (tracks.isEmpty()) return
+        val added = occurrences(tracks.size)
         value.update { s ->
-            val queue = if (playNext) s.queue.toMutableList().apply {
-                addAll((s.currentIndex + 1).coerceIn(0, size), tracks)
-            } else s.queue + tracks
-            val updated = s.copy(queue = queue, queueRevision = s.queueRevision + 1)
+            val index = if (playNext) (s.currentIndex + 1).coerceIn(0, s.queue.size) else s.queue.size
+            val queue = s.queue.toMutableList().apply { addAll(index, tracks) }
+            val updated = s.copy(
+                queue = queue,
+                queueOccurrences = s.queueOccurrences.toMutableList().apply { addAll(index, added) },
+                queueRevision = s.queueRevision + 1,
+            )
             if (s.queue.isNotEmpty()) updated else {
                 val first = queue.first()
                 updated.copy(
@@ -416,6 +427,7 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
         if (!s.sameQueueAs(expected) || index !in s.queue.indices || index == s.currentIndex) s
         else s.copy(
             queue = s.queue.filterIndexed { i, _ -> i != index },
+            queueOccurrences = s.queueOccurrences.filterIndexed { i, _ -> i != index },
             queueRevision = s.queueRevision + 1,
             currentIndex = if (index < s.currentIndex) s.currentIndex - 1 else s.currentIndex,
         )
@@ -423,12 +435,21 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
     override fun clearUpNext(expected: PlayerState) = value.update { s ->
         val upcoming = upNextIndices(s.queue.size, s.currentIndex)
         if (!s.sameQueueAs(expected) || upcoming.isEmpty()) s
-        else s.copy(queue = s.queue.take(upcoming.first), queueRevision = s.queueRevision + 1)
+        else s.copy(
+            queue = s.queue.take(upcoming.first),
+            queueOccurrences = s.queueOccurrences.take(upcoming.first),
+            queueRevision = s.queueRevision + 1,
+        )
     }
     override fun moveInQueue(from: Int, to: Int, expected: PlayerState) = value.update { s ->
         if (!s.sameQueueAs(expected) || from !in s.queue.indices || to !in s.queue.indices || from == to) s else {
             val order = s.queue.indices.toMutableList().apply { add(to, removeAt(from)) }
-            s.copy(queue = order.map { s.queue[it] }, currentIndex = order.indexOf(s.currentIndex), queueRevision = s.queueRevision + 1)
+            s.copy(
+                queue = order.map { s.queue[it] },
+                queueOccurrences = order.map { s.queueOccurrences[it] },
+                currentIndex = order.indexOf(s.currentIndex),
+                queueRevision = s.queueRevision + 1,
+            )
         }
     }
     override fun setShuffle(enabled: Boolean) = value.update { it.copy(shuffle = enabled) }

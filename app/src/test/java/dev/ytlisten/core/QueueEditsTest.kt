@@ -29,7 +29,11 @@ class QueueEditsTest {
 
         player.clearUpNext(before)
 
-        val expected = before.copy(queue = history + current, queueRevision = before.queueRevision + 1)
+        val expected = before.copy(
+            queue = history + current,
+            queueOccurrences = before.queueOccurrences.take(history.size + 1),
+            queueRevision = before.queueRevision + 1,
+        )
         assertEquals(expected, player.state.value)
         assertSame(duplicate, player.state.value.queue.first())
         assertSame(current, player.state.value.queue.last())

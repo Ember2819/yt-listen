@@ -12,6 +12,7 @@ import dev.ytlisten.core.ListeningStats
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.OfflineDownloadStatus
 import dev.ytlisten.core.Playlist
+import dev.ytlisten.core.QueuePlaylistEntry
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SortOrder
 import dev.ytlisten.core.SoundCloudId
@@ -173,6 +174,15 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     override suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long =
         checkNotNull(storeVideos(videos, download, name))
+
+    override suspend fun saveQueuePlaylist(name: String, entries: List<QueuePlaylistEntry>): Long? =
+        withContext(Dispatchers.IO) {
+            // A removal must not slip between filtering the live occurrences and inserting missing rows.
+            downloadEdits.withLock {
+                val videos = engine.playbackState.playlistVideos(entries)
+                if (videos.isEmpty()) null else savePlaylist(name, videos, download = false)
+            }
+        }
 
     private suspend fun storeVideos(videos: List<VideoItem>, download: Boolean, playlistName: String? = null): Long? {
         if (!download) return insertVideos(videos, false, playlistName).first

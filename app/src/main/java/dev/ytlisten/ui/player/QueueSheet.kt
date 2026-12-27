@@ -20,8 +20,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.canSaveQueue
 import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
@@ -111,6 +112,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     }
     val currentKey = entryKeys.getOrNull(state.currentIndex)
     val upcoming = upNextIndices(state.queue.size, state.currentIndex)
+    val canSave = remember(state.queue.size, state.queueOccurrences, state.queueRevision) { state.canSaveQueue() }
     val ahead = remember(state.queue, upcoming) {
         upcoming.sumOf { state.queue[it].durationSec.coerceAtLeast(0) }
     }
@@ -120,13 +122,13 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
             PlayerSheetHeader("Queue", plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} up next" else "") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircleIconButton(
-                        Icons.Rounded.PlaylistAdd,
+                        Icons.AutoMirrored.Rounded.PlaylistAdd,
                         "Save queue as playlist",
                         {
                             if (savingAsPlaylist == null) savingAsPlaylist = app.draftQueuePlaylist(state)
                         },
                         size = CircleSize.S,
-                        enabled = state.queue.isNotEmpty() && state.queueRevision >= 0 && dragged == null,
+                        enabled = canSave && dragged == null,
                     )
                     if (!upcoming.isEmpty()) {
                         PillButton(
@@ -283,6 +285,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
             onConfirm = { app.saveQueueAsPlaylist(draft, it) },
             onDismiss = { savingAsPlaylist = null },
             placeholder = "Playlist name",
+            hint = "Saves the whole queue in order. Repeated tracks appear once.",
             error = { if (queueChanged) "Queue changed. Open the save dialog again." else null },
         )
     }

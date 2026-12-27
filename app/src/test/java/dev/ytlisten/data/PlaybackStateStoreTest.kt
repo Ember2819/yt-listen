@@ -3,7 +3,9 @@ package dev.ytlisten.data
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import dev.ytlisten.core.QueuePlaylistEntry
 import dev.ytlisten.core.RepeatMode
+import dev.ytlisten.core.VideoItem
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -108,6 +110,19 @@ class PlaybackStateStoreTest {
         assertEquals(listOf(kept), state.load()!!.queueIds)
         state.save(queue, longArrayOf(3, 2))
         assertEquals(queue, state.load())
+    }
+
+    @Test fun aNewPlaylistCannotReviveARemovedOccurrenceButKeepsAFreshAddition() = runTest {
+        val state = PlaybackStateStore(MemoryStore())
+        val stale = QueuePlaylistEntry(1, VideoItem(removed, "Removed", "Artist", null, 90, null))
+        val remaining = QueuePlaylistEntry(2, stale.video.copy(id = kept, title = "Kept"))
+        val requeued = QueuePlaylistEntry(3, stale.video.copy(title = "New"))
+        state.forgetStream(removed, through = 2)
+        assertTrue(state.playlistVideos(listOf(stale)).isEmpty())
+        assertEquals(
+            listOf(remaining.video, requeued.video),
+            state.playlistVideos(listOf(stale, remaining, requeued, remaining.copy(occurrence = 4))),
+        )
     }
 
     private class MemoryStore : DataStore<Preferences> {
