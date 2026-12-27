@@ -5,6 +5,8 @@ import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.PlaybackSnapshot
 import dev.ytlisten.data.QueuedStream
 import dev.ytlisten.data.TrackEntity
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -13,6 +15,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class WidgetModelTest {
 
@@ -110,6 +113,50 @@ class WidgetModelTest {
         assertNotEquals(t.artKey, t.copy(artworkUri = "content://dev.ytlisten.artwork/abc").artKey)
         assertNotEquals(t.artKey, t.copy(mediaId = "abd").artKey)
         assertNotEquals(t.artKey, t.copy(artworkUri = null).artKey)
+    }
+
+    @Test fun aDownloadedCoverChangesThePausedTracksArtworkKey() = runBlocking {
+        val signed = "https://music.example.org/rest/getCoverArt?t=secret"
+        val row = entity("nd.song", "Song").copy(thumbnailUrl = signed)
+        val downloaded = row.copy(localThumbPath = "/thumbs/nd.song.jpg")
+        val cover = File("/thumbs/nd.song.sq.jpg")
+        var lookups = 0
+        val marks = flowOf(row, row.copy(progress = 0.5f), downloaded, downloaded.copy(lastPositionMs = 60_000L))
+            .widgetLibraryMarks(row.id, includeArtwork = true) {
+                lookups++
+                cover
+            }.toList()
+
+        assertEquals(1, lookups)
+        assertEquals(2, marks.size)
+        val paused = WidgetState(WidgetTrack(row.id, row.title, row.channelName, signed), playing = false)
+        val before = paused.withLibrary(marks.first(), null).track!!
+        val after = paused.withLibrary(marks.last(), null).track!!
+        assertNull(before.localArtwork)
+        assertEquals(cover, after.localArtwork)
+        assertNotEquals(before.artKey, after.artKey)
+        assertFalse(after.artKey.contains("secret"))
+        val stored = WidgetStore.storedForm(paused.withLibrary(marks.last(), null))
+        assertNull(stored.track?.artworkUri)
+        assertNull(stored.track?.localArtwork)
+    }
+
+    @Test fun anUpNextDownloadDoesNotChangeItsLibraryMark() = runBlocking {
+        val row = entity("next", "Next song")
+        val downloaded = row.copy(localThumbPath = "/thumbs/next.jpg")
+        val marks = flowOf(row, downloaded, downloaded.copy(title = "Renamed next song"))
+            .widgetLibraryMarks(row.id, includeArtwork = false) { error("Up next has no artwork") }.toList()
+
+        assertEquals(listOf("Next song", "Renamed next song"), marks.map { it.title })
+        assertTrue(marks.all { it.localArtwork == null })
+    }
+
+    @Test fun aMissingCachedCoverLeavesTheCurrentLibraryMarkUnchanged() = runBlocking {
+        val row = entity("abc", "Song")
+        val marks = flowOf(row, row.copy(localThumbPath = "/thumbs/missing.jpg"))
+            .widgetLibraryMarks(row.id, includeArtwork = true) { null }.toList()
+
+        assertEquals(listOf(WidgetLibraryMark(row.id, row.title, row.favorite)), marks)
     }
 
     // ---- artwork cropping ----

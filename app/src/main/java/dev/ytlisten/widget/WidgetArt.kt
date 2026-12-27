@@ -40,7 +40,7 @@ internal object WidgetArtLoader {
         try {
             // Older widget and library records may contain a signed server URL. Use only
             // cached artwork for those songs, even before startup maintenance finishes.
-            val data: Any = Engine.get(context).storage.cachedArtworkFile(track.mediaId)
+            val data: Any = track.localArtwork ?: Engine.get(context).storage.cachedArtworkFile(track.mediaId)
                 ?: track.storedArtworkUri?.takeIf { it.isNotBlank() } ?: return@withContext null
             val request = ImageRequest.Builder(context)
                 .data(data)

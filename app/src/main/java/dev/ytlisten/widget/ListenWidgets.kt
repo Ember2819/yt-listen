@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,13 +35,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 
 /**
  * Keeps every placed Listen widget showing the current track.
  *
  * The playback service [publish]es each change (and, while playing, the position every few seconds); the system
  * asks for redraws through [ListenWidgetProvider]; the app process redraws once at start ([onProcessStart]).
- * Placed widgets follow track titles and favourites in the library. All drawing goes through one lock, and an
+ * Placed widgets follow track titles, favourites and downloaded artwork. All drawing goes through one lock, and an
  * artwork load can finish independently of the draw that started it.
  */
 object ListenWidgets {
@@ -153,9 +155,9 @@ object ListenWidgets {
                 nextLibraryMark.value = null
                 if (session == null) return@collectLatest
                 coroutineScope {
-                    launch { watchLibrary(context, libraryMark) { it.track?.mediaId } }
+                    launch { watchLibrary(context, session, libraryMark, includeArtwork = true) { it.track?.mediaId } }
                     launch {
-                        watchLibrary(context, nextLibraryMark) { state -> state.upNextId?.takeUnless { it == state.track?.mediaId } }
+                        watchLibrary(context, session, nextLibraryMark) { state -> state.upNextId?.takeUnless { it == state.track?.mediaId } }
                     }
                     combine(placements, playerState, libraryMark, nextLibraryMark, artArrived) { _, _, _, _, _ -> }
                         .collectLatest {
@@ -174,7 +176,9 @@ object ListenWidgets {
 
     private suspend fun watchLibrary(
         context: Context,
+        session: Long,
         mark: MutableStateFlow<WidgetLibraryMark?>,
+        includeArtwork: Boolean = false,
         trackId: (WidgetState) -> String?,
     ) {
         playerState.map { it?.let(trackId) }
@@ -182,10 +186,22 @@ object ListenWidgets {
                 mark.value = null
                 if (id == null) return@collectLatest
                 try {
-                    Engine.get(context).library.track(id)
-                        .map { WidgetLibraryMark(id, it?.title, it?.favorite) }
-                        .distinctUntilChanged()
-                        .collect { mark.value = it }
+                    val engine = Engine.get(context)
+                    engine.db.tracks().observe(id)
+                        .widgetLibraryMarks(id, includeArtwork) {
+                            withContext(Dispatchers.IO) { engine.storage.cachedArtworkFile(id) }
+                        }
+                        .collect { updated ->
+                            synchronized(placementLock) {
+                                if (placements.value.activeSession != session) return@synchronized
+                                val artworkChanged = mark.value?.localArtwork != updated.localArtwork
+                                mark.value = updated
+                                if (artworkChanged && playerState.value?.track?.mediaId == id) {
+                                    // A broadcast can be waiting for the previous artwork under renderLock.
+                                    cancelArtLoadExcept(shown()?.track?.artKey)
+                                }
+                            }
+                        }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -241,7 +257,7 @@ object ListenWidgets {
         if (push(context, targets.ids.toIntArray(), state, artwork)) lastPushed = pushed
     }
 
-    /** Cancels a pending load for a track the widget has left. Must hold [placementLock]. */
+    /** Cancels a pending load for an artwork source the widget has left. Must hold [placementLock]. */
     private fun cancelArtLoadExcept(key: String?) {
         val loading = artLoad ?: return
         if (loading.key == key) return
@@ -281,8 +297,8 @@ object ListenWidgets {
 
     /** The load of [track]'s artwork, started if need be; null while a recent failure is being waited out. */
     private fun startArtLoad(context: Context, track: WidgetTrack, session: Long): ArtLoad? = synchronized(placementLock) {
-        if (placements.value.activeSession != session) return null
         val key = track.artKey
+        if (placements.value.activeSession != session || shown()?.track?.artKey != key) return null
         artLoad?.let { return it }
         if (failedArtKey == key && SystemClock.elapsedRealtime() - failedArtAt < ART_RETRY_MS) return null
         val result = scope.async {
@@ -291,6 +307,7 @@ object ListenWidgets {
                 coroutineContext.ensureActive()
                 if (artLoad?.key != key) return@async null
                 artLoad = null
+                if (placements.value.activeSession != session || shown()?.track?.artKey != key) return@async null
                 if (loaded != null) {
                     art = loaded
                     if (failedArtKey == key) failedArtKey = null
@@ -302,7 +319,7 @@ object ListenWidgets {
             if (loaded != null) {
                 artArrived.update { it + 1 }
                 withContext(Dispatchers.IO) {
-                    if (placements.value.activeSession == session && playerState.value?.track?.artKey == key) {
+                    if (placements.value.activeSession == session && shown()?.track?.artKey == key) {
                         store?.saveArt(loaded)
                     }
                 }
@@ -348,6 +365,24 @@ internal data class WidgetPlacements(val ids: List<Int> = emptyList(), private v
 }
 
 internal fun Flow<WidgetPlacements>.activeSessions(): Flow<Long?> = map { it.activeSession }.distinctUntilChanged()
+
+internal fun Flow<TrackEntity?>.widgetLibraryMarks(
+    id: String,
+    includeArtwork: Boolean,
+    cachedArtwork: suspend () -> File?,
+): Flow<WidgetLibraryMark> = flow {
+    var thumbPath: String? = null
+    var artwork: File? = null
+    collect { row ->
+        val path = row?.localThumbPath?.takeIf { includeArtwork && it.isNotBlank() }
+        if (path != thumbPath) {
+            thumbPath = path
+            // Use the download as the signal and let Storage resolve the track's own cached cover.
+            artwork = if (path != null) cachedArtwork() else null
+        }
+        emit(WidgetLibraryMark(id, row?.title, row?.favorite, artwork))
+    }
+}.distinctUntilChanged()
 
 internal suspend fun WidgetState.restoreFromQueue(
     snapshot: PlaybackSnapshot,

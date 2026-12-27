@@ -140,7 +140,7 @@ internal class WidgetStore(context: Context) {
         fun storedForm(state: WidgetState): WidgetState {
             val p = state.progress
             return state.copy(
-                track = state.track?.let { it.copy(artworkUri = it.storedArtworkUri) },
+                track = state.track?.let { it.copy(artworkUri = it.storedArtworkUri, localArtwork = null) },
                 playing = false,
                 sounding = false,
                 progress = p?.copy(positionMs = if (p.advancing) -1L else p.positionMs, sampledAt = 0L, advancing = false, speed = 1f),
