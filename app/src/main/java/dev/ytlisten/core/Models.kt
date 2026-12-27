@@ -1,5 +1,7 @@
 package dev.ytlisten.core
 
+import java.util.PriorityQueue
+
 /**
  * SHARED CONTRACT between the UI layer (ui/) and the engine layer (data/, extract/,
  * download/, playback/). Change only with coordination — see ARCHITECTURE.md.
@@ -284,45 +286,119 @@ data class ListeningStats(
 
         fun from(records: List<ListenRecord>, today: Long, top: Int = 5): ListeningStats {
             if (records.isEmpty()) return ListeningStats()
-            val byDay = records.groupBy { it.day }.mapValues { (_, r) -> r.sumOf { it.listenedMs } }
-            fun since(days: Int) = byDay.filterKeys { it > today - days && it <= today }.values.sum()
-            val active = byDay.filterValues { it >= STREAK_MIN_MS }.keys.sorted()
-            var longest = 0
+            require(top >= 0) { "Requested element count $top is less than zero." }
+
+            val byDay = HashMap<Long, DayTotal>()
+            val tracks = HashMap<String, TrackTotals>()
+            val channels = HashMap<String, ItemTotals>()
+            var plays = 0
+            for (record in records) {
+                byDay.getOrPut(record.day) { DayTotal() }.listenedMs += record.listenedMs
+                plays += record.plays
+
+                val track = tracks.getOrPut(record.trackId) { TrackTotals(tracks.size, record) }
+                track.add(record)
+                // Keep the first record on the latest day when metadata differs.
+                if (record.day > track.latest.day) track.latest = record
+
+                val channel = record.channelName
+                if (channel.isNotBlank()) {
+                    channels.getOrPut(channel) { ItemTotals(channels.size) }.add(record)
+                }
+            }
+
+            val weekStart = today - 7
+            val monthStart = today - 30
+            var totalMs = 0L
+            var weekMs = 0L
+            var monthMs = 0L
+            var firstDay = Long.MAX_VALUE
+            var activeDays = 0
+            val streakDays = ArrayList<Long>()
+            for ((day, totals) in byDay) {
+                val listenedMs = totals.listenedMs
+                totalMs += listenedMs
+                firstDay = minOf(firstDay, day)
+                if (day <= today) {
+                    if (day > weekStart) weekMs += listenedMs
+                    if (day > monthStart) monthMs += listenedMs
+                }
+                if (listenedMs > 0) activeDays++
+                if (listenedMs >= STREAK_MIN_MS) streakDays.add(day)
+            }
+
+            streakDays.sort()
+            var longestStreak = 0
             var run = 0
-            var prev: Long? = null
-            for (d in active) {
-                run = if (prev != null && d == prev + 1) run + 1 else 1
-                longest = maxOf(longest, run)
-                prev = d
+            var previousDay: Long? = null
+            for (day in streakDays) {
+                run = if (previousDay != null && day == previousDay + 1) run + 1 else 1
+                longestStreak = maxOf(longestStreak, run)
+                previousDay = day
             }
-            val activeSet = active.toHashSet()
-            var streakEnd = if (today in activeSet) today else today - 1
-            var streak = 0
-            while (streakEnd in activeSet) { streak++; streakEnd-- }
-            val tracks = records.groupBy { it.trackId }.map { (id, r) ->
-                val latest = r.maxBy { it.day }
-                TopItem(id, latest.title.ifBlank { id }, latest.channelName, r.sumOf { it.listenedMs }, r.sumOf { it.plays })
+            fun listenedOn(day: Long) = byDay[day]?.listenedMs ?: 0L
+            val todayMs = listenedOn(today)
+            var streakDay = if (todayMs >= STREAK_MIN_MS) today else today - 1
+            var currentStreak = 0
+            while (listenedOn(streakDay) >= STREAK_MIN_MS) {
+                currentStreak++
+                streakDay--
             }
-            val channels = records.filter { it.channelName.isNotBlank() }.groupBy { it.channelName }.map { (name, r) ->
-                TopItem(name, name, "", r.sumOf { it.listenedMs }, r.sumOf { it.plays })
-            }
-            fun List<TopItem>.best() = filter { it.listenedMs > 0 }
-                .sortedWith(compareByDescending<TopItem> { it.listenedMs }.thenByDescending { it.plays }).take(top)
+
             return ListeningStats(
-                totalMs = byDay.values.sum(),
-                todayMs = byDay[today] ?: 0,
-                weekMs = since(7),
-                monthMs = since(30),
-                plays = records.sumOf { it.plays },
-                distinctTracks = tracks.count { it.listenedMs > 0 || it.plays > 0 },
-                activeDays = byDay.count { it.value > 0 },
-                currentStreak = streak,
-                longestStreak = longest,
-                firstDay = byDay.keys.min(),
-                lastDays = (13 downTo 0).map { byDay[today - it] ?: 0L },
-                topTracks = tracks.best(),
-                topChannels = channels.best(),
+                totalMs = totalMs,
+                todayMs = todayMs,
+                weekMs = weekMs,
+                monthMs = monthMs,
+                plays = plays,
+                distinctTracks = tracks.values.count { it.listenedMs > 0 || it.plays > 0 },
+                activeDays = activeDays,
+                currentStreak = currentStreak,
+                longestStreak = longestStreak,
+                firstDay = firstDay,
+                lastDays = (13 downTo 0).map { listenedOn(today - it) },
+                topTracks = tracks.best(top).map { (id, totals) ->
+                    val latest = totals.latest
+                    TopItem(id, latest.title.ifBlank { id }, latest.channelName, totals.listenedMs, totals.plays)
+                },
+                topChannels = channels.best(top).map { (name, totals) ->
+                    TopItem(name, name, "", totals.listenedMs, totals.plays)
+                },
             )
+        }
+
+        private class DayTotal(var listenedMs: Long = 0)
+
+        private open class ItemTotals(val firstSeen: Int) {
+            var listenedMs = 0L
+            var plays = 0
+
+            fun add(record: ListenRecord) {
+                listenedMs += record.listenedMs
+                plays += record.plays
+            }
+        }
+
+        private class TrackTotals(firstSeen: Int, var latest: ListenRecord) : ItemTotals(firstSeen)
+
+        private fun <T : ItemTotals> Map<String, T>.best(top: Int): List<Map.Entry<String, T>> {
+            if (top == 0) return emptyList()
+            val order = compareBy<Map.Entry<String, T>> { it.value.listenedMs }
+                .thenBy { it.value.plays }
+                .thenByDescending { it.value.firstSeen }
+            if (top >= size) return entries.filter { it.value.listenedMs > 0 }.sortedWith(order.reversed())
+
+            // Keep the lowest-ranked winner at the head so a stronger item can replace it.
+            val winners = PriorityQueue(order)
+            for (item in entries) {
+                if (item.value.listenedMs <= 0) continue
+                if (winners.size == top) {
+                    if (order.compare(item, winners.peek()) <= 0) continue
+                    winners.poll()
+                }
+                winners.add(item)
+            }
+            return winners.sortedWith(order.reversed())
         }
     }
 }
