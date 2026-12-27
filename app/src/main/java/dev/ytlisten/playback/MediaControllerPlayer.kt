@@ -251,7 +251,8 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     override fun playQueue(tracks: List<Track>, startIndex: Int, shuffle: Boolean) {
         if (tracks.isEmpty()) return
         remember(tracks)
-        val start = if (shuffle && startIndex == 0) tracks.indices.random() else startIndex.coerceIn(0, tracks.size - 1)
+        // The caller already chose the first track, including when shuffle picked index zero.
+        val start = startIndex.coerceIn(tracks.indices)
         val items = tracks.map(MediaItems::forController)
         exec { c ->
             c.setMediaItems(items, start, C.TIME_UNSET)
