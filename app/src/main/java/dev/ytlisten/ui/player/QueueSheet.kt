@@ -119,7 +119,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                     ReorderableItem(reorder, key = entry.key) { isDragging ->
                         val isCurrent = entry.key == currentKey
                         // Tracks already played step back, so the eye lands on what's playing and what's next.
-                        val played = !isCurrent && state.currentIndex >= 0 && index < state.currentIndex
+                        val played = !isCurrent && index < state.currentIndex && !isDragging
                         val lift by animateFloatAsState(if (isDragging) 1f else 0f, Motion.snappy(), label = "lift")
                         SwipeToRemove(
                             onRemove = { player.removeFromQueue(index) },
@@ -154,11 +154,14 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Row(
-                                    Modifier.weight(1f).graphicsLayer { alpha = if (played && !isDragging) 0.5f else 1f },
+                                    Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                                        Artwork(entry.track.thumbnailUrl, Modifier.fillMaxSize())
+                                        Artwork(
+                                            entry.track.thumbnailUrl,
+                                            Modifier.fillMaxSize().graphicsLayer { alpha = if (played) 0.5f else 1f },
+                                        )
                                         if (isCurrent) {
                                             Box(
                                                 Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.s)).background(colors.bg.copy(alpha = 0.72f)),
@@ -171,14 +174,18 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                         Text(
                                             entry.track.title,
                                             style = Slate.type.bodyStrong,
-                                            color = if (isCurrent) colors.accent else colors.text,
+                                            color = when {
+                                                isCurrent -> colors.accent
+                                                played -> colors.textSecondary
+                                                else -> colors.text
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
                                             entry.track.channelName,
                                             style = Slate.type.small,
-                                            color = colors.textSecondary,
+                                            color = if (played) colors.textTertiary else colors.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )

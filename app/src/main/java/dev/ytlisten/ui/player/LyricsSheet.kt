@@ -63,6 +63,7 @@ import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.ui.theme.SlateColors
 
 /** Keep playback controls and the sheet open across track changes, but reset the lookup and scroll position. */
 @Composable
@@ -138,6 +139,12 @@ internal fun LyricsSheet(track: Track, clock: PlaybackClock, playing: Boolean, o
     }
 }
 
+internal fun SlateColors.timedLyricColor(index: Int, active: Int) = when {
+    index == active -> accent
+    index < active -> textTertiary
+    else -> textSecondary
+}
+
 @Composable
 private fun TimedLyrics(lines: List<LyricLine>, clock: PlaybackClock) {
     val player = LocalDeps.current.player
@@ -168,13 +175,8 @@ private fun TimedLyrics(lines: List<LyricLine>, clock: PlaybackClock) {
             itemsIndexed(lines) { index, line ->
                 val current = index == active
                 // The sung line is full size in accent; the rest step back, lines already sung a little further.
-                val colors = Slate.colors
                 val tint by animateColorAsState(
-                    when {
-                        current -> colors.accent
-                        index < active -> colors.textTertiary.copy(alpha = 0.7f)
-                        else -> colors.textTertiary
-                    },
+                    Slate.colors.timedLyricColor(index, active),
                     if (reduceMotion) snap() else tween(240),
                     label = "lyricTint",
                 )
