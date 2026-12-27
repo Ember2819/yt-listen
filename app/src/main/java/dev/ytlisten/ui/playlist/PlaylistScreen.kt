@@ -153,7 +153,7 @@ fun PlaylistScreen(playlistId: Long) {
     }
 
     fun visibleTracks(current: PlaylistState?): List<Track>? {
-        current ?: return null
+        if (current?.playlist == null) return null
         val currentQuery = query.trim()
         if (sort == PlaylistSort.ORIGINAL && currentQuery.isEmpty()) return current.tracks
         return matches?.tracksFor(current.trackMetadata, current.tracks, sort, currentQuery)
@@ -174,6 +174,7 @@ fun PlaylistScreen(playlistId: Long) {
 
     fun playVisible(trackId: String? = null, shuffle: Boolean = false) {
         val current = visibleTracks(model.state.value) ?: return
+        if (current.isEmpty() || (trackId != null && current.none { it.id == trackId })) return
         finishTyping()
         app.playAvailable(current, trackId, shuffle)
     }
@@ -185,9 +186,14 @@ fun PlaylistScreen(playlistId: Long) {
         searching = false
     }
 
-    fun openTrackMenu(track: Track) {
+    fun openTrackMenu(trackId: String) {
+        val track = visibleTracks(model.state.value)?.firstOrNull { it.id == trackId } ?: return
         finishTyping()
         menu = track
+    }
+
+    fun removeVisibleTrack(trackId: String) {
+        if (visibleTracks(model.state.value)?.any { it.id == trackId } == true) model.removeWithUndo(trackId)
     }
 
     BackHandler(searching, onBack = ::closeSearch)
@@ -195,13 +201,16 @@ fun PlaylistScreen(playlistId: Long) {
     val ime = if (searching) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
     val bottom = max(LocalBottomInset.current, ime)
 
+    fun selectSort(selected: PlaylistSort) {
+        sort = selected
+        playlistList.requestScrollToItem(0)
+        if (searching) listState.requestScrollToItem(0)
+    }
+
     Column(Modifier.fillMaxSize()) {
         if (searching) {
             ScreenHeader("Find in playlist", onBack = ::closeSearch) {
-                PlaylistSortButton(sort) {
-                    sort = it
-                    listState.requestScrollToItem(0)
-                }
+                PlaylistSortButton(sort, onSelect = ::selectSort)
             }
             val field = remember { FocusRequester() }
             SlateTextField(
@@ -235,11 +244,12 @@ fun PlaylistScreen(playlistId: Long) {
             }
         }
         val appearance = rememberAppearance(searching)
+        if (playlist == null || visible == null) {
+            // Measuring a shorter loading list would clamp the saved index and discard the row key.
+            SkeletonRows(SkeletonKind.Track, 6)
+            return@Column
+        }
         LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(listState), listState, PaddingValues(bottom = bottom + 8.dp)) {
-            if (playlist == null) {
-                item { SkeletonRows(SkeletonKind.Track, 6) }
-                return@LazyColumn
-            }
             if (!searching) item(key = "header") { PlaylistOverview(playlist, tracks) }
             item(key = "playback") {
                 Row(
@@ -252,7 +262,7 @@ fun PlaylistScreen(playlistId: Long) {
                         { playVisible() },
                         Modifier.weight(1f),
                         icon = Icons.Rounded.PlayArrow,
-                        enabled = !visible.isNullOrEmpty(),
+                        enabled = visible.isNotEmpty(),
                         compact = searching,
                     )
                     PillButton(
@@ -261,7 +271,7 @@ fun PlaylistScreen(playlistId: Long) {
                         Modifier.weight(1f),
                         PillStyle.Secondary,
                         Icons.Rounded.Shuffle,
-                        enabled = !visible.isNullOrEmpty(),
+                        enabled = visible.isNotEmpty(),
                         compact = searching,
                     )
                     CircleIconButton(Icons.Rounded.Add, "Add tracks", {
@@ -287,11 +297,11 @@ fun PlaylistScreen(playlistId: Long) {
                         icon = Icons.Rounded.Search,
                         compact = true,
                     )
-                    PlaylistSortButton(sort) { sort = it }
+                    PlaylistSortButton(sort, onSelect = ::selectSort)
                 }
             }
             if (tracks.isNotEmpty()) item(key = "download") {
-                PlaylistDownloadRow(downloads, queueing, enabled = !filtering || visible != null) {
+                PlaylistDownloadRow(downloads, queueing) {
                     if (downloads == null || refreshVersion != model.downloadRefreshVersion.value) return@PlaylistDownloadRow
                     val current = model.state.value ?: return@PlaylistDownloadRow
                     val includesHiddenResults = if (query.isBlank()) false else {
@@ -306,7 +316,7 @@ fun PlaylistScreen(playlistId: Long) {
                 SectionHeader(
                     if (filtering) "Results" else "Tracks",
                     Modifier.padding(top = if (searching) 0.dp else 6.dp),
-                    count = if (filtering) visible?.let { "${it.size} of ${tracks.size}" } else tracks.size.toString(),
+                    count = if (filtering) "${visible.size} of ${tracks.size}" else tracks.size.toString(),
                 )
             }
             if (tracks.isEmpty()) {
@@ -319,7 +329,7 @@ fun PlaylistScreen(playlistId: Long) {
                         onAction = { adding = true },
                     )
                 }
-            } else if (visible?.isEmpty() == true) {
+            } else if (visible.isEmpty()) {
                 item(key = "noMatches") {
                     Text(
                         "No tracks match your search.",
@@ -329,13 +339,13 @@ fun PlaylistScreen(playlistId: Long) {
                     )
                 }
             }
-            items(visible.orEmpty(), key = { it.id }, contentType = { "track" }) { track ->
-                SwipeToRemove(onRemove = { model.removeWithUndo(track.id) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
+            items(visible, key = { it.id }, contentType = { "track" }) { track ->
+                SwipeToRemove(onRemove = { removeVisibleTrack(track.id) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
                     TrackRow(
                         track,
                         onClick = { playVisible(track.id) },
-                        onLongClick = { openTrackMenu(track) },
-                        onMore = { openTrackMenu(track) },
+                        onLongClick = { openTrackMenu(track.id) },
+                        onMore = { openTrackMenu(track.id) },
                         isCurrent = playing.id == track.id,
                         isPlaying = playing.playing,
                     )
@@ -345,7 +355,12 @@ fun PlaylistScreen(playlistId: Long) {
     }
 
     menu?.let { track ->
-        TrackActionsSheet(track, onDismiss = { menu = null }, onRemoveFromPlaylist = { model.removeWithUndo(track.id) })
+        TrackActionsSheet(
+            track,
+            onDismiss = { menu = null },
+            onRemoveFromPlaylist = { removeVisibleTrack(track.id) },
+            showQueueActions = visible?.any { it.id == track.id } == true,
+        )
     }
     if (adding) state?.let { AddTracksSheet(it, model) { adding = false } }
     downloadRequest?.takeIf { playlist != null }?.let { request ->
@@ -386,7 +401,7 @@ private data class PlaylistDownloadRequest(
 )
 
 @Composable
-private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary?, queueing: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary?, queueing: Boolean, onClick: () -> Unit) {
     val complete = summary != null && summary.offline == summary.total
     val title = when {
         queueing -> "Queueing downloads…"
@@ -405,7 +420,7 @@ private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary?, queueing: Boo
                     haptics.tick()
                     onClick()
                 },
-                enabled = enabled && !queueing && summary != null && summary.missing > 0,
+                enabled = !queueing && summary != null && summary.missing > 0,
                 role = Role.Button,
             )
             .heightIn(min = 48.dp)

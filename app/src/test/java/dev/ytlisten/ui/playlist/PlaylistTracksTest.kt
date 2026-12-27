@@ -81,6 +81,20 @@ class PlaylistTracksTest {
         assertEquals(listOf(late), renamed.visibleTracks(sort, query))
     }
 
+    @Test fun removingATrackInvalidatesMatchesUntilTheirPositionsAreRecomputed() = runBlocking {
+        val metadata = saved.playlistMetadata()
+        val sort = PlaylistSort.TITLE
+        val query = "harbour"
+        val matches = PlaylistTrackMatches(metadata, sort, query, metadata.sortedForPlaylist(sort).findInPlaylist(query))
+        val remaining = saved.drop(1)
+        val currentMetadata = remaining.playlistMetadata(metadata)
+
+        assertNull(matches.tracksFor(currentMetadata, remaining, sort, query))
+
+        val updated = PlaylistTrackMatches(currentMetadata, sort, query, currentMetadata.sortedForPlaylist(sort).findInPlaylist(query))
+        assertEquals(listOf(early), updated.tracksFor(currentMetadata, remaining, sort, query))
+    }
+
     @Test fun supersededSearchStopsScanning() = runBlocking {
         val metadata = saved.playlistMetadata()
         var reads = 0
