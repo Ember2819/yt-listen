@@ -1,33 +1,40 @@
 package dev.ytlisten.ui.playlist
 
-import dev.ytlisten.ui.components.rememberAppearance
-import dev.ytlisten.ui.components.appear
-import dev.ytlisten.ui.components.CircleStyle
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,13 +45,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.Track
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
@@ -59,27 +72,32 @@ import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.common.sharePlaylist
 import dev.ytlisten.ui.components.Artwork
-import dev.ytlisten.ui.components.PillStyle
+import dev.ytlisten.ui.components.CircleIconButton
+import dev.ytlisten.ui.components.CircleStyle
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.EmptyState
+import dev.ytlisten.ui.components.MenuItem
 import dev.ytlisten.ui.components.NameDialog
-import dev.ytlisten.ui.theme.Radius
+import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.PillStyle
+import dev.ytlisten.ui.components.PopupMenu
 import dev.ytlisten.ui.components.ScreenHeader
 import dev.ytlisten.ui.components.SectionHeader
 import dev.ytlisten.ui.components.SelectionBox
 import dev.ytlisten.ui.components.SkeletonKind
 import dev.ytlisten.ui.components.SkeletonRows
-import dev.ytlisten.ui.components.PillButton
-import dev.ytlisten.ui.components.CircleIconButton
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SlateTextField
 import dev.ytlisten.ui.components.SwipeToRemove
 import dev.ytlisten.ui.components.TrackActionsSheet
 import dev.ytlisten.ui.components.TrackRow
+import dev.ytlisten.ui.components.appear
+import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.library.PlaylistArt
+import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 
 @Composable
@@ -91,61 +109,150 @@ fun PlaylistScreen(playlistId: Long) {
     val context = LocalContext.current
     val player = LocalDeps.current.player
     val playing by remember(player) { playbackMarker(player.state) }.collectAsStateWithLifecycle(PlaybackMarker())
-    val listState = rememberLazyListState()
-    val bottom = LocalBottomInset.current
+    val playlistList = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var searching by rememberSaveable(playlistId) { mutableStateOf(false) }
+    var query by rememberSaveable(playlistId) { mutableStateOf("") }
+    var sort by rememberSaveable(playlistId) { mutableStateOf(PlaylistSort.ORIGINAL) }
     var menu by remember { mutableStateOf<Track?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
 
     val playlist = state?.playlist
+    val tracks = state?.tracks.orEmpty()
+    val sorted = remember(tracks, sort) { tracks.sortedForPlaylist(sort) }
+    val visible = remember(sorted, query) { sorted.findInPlaylist(query) }
+    val filtering = query.isNotBlank()
     val gone = state != null && playlist == null
     LaunchedEffect(gone) { if (gone) nav.back() }
 
+    fun finishTyping() {
+        if (searching) {
+            focus.clearFocus()
+            keyboard?.hide()
+        }
+    }
+
+    fun closeSearch() {
+        finishTyping()
+        query = ""
+        searching = false
+    }
+
+    fun openTrackMenu(track: Track) {
+        finishTyping()
+        menu = track
+    }
+
+    BackHandler(searching, onBack = ::closeSearch)
+    val listState = if (searching) rememberLazyListState() else playlistList
+    val ime = if (searching) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
+    val bottom = max(LocalBottomInset.current, ime)
+
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("", onBack = nav::back) {
-            if (playlist != null) {
-                CircleIconButton(Icons.Rounded.Share, "Share playlist", { sharePlaylist(context, playlist.name, state?.tracks.orEmpty()) }, tint = Slate.colors.textSecondary)
-                CircleIconButton(Icons.Rounded.DriveFileRenameOutline, "Rename playlist", { renaming = true }, tint = Slate.colors.textSecondary)
-                CircleIconButton(Icons.Rounded.DeleteOutline, "Delete playlist", { deleting = true }, tint = Slate.colors.textSecondary)
+        if (searching) {
+            ScreenHeader("Find in playlist", onBack = ::closeSearch) {
+                PlaylistSortButton(sort) {
+                    sort = it
+                    listState.requestScrollToItem(0)
+                }
+            }
+            val field = remember { FocusRequester() }
+            SlateTextField(
+                query,
+                {
+                    query = it
+                    listState.requestScrollToItem(0)
+                },
+                "Search by title or channel",
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                leading = Icons.Rounded.Search,
+                focusRequester = field,
+                imeAction = ImeAction.Search,
+                onSubmit = ::finishTyping,
+                autoCorrect = false,
+            )
+            LaunchedEffect(field) {
+                field.requestFocus()
+                keyboard?.show()
+            }
+        } else {
+            ScreenHeader("", onBack = nav::back) {
+                if (playlist != null) {
+                    CircleIconButton(Icons.Rounded.Share, "Share playlist", { sharePlaylist(context, playlist.name, tracks) }, tint = Slate.colors.textSecondary)
+                    CircleIconButton(Icons.Rounded.DriveFileRenameOutline, "Rename playlist", { renaming = true }, tint = Slate.colors.textSecondary)
+                    CircleIconButton(Icons.Rounded.DeleteOutline, "Delete playlist", { deleting = true }, tint = Slate.colors.textSecondary)
+                }
             }
         }
-        val appearance = rememberAppearance()
+        val appearance = rememberAppearance(searching)
         LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(listState), listState, PaddingValues(bottom = bottom + 8.dp)) {
-            val current = state
-            if (current == null || playlist == null) {
+            if (playlist == null) {
                 item { SkeletonRows(SkeletonKind.Track, 6) }
                 return@LazyColumn
             }
-            val tracks = current.tracks
-            item(key = "header") {
-                Column(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp)) {
-                    PlaylistArt(tracks, Modifier.size(184.dp), radius = Radius.l)
-                    Spacer(Modifier.height(20.dp))
-                    Text(
-                        playlist.name,
-                        Modifier.semantics { heading() },
-                        style = Slate.type.display,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
+            if (!searching) item(key = "header") { PlaylistOverview(playlist, tracks) }
+            item(key = "playback") {
+                Row(
+                    Modifier.padding(horizontal = 20.dp).padding(top = if (searching) 4.dp else 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PillButton(
+                        "Play",
+                        {
+                            finishTyping()
+                            app.playAll(visible)
+                        },
+                        Modifier.weight(1f),
+                        icon = Icons.Rounded.PlayArrow,
+                        enabled = visible.isNotEmpty(),
+                        compact = searching,
                     )
-                    val length = tracks.sumOf { it.durationSec.coerceAtLeast(0) }
-                    Text(
-                        plural(tracks.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
-                        Modifier.padding(top = 4.dp),
-                        style = Slate.type.small,
-                        color = Slate.colors.textSecondary,
-                        maxLines = 1,
+                    PillButton(
+                        "Shuffle",
+                        {
+                            finishTyping()
+                            app.playAll(visible, shuffle = true)
+                        },
+                        Modifier.weight(1f),
+                        PillStyle.Secondary,
+                        Icons.Rounded.Shuffle,
+                        enabled = visible.isNotEmpty(),
+                        compact = searching,
                     )
-                    Spacer(Modifier.height(20.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PillButton("Play", { app.playAll(tracks) }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, enabled = tracks.isNotEmpty())
-                        PillButton("Shuffle", { app.playAll(tracks, shuffle = true) }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Shuffle, enabled = tracks.isNotEmpty())
-                        CircleIconButton(Icons.Rounded.Add, "Add tracks", { adding = true }, style = CircleStyle.Tonal)
-                    }
+                    CircleIconButton(Icons.Rounded.Add, "Add tracks", {
+                        finishTyping()
+                        adding = true
+                    }, style = CircleStyle.Tonal)
                 }
             }
-            item(key = "section") { SectionHeader("Tracks", Modifier.padding(top = 14.dp)) }
+            if (!searching && tracks.isNotEmpty()) item(key = "find") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PillButton(
+                        "Find in playlist",
+                        { searching = true },
+                        Modifier.weight(1f),
+                        style = PillStyle.Secondary,
+                        icon = Icons.Rounded.Search,
+                        compact = true,
+                    )
+                    PlaylistSortButton(sort) { sort = it }
+                }
+            }
+            item(key = "section") {
+                SectionHeader(
+                    if (filtering) "Results" else "Tracks",
+                    Modifier.padding(top = if (searching) 0.dp else 6.dp),
+                    count = if (filtering) "${visible.size} of ${tracks.size}" else tracks.size.toString(),
+                )
+            }
             if (tracks.isEmpty()) {
                 item(key = "empty") {
                     EmptyState(
@@ -156,14 +263,26 @@ fun PlaylistScreen(playlistId: Long) {
                         onAction = { adding = true },
                     )
                 }
+            } else if (visible.isEmpty()) {
+                item(key = "noMatches") {
+                    Text(
+                        "No tracks match your search.",
+                        Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        style = Slate.type.body,
+                        color = Slate.colors.textSecondary,
+                    )
+                }
             }
-            items(tracks, key = { it.id }, contentType = { "track" }) { track ->
-                SwipeToRemove(onRemove = { model.removeWithUndo(track) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
+            itemsIndexed(visible, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { index, track ->
+                SwipeToRemove(onRemove = { model.removeWithUndo(track.id) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
                     TrackRow(
                         track,
-                        onClick = { app.play(tracks, tracks.indexOfFirst { it.id == track.id }) },
-                        onLongClick = { menu = track },
-                        onMore = { menu = track },
+                        onClick = {
+                            finishTyping()
+                            app.play(visible, index)
+                        },
+                        onLongClick = { openTrackMenu(track) },
+                        onMore = { openTrackMenu(track) },
                         isCurrent = playing.id == track.id,
                         isPlaying = playing.playing,
                     )
@@ -173,7 +292,7 @@ fun PlaylistScreen(playlistId: Long) {
     }
 
     menu?.let { track ->
-        TrackActionsSheet(track, onDismiss = { menu = null }, onRemoveFromPlaylist = { model.removeWithUndo(track) })
+        TrackActionsSheet(track, onDismiss = { menu = null }, onRemoveFromPlaylist = { model.removeWithUndo(track.id) })
     }
     if (adding) state?.let { AddTracksSheet(it, model) { adding = false } }
     if (renaming && playlist != null) {
@@ -187,6 +306,54 @@ fun PlaylistScreen(playlistId: Long) {
             { model.delete() },
             { deleting = false },
             danger = true,
+        )
+    }
+}
+
+@Composable
+private fun PlaylistOverview(playlist: Playlist, tracks: List<Track>) {
+    Column(Modifier.padding(horizontal = 20.dp).padding(top = 4.dp)) {
+        PlaylistArt(tracks, Modifier.size(184.dp), radius = Radius.l)
+        Spacer(Modifier.height(20.dp))
+        Text(
+            playlist.name,
+            Modifier.semantics { heading() },
+            style = Slate.type.display,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val length = remember(tracks) { tracks.sumOf { it.durationSec.coerceAtLeast(0) } }
+        Text(
+            plural(tracks.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
+            Modifier.padding(top = 4.dp),
+            style = Slate.type.small,
+            color = Slate.colors.textSecondary,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun PlaylistSortButton(selected: PlaylistSort, onSelect: (PlaylistSort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    PopupMenu(
+        expanded = open,
+        onDismiss = { open = false },
+        items = PlaylistSort.entries.map { sort ->
+            val icon = when (sort) {
+                PlaylistSort.ORIGINAL -> Icons.Rounded.FormatListNumbered
+                PlaylistSort.TITLE -> Icons.Rounded.SortByAlpha
+                PlaylistSort.CHANNEL -> Icons.Rounded.PersonOutline
+                PlaylistSort.DURATION -> Icons.Rounded.Timelapse
+            }
+            MenuItem(sort.label, icon, selected = sort == selected) { onSelect(sort) }
+        },
+    ) {
+        CircleIconButton(
+            Icons.AutoMirrored.Rounded.Sort,
+            "Sort playlist, ${selected.label}",
+            { open = true },
+            style = CircleStyle.Tonal,
         )
     }
 }
