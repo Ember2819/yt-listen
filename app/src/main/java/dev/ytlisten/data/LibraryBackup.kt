@@ -366,10 +366,11 @@ internal data class ImportPlan(
  *    gain the favourite if the backup has it, the higher play count, the later last-played time and the resume
  *    position that goes with it.
  *  - Playlists are matched by name and creation time, so two different playlists with the same name stay apart and
- *    one already imported is found again. If both fields coincide, identical track memberships distinguish the
- *    playlists when they can match all of the smaller group. Otherwise, pair them in backup order to the oldest
- *    local IDs. A matched playlist keeps its order; tracks it lacks are added at the end. A playlist renamed
- *    since import counts as a different one.
+ *    one already imported is found again. If both fields coincide, prefer identical track memberships, then
+ *    local playlists that contain all the backed-up tracks. Use these matches when they cover the smaller
+ *    group. When coverage is incomplete or the search reaches its work limit, pair in backup order to the
+ *    oldest local IDs. A matched playlist keeps its order and gains missing tracks at the end. A playlist
+ *    renamed since import counts as a different one.
  *  - Channels are matched by id; existing ones are left alone. New ones keep their auto-download setting, starting
  *    from the next refresh (only uploads published after that are added).
  */
@@ -449,11 +450,10 @@ internal object LibraryImportPlanner {
                 continue
             }
 
-            // Use memberships independent of local track order. A partial match can appear after appending tracks,
-            // so mixing it with ID-order matches could send the next import to different playlists.
-            val byMembership = candidates.groupBy { playlist ->
+            val memberships = candidates.associateWith { playlist ->
                 refsByPlaylist[playlist.id].orEmpty().mapTo(HashSet()) { it.trackId }
-            }.mapValues { ArrayDeque(it.value) }
+            }
+            val byMembership = candidates.groupBy { memberships.getValue(it) }.mapValues { ArrayDeque(it.value) }
             var unmatched = minOf(group.size, candidates.size)
             for ((index, playlist) in group) {
                 val match = byMembership[playlist.trackIds.toHashSet()]?.removeFirstOrNull() ?: continue
@@ -461,12 +461,100 @@ internal object LibraryImportPlanner {
                 unmatched--
                 if (unmatched == 0) break
             }
+            if (unmatched == 0) continue
 
-            if (unmatched > 0) {
+            // Exact pairs are safe to keep during the search. If two other pairs used their endpoints,
+            // their remaining endpoints could pair by transitivity of containment.
+            val used = group.mapNotNullTo(HashSet()) { matches[it.index] }
+            val remainingCandidates = candidates.filter { it !in used }
+            // Search from the end so any copies left to create are the earliest of their membership.
+            // On reimport those copies are matched exactly first, leaving the same successful searches.
+            val remainingIncoming = group.filter { matches[it.index] == null }.asReversed()
+            // Size the budget from the whole backup group so newly exact copies leave it unchanged.
+            val budget = minOf(2_000_000L, group.sumOf { 256L + 8L * it.value.trackIds.size })
+            val owners = matchByContainment(remainingIncoming, remainingCandidates.map { memberships.getValue(it) }, unmatched, budget)
+            if (owners == null) {
+                // Appending can create new exact or containment matches. Use ID order for the entire group
+                // when falling back, so reimporting either uses that same order or needs no appends.
                 group.forEachIndexed { offset, playlist -> matches[playlist.index] = candidates.getOrNull(offset) }
+            } else {
+                for ((local, owner) in owners.withIndex()) {
+                    if (owner >= 0) matches[remainingIncoming[owner].index] = remainingCandidates[local]
+                }
             }
         }
         return matches
+    }
+
+    // Bound candidate visits and track lookups for each group. The rare-track index avoids storing
+    // an edge for every containing pair, and the iterative search avoids a stack proportional to the input.
+    private fun matchByContainment(
+        incoming: List<IndexedValue<BackupPlaylist>>,
+        candidates: List<Set<String>>,
+        needed: Int,
+        budget: Long,
+    ): IntArray? {
+        var checksLeft = budget
+        val byTrack = HashMap<String, MutableList<Int>>()
+        for ((_, playlist) in incoming) {
+            for (track in playlist.trackIds) byTrack.getOrPut(track) { ArrayList() }
+        }
+        for ((local, tracks) in candidates.withIndex()) {
+            for (track in tracks) byTrack[track]?.add(local)
+        }
+        val allCandidates = candidates.indices.toList()
+        val options = incoming.map { (_, playlist) ->
+            // Any superset must include the rarest backed-up track. An empty playlist fits every candidate.
+            val rarest = playlist.trackIds.minByOrNull { byTrack.getValue(it).size }
+            if (rarest == null) allCandidates else byTrack.getValue(rarest)
+        }
+
+        val owners = IntArray(candidates.size) { -1 }
+        val seen = IntArray(candidates.size)
+        val parent = IntArray(candidates.size)
+        val viaLocal = IntArray(incoming.size)
+        val queue = IntArray(incoming.size)
+        var matched = 0
+        for (start in incoming.indices) {
+            if (matched + incoming.size - start < needed) return null
+            // Search iteratively for a free local playlist, moving earlier pairs only if needed.
+            var head = 0
+            var tail = 0
+            queue[tail++] = start
+            viaLocal[start] = -1
+            var freeLocal = -1
+            while (head < tail && freeLocal < 0) {
+                val offset = queue[head++]
+                val tracks = incoming[offset].value.trackIds
+                for (local in options[offset]) {
+                    if (--checksLeft < 0) return null
+                    if (seen[local] == start + 1 || candidates[local].size < tracks.size) continue
+                    checksLeft -= tracks.size
+                    if (checksLeft < 0) return null
+                    if (!candidates[local].containsAll(tracks)) continue
+                    seen[local] = start + 1
+                    parent[local] = offset
+                    val owner = owners[local]
+                    if (owner < 0) {
+                        freeLocal = local
+                        break
+                    }
+                    viaLocal[owner] = local
+                    queue[tail++] = owner
+                }
+            }
+
+            if (freeLocal < 0) continue
+            var local = freeLocal
+            while (local >= 0) {
+                val owner = parent[local]
+                owners[local] = owner
+                local = viaLocal[owner]
+            }
+            matched++
+            if (matched == needed) return owners
+        }
+        return null
     }
 
     private fun importedTrack(b: BackupTrack) = TrackEntity(

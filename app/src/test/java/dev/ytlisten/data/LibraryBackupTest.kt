@@ -401,6 +401,65 @@ class LibraryBackupTest {
         assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
     }
 
+    @Test fun reversedTwinsUseExactAndContainmentMatchesTogether() {
+        val source = sampleLibrary.copy(
+            playlists = listOf(PlaylistEntity(1, "Twin", 100), PlaylistEntity(2, "Twin", 100)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, sc, 0)),
+        )
+        val local = source.copy(
+            refs = listOf(PlaylistTrackRef(1, sc, 0), PlaylistTrackRef(2, nd, 0), PlaylistTrackRef(2, yt, 5)),
+        )
+        val backup = read(export(source))
+
+        val (merged, summary) = local.import(backup)
+        assertEquals(LibraryImportResult(0, 0, 0, 0), summary)
+        assertEquals(local, merged)
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
+    }
+
+    @Test fun containmentCanMoveAnEarlierPairToCoverAnotherTwin() {
+        val source = sampleLibrary.copy(
+            playlists = List(3) { PlaylistEntity(it + 1L, "Twin", 100) },
+            refs = listOf(PlaylistTrackRef(1, sc, 0), PlaylistTrackRef(2, yt, 0), PlaylistTrackRef(3, nd, 0)),
+        )
+        val local = source.copy(
+            tracks = source.tracks + track(yt2),
+            refs = listOf(
+                PlaylistTrackRef(1, sc, 0), PlaylistTrackRef(1, nd, 1),
+                PlaylistTrackRef(2, nd, 0), PlaylistTrackRef(2, yt2, 1),
+                PlaylistTrackRef(3, yt, 0), PlaylistTrackRef(3, yt2, 1),
+            ),
+        )
+
+        val (merged, summary) = local.import(read(export(source)))
+        assertEquals(LibraryImportResult(0, 0, 0, 0), summary)
+        assertEquals(local, merged)
+    }
+
+    @Test fun reimportMatchesNewExactCopiesAlongsideAnEditedTwin() {
+        val source = sampleLibrary.copy(
+            playlists = List(3) { PlaylistEntity(it + 1L, "Twin", 100) },
+            refs = listOf(
+                PlaylistTrackRef(1, yt, 0), PlaylistTrackRef(1, sc, 1),
+                PlaylistTrackRef(2, nd, 0),
+                PlaylistTrackRef(3, sc, 0), PlaylistTrackRef(3, yt, 1),
+            ),
+        )
+        val local = source.copy(
+            tracks = source.tracks + track(yt2),
+            playlists = listOf(PlaylistEntity(1, "Twin", 100)),
+            refs = listOf(PlaylistTrackRef(1, yt, 0), PlaylistTrackRef(1, sc, 1), PlaylistTrackRef(1, yt2, 5)),
+        )
+        val backup = read(export(source))
+
+        val (merged, summary) = local.import(backup)
+        assertEquals(LibraryImportResult(0, 2, 0, 0), summary)
+        assertEquals(listOf(yt, sc, yt2), merged.trackIdsOf(1))
+        assertEquals(listOf(yt, sc), merged.trackIdsOf(2))
+        assertEquals(listOf(nd), merged.trackIdsOf(3))
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
+    }
+
     @Test fun editedTwinsWithNoExactMatchStillAppendByLocalId() {
         val source = sampleLibrary.copy(
             playlists = listOf(PlaylistEntity(1, "Twin", 100), PlaylistEntity(2, "Twin", 100)),
@@ -414,6 +473,23 @@ class LibraryBackupTest {
         val (plan, _) = LibraryImportPlanner.plan(edited, read(export(source)))
         assertEquals(listOf(PlaylistAppend(1, 4, listOf(nd)), PlaylistAppend(2, 8, listOf(sc))), plan.appends)
         assertTrue(plan.newPlaylists.isEmpty())
+    }
+
+    @Test fun incompleteContainmentKeepsTheStablePairing() {
+        val source = sampleLibrary.copy(
+            playlists = listOf(PlaylistEntity(1, "Twin", 100), PlaylistEntity(2, "Twin", 100)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, sc, 0)),
+        )
+        val local = source.copy(
+            refs = listOf(PlaylistTrackRef(1, sc, 0), PlaylistTrackRef(2, yt, 0)),
+        )
+        val backup = read(export(source))
+
+        val (merged, summary) = local.import(backup)
+        assertEquals(2, summary.playlistsUpdated)
+        assertEquals(listOf(sc, nd), merged.trackIdsOf(1))
+        assertEquals(listOf(yt, sc), merged.trackIdsOf(2))
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup).second)
     }
 
     @Test fun reimportIgnoresPartialMembershipMatchesCreatedByAppending() {
