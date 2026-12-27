@@ -5,7 +5,6 @@ import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.download.DownloadScheduler
-import dev.ytlisten.download.hlsSegmentDirectory
 import dev.ytlisten.extract.ChainSearchRepository
 import dev.ytlisten.extract.FreeLyricsRepository
 import dev.ytlisten.extract.InvidiousBackend
@@ -122,7 +121,6 @@ class Storage internal constructor(filesDir: File) {
 
     /** One directory scan covers old formats, range metadata and yt-dlp temporary files. */
     internal fun removeAudioFiles(id: String, keep: File? = null) {
-        hlsSegmentDirectory(partFile(id)).deleteRecursively()
         val prefix = "$id."
         val names = audioDir.list()
         if (names == null) {
@@ -139,7 +137,6 @@ class Storage internal constructor(filesDir: File) {
     fun deletePartial(id: String) {
         partFile(id).delete()
         partMetaFile(id).delete()
-        hlsSegmentDirectory(partFile(id)).deleteRecursively()
         val prefix = "$id.ytdlp"
         audioDir.list()?.forEach { name -> if (name.startsWith(prefix)) File(audioDir, name).delete() }
     }

@@ -16,7 +16,6 @@ import okhttp3.EventListener
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -24,13 +23,13 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class HlsDownloaderTest {
     private val server = LocalDownloadServer()
     private val directory = Files.createTempDirectory("listen-hls").toFile()
     private val target = File(directory, "track.part").apply { createNewFile() }
-    private val spills = hlsSegmentDirectory(target)
     private val stream = ResolvedStream(
         "${server.url}/start", "audio/mpeg", "mp3", 128,
         -1, emptyMap(), "fixture", "fixture", isHls = true,
@@ -126,8 +125,6 @@ class HlsDownloaderTest {
     @Test fun largeSegmentsJoinInOrderWithTheUsualBatchProgress() = runBlocking {
         val first = ByteArray(1024 * 1024 + 37) { (it % 17).toByte() }
         val second = ByteArray(1024 * 1024 + 53) { (it % 29).toByte() }
-        assertTrue(spills.mkdir())
-        File(spills, "5").writeText("left by an interrupted process")
         server.serve { lines ->
             when (lines.first().split(' ')[1]) {
                 "/start" -> "200 OK" to
@@ -142,12 +139,65 @@ class HlsDownloaderTest {
         }
         val progress = mutableListOf<Float>()
         HlsDownloader(parallel = 3).join(stream, target) {
-            assertTrue(spills.list().orEmpty().isEmpty())
+            assertEquals(listOf(target), directory.listFiles()?.toList())
             progress += it
         }
         assertEquals(listOf(3f / 4, 1f), progress)
         assertArrayEquals("init".toByteArray() + first + second + "last".toByteArray(), target.readBytes())
-        assertFalse(spills.exists())
+        assertEquals(listOf(target), directory.listFiles()?.toList())
+    }
+
+    @Test fun aTruncatedSegmentRollsBackBeforeRetry() = runBlocking {
+        val tries = AtomicInteger()
+        val truncated = ByteArray(1024 * 1024 + 63) { 1 }
+        server.serve { lines ->
+            when (lines.first().split(' ')[1]) {
+                "/start" -> "200 OK" to
+                    "#EXTM3U\n#EXTINF:1,\nfirst\n#EXTINF:1,\nsecond\n#EXTINF:1,\nlast\n#EXT-X-ENDLIST".toByteArray()
+                "/first" -> "200 OK" to "A".toByteArray()
+                "/second" -> if (tries.incrementAndGet() == 1) {
+                    "200 OK\r\nContent-Length: ${truncated.size + 1}" to truncated
+                } else "200 OK" to "B".toByteArray()
+                "/last" -> "200 OK" to "C".toByteArray()
+                else -> "404 Not Found" to byteArrayOf()
+            }
+        }
+        HlsDownloader().join(stream, target) {}
+        assertEquals(2, tries.get())
+        assertArrayEquals("ABC".toByteArray(), target.readBytes())
+    }
+
+    @Test fun aLargeLaterResponseCannotBlockAnEarlierRequestOnASerialServer() = runBlocking {
+        val servingSecond = CountDownLatch(1)
+        val client = Http.downloadClient.newBuilder().addInterceptor { chain ->
+            if (chain.request().url.encodedPath == "/first") {
+                if (!servingSecond.await(5, TimeUnit.SECONDS)) throw IOException("Expected a parallel request")
+            }
+            chain.proceed(chain.request())
+        }.build()
+        val chunk = ByteArray(64 * 1024) { 2 }
+        val chunks = 256
+        server.serveRaw { lines, output ->
+            output.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".toByteArray())
+            when (lines.first().split(' ')[1]) {
+                "/start" -> output.write("#EXTM3U\n#EXTINF:1,\nfirst\n#EXTINF:1,\nsecond\n#EXT-X-ENDLIST".toByteArray())
+                "/first" -> output.write(1)
+                "/second" -> {
+                    servingSecond.countDown()
+                    repeat(chunks) { output.write(chunk) }
+                }
+            }
+        }
+        withTimeout(10_000) { HlsDownloader(client = client).join(stream, target) {} }
+        assertEquals(1L + chunks * chunk.size, target.length())
+        target.inputStream().use { input ->
+            assertEquals(1, input.read())
+            val buffer = ByteArray(chunk.size)
+            repeat(chunks) {
+                assertEquals(chunk.size, input.readNBytes(buffer, 0, chunk.size))
+                assertArrayEquals(chunk, buffer)
+            }
+        }
     }
 
     @Test fun rejectsAnOversizedManifestWithADeclaredLength() = runTest {
@@ -160,9 +210,11 @@ class HlsDownloaderTest {
 
     private suspend fun assertOversizedManifestRejected(declaredLength: Boolean) {
         val manifest = "#EXTM3U\n#${"x".repeat(2 * 1024 * 1024)}\n#EXTINF:1,\nsegment\n#EXT-X-ENDLIST".toByteArray()
+        val playlistRequests = AtomicInteger()
         val segmentRequests = AtomicInteger()
         server.serve { lines ->
             if (lines.first().split(' ')[1] == "/start") {
+                playlistRequests.incrementAndGet()
                 val status = if (declaredLength) "200 OK\r\nContent-Length: ${manifest.size}" else "200 OK"
                 status to manifest
             } else {
@@ -174,6 +226,7 @@ class HlsDownloaderTest {
         val error = runCatching { HlsDownloader().join(stream, target) {} }.exceptionOrNull()
         assertTrue(error is IOException)
         assertEquals("HLS playlist is too large", error?.message)
+        assertEquals(1, playlistRequests.get())
         assertEquals(0, segmentRequests.get())
         assertEquals("saved", target.readText())
     }
@@ -186,15 +239,15 @@ class HlsDownloaderTest {
         assertPauseReleasesTrackAndSlot("/second", "partial", "A")
     }
 
-    @Test fun pausingASpilledSegmentRemovesItsFileBeforeRetry() {
-        assertPauseReleasesTrackAndSlot("/second", "x".repeat(1024 * 1024 + 1), "A", expectSpill = true)
+    @Test fun pausingALargeSegmentDiscardsOnlyTheUnfinishedBytes() {
+        assertPauseReleasesTrackAndSlot("/second", "x".repeat(1024 * 1024 + 1), "A", expectWriting = true)
     }
 
     private fun assertPauseReleasesTrackAndSlot(
         path: String,
         prefix: String,
         saved: String,
-        expectSpill: Boolean = false,
+        expectWriting: Boolean = false,
     ) = runBlocking {
         val release = CountDownLatch(1)
         server.serveWithStalledBody(path, prefix.toByteArray(), release) { lines ->
@@ -225,16 +278,16 @@ class HlsDownloaderTest {
         try {
             withTimeout(5_000) {
                 readingBody.await()
-                if (expectSpill) {
-                    val spill = File(spills, "0")
-                    while (spill.length() == 0L) delay(10)
+                if (expectWriting) {
+                    while (target.length() <= saved.length) delay(10)
+                    assertEquals(listOf(target), directory.listFiles()?.toList())
                 }
                 attempt.cancelAndJoin()
                 assertTrue(attempt.isCancelled)
                 assertEquals(1, slots.availablePermits)
                 lock.withTrack("a") {
                     assertEquals(saved, target.readText())
-                    assertFalse(spills.exists())
+                    assertEquals(listOf(target), directory.listFiles()?.toList())
                 }
             }
         } finally {

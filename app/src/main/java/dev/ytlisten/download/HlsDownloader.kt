@@ -8,21 +8,22 @@ import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.HttpStatusException
 import dev.ytlisten.extract.ResolvedStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
-import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.URI
 import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
@@ -67,8 +68,6 @@ internal object HlsPlaylist {
     }
 }
 
-internal fun hlsSegmentDirectory(part: File) = File(part.path + ".hls")
-
 /**
  * Downloads an HLS stream into one audio file. MP3 segments simply follow each other; AAC ones are fragments, which
  * are rewritten into an ordinary MP4 so the file can be seeked and other apps can open it.
@@ -98,71 +97,91 @@ internal class HlsDownloader(
 
     /** Writes every segment into [out], in order. */
     internal suspend fun join(stream: ResolvedStream, out: File, onProgress: suspend (Float) -> Unit) {
-        val spills = hlsSegmentDirectory(out)
-        // A process can die before finally runs. Each track reuses the same directory and batch slots.
-        if (!spills.deleteRecursively()) throw IOException("Couldn't clear temporary HLS segments")
         // Relative URIs are based on the final playlist address, which can be on a different CDN.
         val (url, playlist) = fetch(stream.url, stream.headers) { response, body ->
             val source = body.source()
             if (body.contentLength() > MAX_PLAYLIST_BYTES || source.request(MAX_PLAYLIST_BYTES + 1)) {
-                throw IOException("HLS playlist is too large")
+                throw PermanentFailure("HLS playlist is too large")
             }
             val bytes = source.readByteArray()
             checkBodySize(body, bytes.size.toLong())
             response.request.url.toString() to bytes.decodeToString()
         }
         val files = HlsPlaylist.parse(url, playlist)
-        var done = 0
-        try {
-            out.outputStream().use { sink ->
-                for (batch in files.chunked(parallel)) {
-                    val parts = coroutineScope {
-                        batch.mapIndexed { slot, segmentUrl ->
-                            async {
-                                fetch(segmentUrl, stream.headers) { _, body -> readSegment(body, spills, slot) }
-                            }
-                        }.awaitAll()
-                    }
-                    for (part in parts) {
-                        coroutineContext.ensureActive()
-                        when (part) {
-                            is Segment.Memory -> sink.write(part.bytes)
-                            is Segment.OnDisk -> {
-                                part.file.inputStream().use { it.copyToWhileActive(sink) }
-                                part.file.delete()
-                            }
+        RandomAccessFile(out, "rw").use { sink ->
+            sink.setLength(0)
+            val copyBuffer = ByteArray(64 * 1024)
+            var done = 0
+            for (batch in files.chunked(parallel)) {
+                coroutineScope {
+                    var tail: Deferred<Unit>? = null
+                    for (segment in batch) {
+                        val previous = tail
+                        tail = async(start = CoroutineStart.UNDISPATCHED) {
+                            downloadSegment(segment, stream.headers, previous, sink, copyBuffer)
                         }
                     }
-                    done += batch.size
-                    onProgress(done.toFloat() / files.size)
                 }
+                done += batch.size
+                onProgress(done.toFloat() / files.size)
             }
-        } finally {
-            spills.deleteRecursively()
         }
     }
 
-    private sealed interface Segment {
-        class Memory(val bytes: ByteArray) : Segment
-        class OnDisk(val file: File) : Segment
+    private suspend fun downloadSegment(
+        url: String,
+        headers: Map<String, String>,
+        previous: Deferred<Unit>?,
+        sink: RandomAccessFile,
+        copyBuffer: ByteArray,
+    ) {
+        val appended = fetch(url, headers) { _, body ->
+            // Parallel requests can buffer small segments in full. Only one writer at a time
+            // drains larger responses into the file, so no second copy needs to fit on disk.
+            if (previous != null && !previous.isCompleted && body.source().request(PREFETCH_BYTES + 1)) {
+                // A server serving one request at a time can block the earlier segment behind
+                // this unread body. Close it and fetch it in turn if the writer doesn't catch up.
+                if (withTimeoutOrNull(PREFETCH_WAIT_MS) { previous.await() } == null) return@fetch false
+            }
+            previous?.await()
+            appendSegment(sink, body, copyBuffer)
+            true
+        }
+        if (!appended) {
+            previous?.await()
+            fetch(url, headers) { _, body -> appendSegment(sink, body, copyBuffer) }
+        }
     }
 
-    private suspend fun readSegment(body: ResponseBody, dir: File, slot: Int): Segment {
-        val source = body.source()
-        if (body.contentLength() <= IN_MEMORY_SEGMENT_BYTES && !source.request(IN_MEMORY_SEGMENT_BYTES + 1)) {
-            val bytes = source.readByteArray()
-            checkBodySize(body, bytes.size.toLong())
-            return Segment.Memory(bytes)
-        }
-        if (!dir.mkdir() && !dir.isDirectory) throw IOException("Couldn't create temporary HLS segment directory")
-        val file = File(dir, slot.toString())
+    private class PermanentFailure(message: String, cause: IOException? = null) : IOException(message, cause)
+
+    private inline fun <T> writeFile(block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        // A full disk can't be fixed by requesting the same audio from the server again.
+        throw PermanentFailure(e.message ?: "Couldn't write the download", e)
+    }
+
+    private suspend fun appendSegment(sink: RandomAccessFile, body: ResponseBody, buffer: ByteArray) {
+        val start = writeFile { sink.filePointer }
         try {
-            // request() leaves its bytes buffered. Copy them along with the rest of the response.
-            val size = file.outputStream().use { source.inputStream().copyToWhileActive(it) }
+            val input = body.byteStream()
+            var size = 0L
+            while (true) {
+                coroutineContext.ensureActive()
+                val count = input.read(buffer)
+                if (count == -1) break
+                coroutineContext.ensureActive()
+                writeFile { sink.write(buffer, 0, count) }
+                size += count
+            }
             checkBodySize(body, size)
-            return Segment.OnDisk(file)
         } catch (e: Throwable) {
-            file.delete()
+            // Discard just this attempt. A retry must begin after the last complete segment.
+            writeFile {
+                sink.setLength(start)
+                sink.seek(start)
+            }
             throw e
         }
     }
@@ -171,19 +190,6 @@ internal class HlsDownloader(
         if (size == 0L) throw IOException("Empty response body")
         val declaredSize = body.contentLength()
         if (declaredSize >= 0 && size != declaredSize) throw IOException("Incomplete response body")
-    }
-
-    private suspend fun InputStream.copyToWhileActive(out: OutputStream): Long {
-        val buffer = ByteArray(64 * 1024)
-        var total = 0L
-        while (true) {
-            coroutineContext.ensureActive()
-            val count = read(buffer)
-            if (count == -1) return total
-            coroutineContext.ensureActive()
-            out.write(buffer, 0, count)
-            total += count
-        }
     }
 
     private suspend fun <T> fetch(
@@ -206,7 +212,7 @@ internal class HlsDownloader(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
-                if (e is StreamRejectedException || attempt == ATTEMPTS) throw e
+                if (e is StreamRejectedException || e is PermanentFailure || attempt == ATTEMPTS) throw e
                 delay(delayMs)
                 delayMs *= 2
             }
@@ -250,7 +256,8 @@ internal class HlsDownloader(
 
     private companion object {
         const val ATTEMPTS = 4
-        const val IN_MEMORY_SEGMENT_BYTES = 1024L * 1024
+        const val PREFETCH_BYTES = 1024L * 1024
+        const val PREFETCH_WAIT_MS = 1_000L
         const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
         val REJECTED = setOf(401, 403, 404, 410)
     }
