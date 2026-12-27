@@ -98,13 +98,17 @@ class PlaybackService : MediaLibraryService() {
     private var restoring: Job? = null
     private var applyingRestore = false
     private var pendingSave: Job? = null
-    private var lastSave: Job? = null
     private var currentFavorite = false
     private var favoriteJob: Job? = null
     /** The volume to return to while the sleep timer is fading out. */
     private var fadingFrom: Float? = null
-    /** Looking up where a long track was left; its saved position must not be overwritten until that's done. */
-    private var resumeLookup: Job? = null
+    private val bookmarks by lazy {
+        PlaybackBookmarks(
+            scope, engine.scope,
+            readPosition = { id -> engine.library.getEntity(id)?.let(::resumePositionFor) ?: 0L },
+            writePosition = { id, position -> engine.library.savePosition(id, position) },
+        )
+    }
     /** elapsedRealtime when playback last started, or 0 while it isn't running. */
     private var playingSince = 0L
     private val spectrum = SpectrumTap()
@@ -291,11 +295,9 @@ class PlaybackService : MediaLibraryService() {
         val id = exo.currentMediaItem?.mediaId
         val pos = exo.currentPosition
         val dur = exo.duration
-        val settled = resumeLookup?.isActive != true
+        val settled = !bookmarks.isResuming
         // An earlier save must never finish after a newer seek or a cleared queue.
-        val previous = lastSave
-        lastSave = engine.scope.launch {
-            previous?.join()
+        bookmarks.enqueueSave {
             engine.playbackState.save(snap)
             if (settled && id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
                 engine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
@@ -386,7 +388,7 @@ class PlaybackService : MediaLibraryService() {
             throw UnsupportedOperationException(message)
         }
         val items = withContext(Dispatchers.IO) { tracks.map { MediaItems.fromEntity(this@PlaybackService, engine.storage, it).asNewOccurrence() } }
-        return MediaSession.MediaItemsWithStartPosition(items, 0, resumePositionFor(tracks.first()))
+        return MediaSession.MediaItemsWithStartPosition(items, 0, bookmarks.resumePosition(tracks.first().id))
     }
 
     // ---- player events ----
@@ -398,11 +400,13 @@ class PlaybackService : MediaLibraryService() {
                 storedQueue = null
                 // An explicit playlist wins even if it is cleared again before the database read finishes.
                 if (!applyingRestore) restoring?.cancel()
+                bookmarks.onPlaylistChanged(exo.currentMediaItem?.bookmarkItem())
                 publishExtras()
             }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
+            bookmarks.finishEventBatch()
             // The periodic save only runs while playing. Persist edits made while paused too.
             if (events.containsAny(
                     Player.EVENT_TIMELINE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
@@ -423,6 +427,10 @@ class PlaybackService : MediaLibraryService() {
             haptics.speed = playbackParameters.speed
         }
 
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            bookmarks.onDiscontinuity(reason, oldPosition.mediaItem?.mediaId, oldPosition.windowUid != newPosition.windowUid)
+        }
+
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             // Skipping or replacing the armed occurrence must not put a later track to sleep.
             if (sleepAtEndOfTrack && sleepOccurrence != mediaItem?.queueOccurrence) setSleepAtEndOfTrack(false)
@@ -431,7 +439,10 @@ class PlaybackService : MediaLibraryService() {
             // Credit the time so far to the track that just ended, then start timing the new one.
             stopListening()
             if (exo.isPlaying) startListening()
-            resumeLookup?.cancel()
+            // Playlist starts and service restore already provide their own starting position.
+            bookmarks.onTransition(mediaItem?.bookmarkItem(), reason, exo.playerError != null) { item, resume ->
+                if (exo.currentMediaItem?.bookmarkItem() == item && exo.currentPosition < 5_000) exo.seekTo(resume)
+            }
             if (mediaItem == null) {
                 favoriteJob?.cancel()
                 trackResolver.retainOnly(emptySet())
@@ -442,14 +453,6 @@ class PlaybackService : MediaLibraryService() {
             trackResolver.retainOnly(setOf(id))
             updateWakeMode(mediaItem)
             if (exo.isPlaying) countPlay()
-            // Resume long tracks where the user left off (playlist changes are handled in onSetMediaItems).
-            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
-                resumeLookup = scope.launch {
-                    val e = engine.library.getEntity(id) ?: return@launch
-                    val resume = resumePositionFor(e)
-                    if (resume > 0 && exo.currentMediaItem?.mediaId == id && exo.currentPosition < 5_000) exo.seekTo(resume)
-                }
-            }
             refreshFavorite(id)
             saveState()
         }
@@ -480,7 +483,7 @@ class PlaybackService : MediaLibraryService() {
             if (playbackState == Player.STATE_ENDED) {
                 // Replaying a single item may seek within the same window without a transition.
                 countedCurrent = false
-                exo.currentMediaItem?.mediaId?.let { id -> engine.scope.launch { engine.library.savePosition(id, 0) } }
+                bookmarks.onQueueEnded(exo.currentMediaItem?.mediaId, exo.currentPosition, exo.duration)
                 if (sleepAtEndOfTrack) setSleepAtEndOfTrack(false)
                 // playWhenReady is false when a sleep timer paused at the end, which must not loop.
                 else if (wrapsQueue() && exo.playWhenReady) {
@@ -608,6 +611,8 @@ class PlaybackService : MediaLibraryService() {
         val durMs = e.durationSec * 1000
         return if (durMs > LONG_TRACK_MS && e.lastPositionMs in 5_000 until (durMs - 15_000)) e.lastPositionMs else 0
     }
+
+    private fun MediaItem.bookmarkItem() = PlaybackBookmarks.Item(mediaId, queueOccurrence)
 
     /**
      * Follows whether the current track is a favourite, so the notification's heart also reflects changes made
@@ -828,8 +833,7 @@ class PlaybackService : MediaLibraryService() {
             val idx = if (expanded === ids) startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else 0
             var pos = startPositionMs
             if (pos == C.TIME_UNSET) {
-                val e = items.getOrNull(idx)?.mediaId?.let { engine.library.getEntity(it) }
-                pos = e?.let { resumePositionFor(it) }?.takeIf { it > 0 } ?: C.TIME_UNSET
+                pos = items.getOrNull(idx)?.mediaId?.let { bookmarks.resumePosition(it) }?.takeIf { it > 0 } ?: C.TIME_UNSET
             }
             MediaSession.MediaItemsWithStartPosition(items, if (startIndex == C.INDEX_UNSET) C.INDEX_UNSET else idx, pos)
         }
