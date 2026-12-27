@@ -299,7 +299,7 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
 
 @Composable
 private fun Suggestions(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit) {
-    val suggestions by model.suggestions.collectAsStateWithLifecycle()
+    val suggestions = model.suggestions
     val colors = Slate.colors
     val typed = model.query.trim()
     val rows = remember(typed, suggestions) { (listOf(typed) + suggestions).filter { it.isNotEmpty() }.distinct() }
@@ -352,13 +352,19 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
     }
     // A fresh query or filter starts at the top.
     LaunchedEffect(results.loading) { if (results.loading) state.scrollToItem(0) }
-    OnNearEnd(state, results.items.size) { if (results.items.isNotEmpty()) model.loadMore() }
+    if (model.query.trim() == model.submitted && results.nextPage != null) {
+        if (results.items.isEmpty()) {
+            LaunchedEffect(results.nextPage) { model.loadMore() }
+        } else {
+            OnNearEnd(state, results.items.size) { model.loadMore() }
+        }
+    }
 
     LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(state), state, PaddingValues(top = 4.dp, bottom = bottom + 16.dp)) {
         when {
             results.loading -> item(key = "loading") { SkeletonRows(SkeletonKind.Video, 8) }
-            results.error != null -> item(key = "error") { ErrorState(results.error, model::load, Modifier.padding(top = 20.dp), "Search didn't go through") }
-            results.items.isEmpty() -> item(key = "none") {
+            results.error != null -> item(key = "error") { ErrorState(results.error, model::retrySearch, Modifier.padding(top = 20.dp), "Search didn't go through") }
+            results.items.isEmpty() && results.nextPage == null -> item(key = "none") {
                 EmptyState(
                     Illustration.Search,
                     "No matches",
@@ -382,12 +388,18 @@ private fun Results(model: SearchViewModel, bottom: Dp, onMenu: (VideoItem) -> U
                         is SearchItem.Channel -> ChannelResult(item.channel, item.channel.id in savedIds, enter)
                     }
                 }
-                if (results.loadingMore) item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
-                results.moreError?.let { message ->
-                    item(key = "moreError") { InlineError(message, { model.loadMore(retry = true) }) }
-                }
-                if (results.nextPage == null) {
-                    item(key = "end") {
+                when {
+                    results.loadingMore -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    results.moreError != null -> item(key = "moreError") {
+                        InlineError(results.moreError, { model.loadMore(manual = true) })
+                    }
+                    results.pagingPaused -> item(key = "continue") {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            PillButton("Load more", { model.loadMore(manual = true) })
+                        }
+                    }
+                    results.items.isEmpty() -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    results.nextPage == null -> item(key = "end") {
                         Text(
                             "End of results",
                             Modifier.fillMaxWidth().padding(24.dp),
