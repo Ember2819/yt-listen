@@ -44,6 +44,12 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private val engine = Engine.get(context)
     private val dao get() = engine.db.tracks()
     private val videoId: String? = params.inputData.getString(KEY_VIDEO_ID)
+    private var serverSession: Long? = null
+
+    private fun checkServerSession() {
+        val session = serverSession ?: return
+        check(session == engine.navidromeStore.sessionId) { "Server account changed. Reconnect and retry." }
+    }
 
     override suspend fun doWork(): Result {
         val id = videoId ?: return Result.failure()
@@ -95,8 +101,16 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val failures = ArrayList<Pair<String, Throwable>>()
         var progressTitle = track.title
 
-        // Thumbnail in parallel with nothing blocking on it (best-effort).
-        val thumbJob = engine.scope.launchThumb(id, track.thumbnailUrl)
+        val serverSong = NavidromeId.isSong(id)
+        if (serverSong) {
+            serverSession = engine.navidromeStore.sessionId
+            val account = engine.navidromeStore.current()
+            check(account?.acceptsSong(id) == true) { "Connect to the original server account and retry." }
+            // Legacy partials have no origin and cannot be safely resumed across a server change.
+            if (NavidromeId.origin(id) == null) withContext(Dispatchers.IO) { storage.deletePartial(id) }
+        }
+        // Only the resolver has the current sign-in's artwork URL for a server song.
+        var thumbJob = if (serverSong) null else engine.scope.launchThumb(id, track.thumbnailUrl)
 
         for (round in 0 until MAX_RESOLVE_ROUNDS) {
             if (dao.transition(id, listOf(DownloadState.QUEUED.name, DownloadState.DOWNLOADING.name, DownloadState.RESOLVING.name), DownloadState.RESOLVING.name, null) == 0) return
@@ -106,11 +120,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 failures += e.failures
                 return finishWithFallback(track, settings.enableYtDlpFallback, failures)
             }
+            checkServerSession()
+            if (serverSong && thumbJob == null) thumbJob = engine.scope.launchThumb(id, stream.thumbnailUrl)
             dao.backfill(id, stream.title, stream.channelName, stream.channelId, stream.durationSec)
             stream.title?.let { progressTitle = it }
             try {
                 downloadStream(id, progressTitle, stream)
-                thumbJob.join()
+                thumbJob?.join()
                 return
             } catch (e: StreamRejectedException) {
                 Log.w(TAG, "$id: ${stream.source} URL rejected (${e.code}); trying next backend")
@@ -163,6 +179,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         var lastDb = 0L
         var lastNotif = 0L
         val onProgress: suspend (Float) -> Unit = { p ->
+            checkServerSession()
             val now = System.currentTimeMillis()
             if (now - lastDb >= PROGRESS_INTERVAL_MS) {
                 lastDb = now
@@ -186,6 +203,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val dest = storage.audioFile(id, ext)
         return withContext(Dispatchers.IO + NonCancellable) {
             val saved = engine.db.withTransaction {
+                checkServerSession()
                 val size = file.length()
                 if (dao.markDone(id, dest.absolutePath, size, source, mime) == 0) return@withTransaction false
                 // A failed move rolls back the state change. No observer sees DONE before the file exists.

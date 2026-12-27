@@ -37,6 +37,7 @@ class YtListenApp : Application() {
 
         engine.scope.launch {
             try {
+                engine.db.tracks().removeSignedArtwork()
                 engine.downloads.schedulePeriodicChannelRefresh()
                 // Re-enqueue downloads that were interrupted (process death, reboot) and have no active work.
                 // KEEP policy leaves already pending/running jobs untouched.

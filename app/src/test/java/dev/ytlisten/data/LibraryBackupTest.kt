@@ -291,6 +291,8 @@ class LibraryBackupTest {
             "Ab_-0123456",
             requireNotNull(SoundCloudId.of("a".repeat(100), "b".repeat(96))),
             requireNotNull(NavidromeId.of("Mc_" + "1".repeat(117))),
+            requireNotNull(NavidromeId.of("Mc_" + "1".repeat(117), "a".repeat(32))),
+            requireNotNull(NavidromeId.of("Mc_" + "1".repeat(117), "b".repeat(32))),
         )
         val source = empty.copy(
             tracks = ids.map { track(it) },
@@ -301,6 +303,7 @@ class LibraryBackupTest {
         val (restored, summary) = empty.import(read(export(source)))
         assertEquals(ids.toSet(), restored.tracks.map { it.id }.toSet())
         assertEquals(ids, restored.trackIdsOf(1))
+        assertEquals(3, summary.serverTracksAdded)
         assertEquals(0, summary.skippedTracks)
     }
 

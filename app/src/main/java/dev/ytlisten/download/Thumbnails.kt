@@ -41,7 +41,7 @@ object Thumbnails {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                Log.d(TAG, "thumb $url failed: ${e.message}")
+                Log.d(TAG, "Thumbnail for $videoId failed: ${e.javaClass.simpleName}")
             }
         }
         return null

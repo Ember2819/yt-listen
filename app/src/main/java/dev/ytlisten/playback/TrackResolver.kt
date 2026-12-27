@@ -53,6 +53,9 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
             } else {
                 val ex = excluded[id].orEmpty().toSet()
                 val s = withTimeout(90_000) { engine.resolver.resolve(id, exclude = ex, useCache = ex.isEmpty()) }
+                if (sessionId != null && sessionId != engine.navidromeStore.sessionId) {
+                    throw IOException("The server account changed during playback")
+                }
                 Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend, s.isHls, sessionId)
             }
         }

@@ -1,6 +1,7 @@
 package dev.ytlisten.extract
 
 import android.content.Context
+import android.database.SQLException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
@@ -47,7 +48,14 @@ import java.util.concurrent.atomic.AtomicLong
  * password itself is never kept. Servers that can't check tokens (LDAP or reverse-proxy sign-in) get the password
  * hex-encoded as `p=enc:…` instead, which Subsonic defines for them: then [salt] is empty and [token] is that value.
  */
-data class NavidromeAccount(val url: String, val user: String, val salt: String, val token: String) {
+data class NavidromeAccount(
+    val url: String,
+    val user: String,
+    val salt: String,
+    val token: String,
+    internal val legacyOwner: String? = null,
+    internal val legacySongs: Set<String> = emptySet(),
+) {
     val server: NavidromeServer
         get() = NavidromeServer(url, user, url.toHttpUrlOrNull()?.host ?: url)
 
@@ -55,6 +63,15 @@ data class NavidromeAccount(val url: String, val user: String, val salt: String,
     internal val origin: String by lazy {
         val base = requireNotNull(Subsonic.normalizeUrl(url)) { "Not a server address" }
         MessageDigest.getInstance("SHA-256").digest("$base\u0000$user".toByteArray()).copyOf(16).hex()
+    }
+
+    /** Older libraries used the raw server ID. Only their original account may reuse those rows. */
+    internal fun acceptsSong(id: String): Boolean =
+        NavidromeId.matchesOrigin(id, origin) && (NavidromeId.origin(id) != null || legacyOwner == null || legacyOwner == origin)
+
+    internal fun localSongId(raw: String): String? {
+        val old = NavidromeId.of(raw) ?: return null
+        return if (old in legacySongs && acceptsSong(old)) old else NavidromeId.of(raw, origin)
     }
 
     /** `<url>/rest/<method>` with the sign-in and [params]. */
@@ -141,7 +158,7 @@ object Subsonic {
         val url = account.endpoint("createPlaylist", mapOf("name" to name.trim())).newBuilder()
         for (id in songIds) {
             val songId = requireNotNull(NavidromeId.songId(id)) { "Not a Navidrome song: $id" }
-            require(NavidromeId.matchesOrigin(id, account.origin)) { "The mix contains a song from a different server account" }
+            require(account.acceptsSong(id)) { "The mix contains a song from a different server account" }
             url.addQueryParameter("songId", songId)
         }
         return url.build()
@@ -189,7 +206,7 @@ object Subsonic {
     }
 
     fun song(o: JsonObject, account: NavidromeAccount): VideoItem? {
-        val id = o.str("id")?.let { NavidromeId.of(it, account.origin) } ?: return null
+        val id = o.str("id")?.let(account::localSongId) ?: return null
         if (o.bool("isVideo") == true) return null
         return VideoItem(
             id = id,
@@ -253,7 +270,10 @@ private val Context.navidromeStore: DataStore<Preferences> by preferencesDataSto
 )
 
 /** Keeps the sign-in in its own file, which backups leave out (see `res/xml/backup_rules.xml`). */
-class NavidromeStore(context: Context) {
+class NavidromeStore(
+    context: Context,
+    private val legacySongIds: suspend () -> List<String> = { emptyList() },
+) {
     private val store = context.applicationContext.navidromeStore
     // Signed stream URLs are only valid within the sign-in that created them, even on the same host.
     private val revision = AtomicLong()
@@ -264,25 +284,45 @@ class NavidromeStore(context: Context) {
         val user = stringPreferencesKey("user")
         val salt = stringPreferencesKey("salt")
         val token = stringPreferencesKey("token")
+        val legacyOwner = stringPreferencesKey("legacy_song_owner")
+    }
+
+    private fun read(p: Preferences): NavidromeAccount? {
+        val url = p.safe(K.url)?.let(Subsonic::normalizeUrl) ?: return null
+        val user = p.safe(K.user) ?: return null
+        val token = p.safe(K.token) ?: return null
+        return NavidromeAccount(url, user, p.safe(K.salt).orEmpty(), token, p.safe(K.legacyOwner))
     }
 
     val account: Flow<NavidromeAccount?> = store.data
         .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { p ->
-            val url = p.safe(K.url) ?: return@map null
-            val user = p.safe(K.user) ?: return@map null
-            val token = p.safe(K.token) ?: return@map null
-            NavidromeAccount(url, user, p.safe(K.salt).orEmpty(), token)
-        }
+        .map(::read)
         .distinctUntilChanged()
 
     suspend fun current(): NavidromeAccount? = account.first()
 
+    /** Consult old IDs once per browse request, never on each song or stream resolution. */
+    internal suspend fun forBrowsing(): NavidromeAccount? {
+        val current = current() ?: return null
+        if (current.legacyOwner != null && current.legacyOwner != current.origin) return current
+        val old = legacySongIds()
+        return if (old.isEmpty()) current else current.copy(legacySongs = old.toHashSet())
+    }
+
     suspend fun save(account: NavidromeAccount?) {
+        val hasLegacySongs = try {
+            legacySongIds().isNotEmpty()
+        } catch (_: SQLException) {
+            // A database error must not prevent sign-out or discard a possible owner.
+            true
+        }
         store.edit { p ->
-            if (account == null) {
-                p.clear()
-            } else {
+            // Bind pre-upgrade rows before replacing the account. A legacy backup has no owner
+            // information, so it uses the first account connected with those rows present.
+            val owner = if (hasLegacySongs) p.safe(K.legacyOwner) ?: read(p)?.origin ?: account?.origin else null
+            p.clear()
+            if (owner != null) p[K.legacyOwner] = owner
+            if (account != null) {
                 p[K.url] = account.url
                 p[K.user] = account.user
                 p[K.salt] = account.salt
@@ -311,7 +351,7 @@ class NavidromeBackend internal constructor(
         val songId = requireNotNull(NavidromeId.songId(videoId)) { "Not a Navidrome song: $videoId" }
         val session = sessionId
         val account = currentAccount() ?: throw IOException("Not signed in to a Navidrome server")
-        if (!NavidromeId.matchesOrigin(videoId, account.origin)) throw IOException("This song belongs to a different server account")
+        if (!account.acceptsSong(videoId)) throw IOException("This song belongs to a different server account")
         val song = subsonic(account, "getSong", mapOf("id" to songId)).objAt("song")
             ?: throw SubsonicException(70, "The server doesn't have that song any more")
         if (session != sessionId) throw IOException("The server account changed during playback")
@@ -341,7 +381,7 @@ class NavidromeBackend internal constructor(
     suspend fun scrobble(videoId: String) {
         val songId = NavidromeId.songId(videoId) ?: return
         val account = currentAccount() ?: return
-        if (!NavidromeId.matchesOrigin(videoId, account.origin)) return
+        if (!account.acceptsSong(videoId)) return
         runCatching { subsonic(account, "scrobble", mapOf("id" to songId, "submission" to "true")) }
     }
 }
@@ -349,7 +389,7 @@ class NavidromeBackend internal constructor(
 class SubsonicNavidromeRepository(private val store: NavidromeStore) : NavidromeRepository {
     override val server: Flow<NavidromeServer?> = store.account.map { it?.server }.distinctUntilChanged()
 
-    private suspend fun account() = store.current() ?: throw IOException("Not signed in to a Navidrome server")
+    private suspend fun account() = store.forBrowsing() ?: throw IOException("Not signed in to a Navidrome server")
 
     override suspend fun connect(url: String, user: String, password: String): NavidromeServer {
         val base = Subsonic.normalizeUrl(url) ?: throw IOException("That isn't a server address")

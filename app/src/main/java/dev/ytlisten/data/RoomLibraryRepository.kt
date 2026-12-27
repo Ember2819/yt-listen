@@ -116,7 +116,12 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                     channelName = v.channelName,
                     channelId = v.channelId,
                     durationSec = v.durationSec,
-                    thumbnailUrl = v.thumbnailUrl ?: if (YouTubeLinks.isVideoId(v.id)) YouTubeLinks.videoThumbnail(v.id) else null,
+                    // A server cover URL carries the sign-in. The worker obtains fresh artwork during resolution.
+                    thumbnailUrl = when {
+                        NavidromeId.isSong(v.id) -> null
+                        YouTubeLinks.isVideoId(v.id) -> v.thumbnailUrl ?: YouTubeLinks.videoThumbnail(v.id)
+                        else -> v.thumbnailUrl
+                    },
                     localThumbPath = null,
                     addedAt = now - i, // keep the given order stable for "recently added"
                     downloadState = if (download) DownloadState.QUEUED.name else DownloadState.STREAMING.name,

@@ -58,7 +58,7 @@ class NavidromeTest {
     fun accountOriginUsesTheFullNormalizedAddressAndExactUsername() {
         val account = NavidromeAccount("https://music.example.com/navidrome", "Ann", "saltA", "tokenA")
         val relogin = account.copy(url = "https://MUSIC.example.com:443/navidrome/app/#/album/1", salt = "saltB", token = "tokenB")
-        assertEquals("fc0615315492fba932f8d30d9f607fcff9", account.origin)
+        assertEquals("fc0615315492fba932f8d30d9f607fcf", account.origin)
         assertEquals(account.origin, relogin.origin)
         assertEquals(account.origin, NavidromeAccount.withPassword(account.url, account.user, "new-password").origin)
         assertNotEquals(account.origin, account.copy(user = "ann").origin)
@@ -71,6 +71,20 @@ class NavidromeTest {
         val literalPath = account.copy(url = "https://music.example.com/music/library")
         assertNotEquals(encodedPath.origin, literalPath.origin)
         assertNotEquals(literalPath.origin, account.copy(url = "https://music.example.com/music//library").origin)
+    }
+
+    @Test
+    fun onlyTheOriginalAccountMayUseAnUnscopedSavedSong() {
+        val first = NavidromeAccount("https://music.example.com", "ann", "a", "one")
+        val owner = first.copy(legacyOwner = first.origin, legacySongs = setOf("nd.s1"))
+        val other = owner.copy(user = "bob")
+        assertEquals("nd.s1", owner.localSongId("s1"))
+        assertTrue(owner.acceptsSong("nd.s1"))
+        assertFalse(other.acceptsSong("nd.s1"))
+        assertEquals(NavidromeId.of("s1", other.origin), other.localSongId("s1"))
+        assertEquals(NavidromeId.of("s2", owner.origin), owner.localSongId("s2"))
+        assertTrue(owner.copy(token = "refreshed").acceptsSong("nd.s1"))
+        assertNull(other.localSongId("../file"))
     }
 
     @Test

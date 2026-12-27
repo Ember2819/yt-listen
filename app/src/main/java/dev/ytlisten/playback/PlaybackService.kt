@@ -38,6 +38,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.ytlisten.ListenActivity
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.PlaybackSnapshot
@@ -56,6 +57,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
@@ -195,6 +197,18 @@ class PlaybackService : MediaLibraryService() {
     // ---- settings: skip silence, volume normalisation, looping and haptic bass ----
 
     private fun observeSettings() {
+        scope.launch {
+            engine.navidromeStore.account.drop(1).collect { account ->
+                val id = exo.currentMediaItem?.mediaId ?: return@collect
+                if (NavidromeId.isSong(id) && account?.acceptsSong(id) != true && trackResolver.isLocal(id) != true) {
+                    // A buffered response can outlive sign-out. Close the remote source but keep the
+                    // queue and position, so the listener can reconnect and resume.
+                    exo.pause()
+                    exo.stop()
+                    trackResolver.invalidate(id, rejected = false)
+                }
+            }
+        }
         scope.launch {
             engine.settings.settings.map { it.skipSilence to it.normalizeVolume }.distinctUntilChanged().collect { (skip, norm) ->
                 exo.skipSilenceEnabled = skip

@@ -51,7 +51,7 @@ class FreeLyricsRepository internal constructor(
     override suspend fun lookup(track: Track): Lyrics? = withContext(Dispatchers.Default) {
         val songId = NavidromeId.songId(track.id)
         val server = if (songId != null) account() ?: throw IOException("Not signed in to a Navidrome server") else null
-        if (server != null && !NavidromeId.matchesOrigin(track.id, server.origin)) {
+        if (server != null && !server.acceptsSong(track.id)) {
             throw IOException("This song belongs to a different server account")
         }
         // The server's address is part of the key, so another server's lyrics are never shown for a song.

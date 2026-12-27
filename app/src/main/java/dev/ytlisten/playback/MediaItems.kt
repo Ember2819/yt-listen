@@ -35,7 +35,7 @@ object MediaItems {
         .setMediaId(t.id)
         .setUri(trackUri(t.id))
         .setMediaMetadata(
-            metadataBuilder(t.title, t.channelName, t.durationSec, t.thumbnailUrl?.let(Uri::parse))
+            metadataBuilder(t.title, t.channelName, t.durationSec, t.thumbnailUrl?.takeUnless { NavidromeId.isSong(t.id) }?.let(Uri::parse))
                 .setExtras(Bundle().apply { putBoolean(EXTRA_DOWNLOADED, t.downloadState == DownloadState.DONE) })
                 .build(),
         )
@@ -46,6 +46,7 @@ object MediaItems {
         val downloaded = e.downloadedAudioPath() != null
         val artwork = when {
             storage.squareThumbFile(e.id).exists() -> ArtworkProvider.uriFor(context, e.id)
+            NavidromeId.isSong(e.id) -> null
             else -> e.thumbnailUrl?.let(Uri::parse)
         }
         return MediaItem.Builder()

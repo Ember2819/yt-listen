@@ -17,6 +17,7 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.Track
 import kotlinx.coroutines.flow.Flow
 
@@ -50,7 +51,7 @@ data class TrackEntity(
         channelName = channelName,
         channelId = channelId,
         durationSec = durationSec,
-        thumbnailUrl = localThumbPath?.let { "file://$it" } ?: thumbnailUrl,
+        thumbnailUrl = localThumbPath?.let { "file://$it" } ?: thumbnailUrl?.takeUnless { NavidromeId.isSong(id) },
         addedAt = addedAt,
         downloadState = runCatching { DownloadState.valueOf(downloadState) }.getOrDefault(DownloadState.QUEUED),
         progress = progress,
@@ -148,6 +149,13 @@ data class SearchableTrack(val id: String, val title: String, val channelName: S
 
 @Dao
 interface TrackDao {
+    @Query("SELECT id FROM tracks WHERE id GLOB 'nd.*' AND instr(id, '~') = 0")
+    suspend fun legacyServerSongIds(): List<String>
+
+    /** Older builds kept a signed remote cover URL. Local cached artwork is still usable. */
+    @Query("UPDATE tracks SET thumbnailUrl = NULL WHERE id GLOB 'nd.*' AND thumbnailUrl IS NOT NULL")
+    suspend fun removeSignedArtwork()
+
     @Query("SELECT id, title, channelName FROM tracks ORDER BY lastPlayedAt DESC, addedAt DESC")
     suspend fun searchable(): List<SearchableTrack>
 
