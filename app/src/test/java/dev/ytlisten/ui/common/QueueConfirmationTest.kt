@@ -294,6 +294,47 @@ class QueueConfirmationTest {
         assertEquals(tracks[1], player.state.value.current)
     }
 
+    @Test fun continuingOfflineSeeksOnlyAfterTheRequestedFileIsAvailable() = runTest {
+        val player = FakePlayerController(tracks.take(1), simulate = false)
+        val audio = files.newFile("resume")
+        val selected = tracks[1].downloadedAt(audio).copy(lastPositionMs = 43_000)
+        val library = object : LibraryRepository by base.library {
+            override fun hasOfflineAudio(track: Track) = track.hasLocalAudioFile()
+        }
+        startApp(player, library, hasNetwork = { false }, offlineDispatcher = StandardTestDispatcher(testScheduler))
+        val original = player.state.value
+
+        app.resume(selected)
+        runCurrent()
+        assertEquals(original, player.state.value)
+        assertEquals("Connect to the internet to stream these tracks.", app.toasts.current?.message?.text)
+
+        audio.writeBytes(byteArrayOf(1))
+        app.resume(selected)
+        runCurrent()
+        assertEquals(selected, player.state.value.current)
+        assertEquals(43_000L, player.state.value.positionMs)
+    }
+
+    @Test fun offlineSearchResultsUseTheSavedCopyAndNeverReplacePlaybackWithAMissingStream() = runTest {
+        val player = FakePlayerController(tracks.take(1), simulate = false)
+        val saved = tracks[1].downloadedAt(files.newFile("saved").apply { writeBytes(byteArrayOf(1)) })
+        val library = object : LibraryRepository by base.library {
+            override fun track(id: String) = flow { emit(saved.takeIf { it.id == id }) }
+            override fun hasOfflineAudio(track: Track) = track.hasLocalAudioFile()
+        }
+        startApp(player, library, hasNetwork = { false }, offlineDispatcher = StandardTestDispatcher(testScheduler))
+        app.playNow(saved.asVideo())
+        runCurrent()
+        val playing = player.state.value
+        assertEquals(saved, playing.current)
+
+        app.playNow(tracks[2].asVideo())
+        runCurrent()
+        assertEquals(playing, player.state.value)
+        assertEquals("Connect to the internet to stream these tracks.", app.toasts.current?.message?.text)
+    }
+
     @Test fun additionsResolveInParallelAndCommitAfterPendingOfflineShuffleInTapOrder() = runTest {
         val offline = TestCoroutineScheduler()
         val player = FakePlayerController(emptyList(), simulate = false)

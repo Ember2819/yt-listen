@@ -175,7 +175,7 @@ class AppViewModel internal constructor(
                 pending.remove(id)
                 attempt { library.removeTrack(id) }
                     .onSuccess {
-                        pendingOfflinePlaybackRemovals?.add(id)
+                        pendingPlaybackRemovals?.add(id)
                         pendingQueueAdditions.forEach { it.removedIds += id }
                     }
                     .onFailure { message("Couldn't remove a track") }
@@ -255,7 +255,7 @@ class AppViewModel internal constructor(
     // region Playback ------------------------------------------------------------------------
 
     private var pendingPlayback: Job? = null
-    private var pendingOfflinePlaybackRemovals: MutableSet<String>? = null
+    private var pendingPlaybackRemovals: MutableSet<String>? = null
     private var playbackGeneration = 0L
     private var queueAdditionJobs: Job? = null
     private val pendingQueueAdditions = ArrayDeque<QueueAddition>()
@@ -271,18 +271,25 @@ class AppViewModel internal constructor(
         val oldPlayback = pendingPlayback
         val oldAdditions = queueAdditionJobs
         pendingPlayback = null
-        pendingOfflinePlaybackRemovals = null
+        pendingPlaybackRemovals = null
         queueAdditionJobs = null
         pendingQueueAdditions.clear()
         oldPlayback?.cancel()
         oldAdditions?.cancel()
     }
 
-    private fun launchPlayback(failure: String, block: suspend CoroutineScope.() -> Unit): Job {
+    private fun launchPlayback(failure: String, block: suspend CoroutineScope.(Set<String>) -> Unit): Job {
+        // An item can leave hiddenIds while its file or library lookup is still pending.
+        val removedIds = mutableSetOf<String>()
+        pendingPlaybackRemovals = removedIds
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            attempt { block() }.onFailure {
-                ensureActive()
-                message(failure)
+            try {
+                attempt { block(removedIds) }.onFailure {
+                    ensureActive()
+                    message(failure)
+                }
+            } finally {
+                if (pendingPlaybackRemovals === removedIds) pendingPlaybackRemovals = null
             }
         }
         pendingPlayback = job
@@ -305,28 +312,21 @@ class AppViewModel internal constructor(
     /** Every track can stream, including one whose download is paused or still in progress. */
     fun playAll(tracks: List<Track>, shuffle: Boolean = false) = playAvailable(tracks, null, shuffle)
 
-    internal fun playAvailable(tracks: List<Track>, selectedId: String?, shuffle: Boolean) {
+    internal fun playAvailable(tracks: List<Track>, selectedId: String?, shuffle: Boolean, resumeAtMs: Long = 0) {
         val visible = visibleTracks(tracks)
         if (visible.isEmpty() || (selectedId != null && visible.none { it.id == selectedId })) return
 
         supersedePlayback()
         if (deps.hasNetwork()) {
-            startAvailablePlayback(visible, selectedId, shuffle)
+            startAvailablePlayback(visible, selectedId, shuffle, resumeAtMs)
             return
         }
 
-        // A checked track can be deleted and leave hiddenIds before this result reaches Main.
-        val removedIds = mutableSetOf<String>()
-        pendingOfflinePlaybackRemovals = removedIds
-        launchPlayback("Couldn't check downloaded tracks") {
-            try {
-                val available = offlineTracks(visible)
-                ensureActive()
-                if (selectedId == null || (selectedId !in hiddenIds.value && selectedId !in removedIds)) {
-                    startAvailablePlayback(visibleTracks(available, removedIds), selectedId, shuffle)
-                }
-            } finally {
-                if (pendingOfflinePlaybackRemovals === removedIds) pendingOfflinePlaybackRemovals = null
+        launchPlayback("Couldn't check downloaded tracks") { removedIds ->
+            val available = offlineTracks(visible)
+            ensureActive()
+            if (selectedId == null || (selectedId !in hiddenIds.value && selectedId !in removedIds)) {
+                startAvailablePlayback(visibleTracks(available, removedIds), selectedId, shuffle, resumeAtMs)
             }
         }
     }
@@ -345,16 +345,18 @@ class AppViewModel internal constructor(
         return tracks.filterNot { it.id in hidden || it.id in removedIds }
     }
 
-    private fun startAvailablePlayback(tracks: List<Track>, selectedId: String?, shuffle: Boolean) {
+    private fun startAvailablePlayback(tracks: List<Track>, selectedId: String?, shuffle: Boolean, resumeAtMs: Long = 0) {
         val index = if (selectedId == null) 0 else tracks.indexOfFirst { it.id == selectedId }
         if (tracks.isEmpty() || index < 0) message(OFFLINE_PLAYBACK_MESSAGE)
-        else startPlayback(tracks, index, shuffle)
+        else {
+            startPlayback(tracks, index, shuffle)
+            if (resumeAtMs > 0) player.seekTo(resumeAtMs)
+        }
     }
 
     /** Plays a track and returns to where the listener left off. */
     fun resume(track: Track) {
-        play(listOf(track))
-        if (track.lastPositionMs > 0) player.seekTo(track.lastPositionMs)
+        playAvailable(listOf(track), track.id, shuffle = false, resumeAtMs = track.lastPositionMs)
     }
 
     private suspend fun trackFor(video: VideoItem): Track =
@@ -362,10 +364,13 @@ class AppViewModel internal constructor(
 
     fun playNow(video: VideoItem): Job {
         supersedePlayback()
-        return launchPlayback("Couldn't play that video") {
-            val track = trackFor(video)
+        return launchPlayback("Couldn't play that video") { removedIds ->
+            val tracks = listOf(trackFor(video))
+            val playable = if (deps.hasNetwork()) tracks else offlineTracks(tracks)
             ensureActive()
-            startPlayback(listOf(track))
+            if (video.id !in hiddenIds.value && video.id !in removedIds) {
+                startAvailablePlayback(playable, video.id, shuffle = false)
+            }
         }
     }
 
