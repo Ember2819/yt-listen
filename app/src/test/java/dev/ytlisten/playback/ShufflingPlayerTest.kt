@@ -50,4 +50,28 @@ class ShufflingPlayerTest {
         player.shuffleModeEnabled = false
         assertEquals(ordered, ids())
     }
+
+    @Test fun unshuffleAfterRestartRestoresTheOriginalOrderAndKeepsEdits() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(queue())
+        player.shuffleModeEnabled = true
+        val original = player.originalOrder
+        val removed = items.removeAt(4).mediaId
+        items.add(2, MediaItem.Builder().setMediaId("added").build())
+        val shuffled = ids()
+        val restored = ShufflingPlayer(exo)
+        restored.restoreShuffleFlag(true, original)
+        assertEquals(shuffled, ids())
+        restored.shuffleModeEnabled = false
+        assertEquals(ordered - removed + "added", ids())
+        assertEquals(null, restored.originalOrder)
+    }
+
+    @Test fun oldSnapshotsWithoutOriginalOrderKeepTheirQueue() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(queue())
+        player.restoreShuffleFlag(true)
+        player.shuffleModeEnabled = false
+        assertEquals(ordered, ids())
+    }
 }

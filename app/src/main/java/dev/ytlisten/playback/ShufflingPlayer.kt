@@ -15,7 +15,8 @@ import androidx.media3.exoplayer.source.ShuffleOrder
 @UnstableApi
 class ShufflingPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     /** Media ids in pre-shuffle order, or null if the current order is the original. */
-    private var originalOrder: List<String>? = null
+    internal var originalOrder: List<String>? = null
+        private set
 
     init {
         exo.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
@@ -29,8 +30,8 @@ class ShufflingPlayer(private val exo: ExoPlayer) : ForwardingPlayer(exo) {
     }
 
     /** Restores the shuffle flag without reordering (used when restoring an already-shuffled persisted queue). */
-    fun restoreShuffleFlag(enabled: Boolean) {
-        originalOrder = null
+    fun restoreShuffleFlag(enabled: Boolean, order: List<String>? = null) {
+        originalOrder = order.takeIf { enabled }
         exo.shuffleModeEnabled = enabled
     }
 

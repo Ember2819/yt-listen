@@ -86,6 +86,8 @@ class PlaybackService : MediaLibraryService() {
     private var errorRetries = 0
     private var consecutiveSkips = 0
     private var restoring: Job? = null
+    private var pendingSave: Job? = null
+    private var lastSave: Job? = null
     private var currentFavorite = false
     private var favoriteJob: Job? = null
     /** The volume to return to while the sleep timer is fading out. */
@@ -221,8 +223,7 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- state persistence ----
 
-    private fun snapshot(): PlaybackSnapshot? {
-        if (exo.mediaItemCount == 0) return null
+    private fun snapshot(): PlaybackSnapshot {
         return PlaybackSnapshot(
             queueIds = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId },
             index = exo.currentMediaItemIndex,
@@ -230,18 +231,23 @@ class PlaybackService : MediaLibraryService() {
             shuffle = exo.shuffleModeEnabled,
             repeat = when (exo.repeatMode) { Player.REPEAT_MODE_ALL -> RepeatMode.ALL; Player.REPEAT_MODE_ONE -> RepeatMode.ONE; else -> RepeatMode.OFF },
             speed = exo.playbackParameters.speed,
+            originalOrder = player.originalOrder?.takeIf { exo.mediaItemCount > 0 },
         )
     }
 
     /** Persists queue/position and the current track's resume position. Uses the app scope so it outlives the service. */
-    private fun saveState() {
+    private fun saveState(allowEmpty: Boolean = false) {
         if (!::exo.isInitialized || restoring?.isActive == true) return
-        val snap = snapshot() ?: return
+        if (!allowEmpty && exo.mediaItemCount == 0) return
+        val snap = snapshot()
         val id = exo.currentMediaItem?.mediaId
         val pos = exo.currentPosition
         val dur = exo.duration
         val settled = resumeLookup?.isActive != true
-        engine.scope.launch {
+        // An earlier save must never finish after a newer seek or a cleared queue.
+        val previous = lastSave
+        lastSave = engine.scope.launch {
+            previous?.join()
             engine.playbackState.save(snap)
             if (settled && id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
                 engine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
@@ -270,7 +276,7 @@ class PlaybackService : MediaLibraryService() {
                 if (items.isEmpty() || exo.mediaItemCount > 0) return@launch
                 val start = snap.startIn(items)
                 exo.setMediaItems(items, start.index, start.positionMs)
-                player.restoreShuffleFlag(snap.shuffle)
+                player.restoreShuffleFlag(snap.shuffle, snap.originalOrder)
                 exo.repeatMode = snap.repeat.toPlayer()
                 exo.setPlaybackSpeed(snap.speed.coerceIn(0.25f, 3f))
                 // Not prepared: avoids network use and a notification until the user presses play
@@ -326,6 +332,22 @@ class PlaybackService : MediaLibraryService() {
     // ---- player events ----
 
     private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            // The periodic save only runs while playing. Persist edits made while paused too.
+            if (events.containsAny(
+                    Player.EVENT_TIMELINE_CHANGED, Player.EVENT_POSITION_DISCONTINUITY,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED,
+                    Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+                )
+            ) {
+                pendingSave?.cancel()
+                pendingSave = scope.launch {
+                    delay(250) // coalesce the moves in a shuffle or a series of seeks
+                    saveState()
+                }
+            }
+        }
+
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
             spectrum.speed = playbackParameters.speed
             haptics.speed = playbackParameters.speed
@@ -337,12 +359,18 @@ class PlaybackService : MediaLibraryService() {
             // Credit the time so far to the track that just ended, then start timing the new one.
             stopListening()
             if (exo.isPlaying) startListening()
-            val id = mediaItem?.mediaId ?: return
+            resumeLookup?.cancel()
+            if (mediaItem == null) {
+                favoriteJob?.cancel()
+                trackResolver.retainOnly(emptySet())
+                saveState(allowEmpty = true)
+                return
+            }
+            val id = mediaItem.mediaId
             trackResolver.retainOnly(setOf(id))
             updateWakeMode(mediaItem)
             if (exo.isPlaying) countPlay()
             // Resume long tracks where the user left off (playlist changes are handled in onSetMediaItems).
-            resumeLookup?.cancel()
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
                 resumeLookup = scope.launch {
                     val e = engine.library.getEntity(id) ?: return@launch
