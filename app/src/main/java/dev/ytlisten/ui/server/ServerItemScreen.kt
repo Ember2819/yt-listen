@@ -75,7 +75,7 @@ fun ServerItemScreen(item: ServerItem) {
     val playing by remember(player) { playbackMarker(player.state) }.collectAsStateWithLifecycle(PlaybackMarker())
     val listState = rememberLazyListState()
     val bottom = LocalBottomInset.current
-    var menu by remember { mutableStateOf<VideoItem?>(null) }
+    var menu by remember(model.accountUnavailable) { mutableStateOf<VideoItem?>(null) }
     val mix = model.mix
     val state = model.state
     val readySongs = (state as? Load.Ready)?.value?.songs.orEmpty()
@@ -90,13 +90,19 @@ fun ServerItemScreen(item: ServerItem) {
         ScreenHeader(if (mix != null) "Made for you" else "", onBack = nav::back) {
             if (mix != null) {
                 CircleIconButton(Icons.Rounded.Refresh, "Generate another mix", model::load,
-                    enabled = !model.saving && state !is Load.Loading)
+                    enabled = !model.accountUnavailable && !model.saving && state !is Load.Loading)
             }
         }
         LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(listState), listState, PaddingValues(bottom = bottom + 8.dp)) {
             when (state) {
                 Load.Loading -> item { SkeletonRows(SkeletonKind.Track, 8) }
-                is Load.Failed -> item { ErrorState(state.message, model::load, title = "Couldn't reach the server") }
+                is Load.Failed -> item {
+                    if (model.accountUnavailable) {
+                        ErrorState(state.message, onRetry = null, title = "Server account unavailable")
+                    } else {
+                        ErrorState(state.message, model::load, title = "Couldn't reach the server")
+                    }
+                }
                 is Load.Ready -> {
                     val collection = state.value
                     val songs = collection.songs
