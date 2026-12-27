@@ -29,7 +29,7 @@ private const val MAX_THUMBNAIL_EDGE = 1_600
 
 /**
  * Caches a video's thumbnail locally so the library and the media notification work offline.
- * Writes `<id>.jpg` (with detected letterbox bars removed) and `<id>_sq.jpg` (centre square).
+ * Writes the primary image (with detected letterbox bars removed) and the centre square to their storage paths.
  */
 object Thumbnails {
     private const val TAG = "Thumbnails"

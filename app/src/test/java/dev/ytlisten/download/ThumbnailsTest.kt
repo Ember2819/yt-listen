@@ -1,5 +1,6 @@
 package dev.ytlisten.download
 
+import dev.ytlisten.data.Storage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,9 +28,10 @@ import java.util.concurrent.CountDownLatch
 class ThumbnailsTest {
     @get:Rule val files = TemporaryFolder()
 
-    private val wide get() = File(files.root, "nd.song.jpg")
-    private val square get() = File(files.root, "nd.song_sq.jpg")
-    private val source get() = File(files.root, "nd.song.jpg.source.tmp")
+    private val storage by lazy { Storage(files.root).also { it.thumbDir.mkdirs() } }
+    private val wide get() = storage.thumbFile("nd.song")
+    private val square get() = storage.squareThumbFile("nd.song")
+    private val source get() = File(storage.thumbDir, "nd.song.jpg.source.tmp")
 
     @Test fun currentSessionReusesACachedCoverPair() = runTest {
         wide.writeText("cached wide")
@@ -167,7 +169,7 @@ class ThumbnailsTest {
     }
 
     private suspend fun cacheCover(url: String?, session: ServerDownloadSession?) =
-        Thumbnails.cache(wide, square, "nd.song", url, session)
+        Thumbnails.cache(storage, "nd.song", url, session)
 
     private fun LocalDownloadServer.stallCover(release: CountDownLatch): String {
         val path = "/cover?u=test-user&t=test-token"

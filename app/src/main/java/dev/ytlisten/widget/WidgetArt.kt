@@ -35,14 +35,13 @@ internal object WidgetArtLoader {
     private const val RADIUS_FRACTION = 0.16f
     private const val TAG = "ListenWidget"
 
-    /** Loads [track]'s artwork: the offline square thumbnail when there is one, else the player's artwork. */
+    /** Loads [track]'s offline artwork when there is some, else the player's artwork. */
     suspend fun load(context: Context, track: WidgetTrack): WidgetArtwork? = withContext(Dispatchers.IO) {
         try {
-            val square = Engine.get(context).storage.squareThumbFile(track.mediaId)
             // Older widget and library records may contain a signed server URL. Use only
-            // the cached square for those songs, even before startup maintenance finishes.
-            val data: Any = if (square.isFile) square
-            else track.storedArtworkUri?.takeIf { it.isNotBlank() } ?: return@withContext null
+            // cached artwork for those songs, even before startup maintenance finishes.
+            val data: Any = Engine.get(context).storage.cachedArtworkFile(track.mediaId)
+                ?: track.storedArtworkUri?.takeIf { it.isNotBlank() } ?: return@withContext null
             val request = ImageRequest.Builder(context)
                 .data(data)
                 .size(SIZE)

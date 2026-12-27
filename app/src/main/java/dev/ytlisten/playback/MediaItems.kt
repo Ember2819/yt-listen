@@ -45,7 +45,7 @@ object MediaItems {
     fun fromEntity(context: Context, storage: Storage, e: TrackEntity): MediaItem {
         val downloaded = e.downloadedAudioPath() != null
         val artwork = when {
-            storage.squareThumbFile(e.id).exists() -> ArtworkProvider.uriFor(context, e.id)
+            storage.cachedArtworkFile(e.id) != null -> ArtworkProvider.uriFor(context, e.id)
             NavidromeId.isSong(e.id) -> null
             else -> e.thumbnailUrl?.let(Uri::parse)
         }
@@ -82,7 +82,7 @@ object MediaItems {
 }
 
 /**
- * Read-only provider serving cached square artwork (`content://<pkg>.artwork/<videoId>`), so out-of-process
+ * Read-only provider serving cached artwork (`content://<pkg>.artwork/<videoId>`), so out-of-process
  * media surfaces (Android Auto, Wear, SystemUI) can load artwork offline. Only exposes YouTube, SoundCloud and Navidrome artwork.
  */
 class ArtworkProvider : ContentProvider() {
@@ -92,8 +92,7 @@ class ArtworkProvider : ContentProvider() {
         if (mode != "r") throw SecurityException("Read-only")
         val id = uri.lastPathSegment?.takeIf { YouTubeLinks.isVideoId(it) || SoundCloudId.isTrack(it) || NavidromeId.isSong(it) } ?: throw FileNotFoundException(uri.toString())
         val ctx = context ?: throw FileNotFoundException(uri.toString())
-        val file = Storage(ctx).squareThumbFile(id)
-        if (!file.exists()) throw FileNotFoundException(uri.toString())
+        val file = Storage(ctx).cachedArtworkFile(id) ?: throw FileNotFoundException(uri.toString())
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
