@@ -28,13 +28,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -137,6 +134,9 @@ object Subsonic {
     const val API_VERSION = "1.16.1"
     const val CLIENT = "Listen"
 
+    /** The old sign-in store decoded path spaces, including a final %20 that input trimming would lose. */
+    internal fun savedUrl(value: String): String? = normalizeUrl(value.replace(" ", "%20"))
+
     /**
      * Turns what a listener types into the server's base address: adds a scheme (http for local addresses, https
      * otherwise), and drops a trailing slash, `/rest` or the web player's `/app/#/…`, which people tend to paste.
@@ -144,8 +144,6 @@ object Subsonic {
      */
     fun normalizeUrl(input: String): String? {
         var s = input.trim().substringBefore('#').trimEnd('/')
-        // The old sign-in store decoded %20 in path segments. OkHttp restores the encoding and
-        // still rejects spaces in the host.
         if (s.isEmpty()) return null
         if (!s.contains("://")) s = (if (isLocal(s.substringBefore('/').substringBefore(':'))) "http://" else "https://") + s
         val url = s.toHttpUrlOrNull() ?: return null
@@ -300,9 +298,9 @@ class NavidromeStore(
 ) {
     private val store = context.applicationContext.navidromeStore
     // Signed stream URLs are only valid within the sign-in that created them, even on the same host.
-    private val revision = MutableStateFlow(0L)
-    internal val sessionId: Long get() = revision.value
-    internal val sessionIds = revision.asStateFlow()
+    internal val sessions = ServerSessions()
+    internal val sessionIds = sessions.ids
+    internal val sessionId: Long get() = sessionIds.value
 
     private object K {
         val url = stringPreferencesKey("url")
@@ -312,7 +310,7 @@ class NavidromeStore(
     }
 
     private fun read(p: Preferences): NavidromeAccount? {
-        val url = p.safe(K.url)?.let(Subsonic::normalizeUrl) ?: return null
+        val url = p.safe(K.url)?.let(Subsonic::savedUrl) ?: return null
         val user = p.safe(K.user) ?: return null
         val token = p.safe(K.token) ?: return null
         return NavidromeAccount(url, user, p.safe(K.salt).orEmpty(), token)
@@ -323,7 +321,7 @@ class NavidromeStore(
         .map(::read)
         .distinctUntilChanged()
 
-    suspend fun current(): NavidromeAccount? = account.first()
+    suspend fun current(): NavidromeAccount? = sessions.read { account.first() }
 
     /** Only unscoped IDs require a database read. Never assume all older songs share one account. */
     internal suspend fun forSong(id: String): NavidromeAccount? {
@@ -340,7 +338,7 @@ class NavidromeStore(
         return if (old.isEmpty()) current else current.copy(legacyOwner = current.origin, legacySongs = old.toHashSet())
     }
 
-    suspend fun save(account: NavidromeAccount?) {
+    suspend fun save(account: NavidromeAccount?) = sessions.change {
         store.edit { p ->
             p.clear()
             if (account != null) {
@@ -350,7 +348,6 @@ class NavidromeStore(
                 p[K.token] = account.token
             }
         }
-        revision.update { it + 1 }
     }
 }
 

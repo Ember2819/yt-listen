@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
+import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
@@ -49,6 +50,7 @@ import dev.ytlisten.extract.ErrorText
 import dev.ytlisten.extract.Http
 import dev.ytlisten.widget.PlaybackWidgetBridge
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +62,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -78,6 +81,8 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var trackResolver: TrackResolver
     private var session: MediaLibrarySession? = null
     private val scope: CoroutineScope = MainScope()
+    private var stopObservingServer: (() -> Unit)? = null
+    private val playerReleased = CompletableDeferred<Unit>()
 
     private var loudness: LoudnessEnhancer? = null
     private var normalize = false
@@ -181,6 +186,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        stopObservingServer?.invoke()
         saveState()
         widgets?.release()
         widgets = null
@@ -194,6 +200,7 @@ class PlaybackService : MediaLibraryService() {
         stopListening()
         exo.removeListener(listener)
         exo.release()
+        playerReleased.complete(Unit)
         haptics.release()
         super.onDestroy()
     }
@@ -207,27 +214,40 @@ class PlaybackService : MediaLibraryService() {
         trackResolver.invalidate(id, rejected = false)
     }
 
-    private fun discardStaleServerBuffers() {
+    private fun discardStaleServerBuffers(): Boolean {
         val current = exo.currentMediaItem
         if (current != null && trackResolver.hasStaleServerBuffer(current.serverSourceKey)) {
             closeRemoteSource(current.mediaId)
-            return
+            return true
         }
         val currentIndex = exo.currentMediaItemIndex
+        var replaced = false
         for (index in 0 until exo.mediaItemCount) {
             if (index == currentIndex) continue
             val item = exo.getMediaItemAt(index)
             if (trackResolver.hasStaleServerBuffer(item.serverSourceKey)) {
                 // Recreate this occurrence's source in place, keeping the playing source and its position.
                 exo.replaceMediaItem(index, item.withFreshServerSource())
+                replaced = true
+            }
+        }
+        return replaced
+    }
+
+    /** Flush buffered audio on Media3's playback thread before the new account becomes visible. */
+    private suspend fun beforeServerChange() = withContext(Dispatchers.Main.immediate) {
+        if (!scope.isActive || !discardStaleServerBuffers()) return@withContext
+        val flushed = CompletableDeferred<Unit>()
+        if (Handler(exo.playbackLooper).post { flushed.complete(Unit) }) {
+            select<Unit> {
+                flushed.onAwait { }
+                playerReleased.onAwait { }
             }
         }
     }
 
     private fun observeSettings() {
-        scope.launch {
-            engine.navidromeStore.sessionIds.collect { discardStaleServerBuffers() }
-        }
+        stopObservingServer = engine.navidromeStore.sessions.beforeChange(::beforeServerChange)
         scope.launch {
             engine.settings.settings.map { it.skipSilence to it.normalizeVolume }.distinctUntilChanged().collect { (skip, norm) ->
                 exo.skipSilenceEnabled = skip
