@@ -1,10 +1,18 @@
 package dev.ytlisten.data
 
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.single
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RoomTrackSelectionTest {
@@ -18,23 +26,79 @@ class RoomTrackSelectionTest {
             flowOf(listOf(row))
         }
 
-        assertEquals(emptyList<TrackEntity>(), dao.observeTrackSelection(emptySet()).single())
-        assertEquals(listOf(row), dao.observeTrackSelection(requested).single())
+        fun observe(ids: Set<String>) = dao.observeTrackSelection(
+            ids,
+            observeInvalidations = { error("Unexpected invalidation listener") },
+            readInTransaction = { error("Unexpected transaction") },
+        )
+
+        assertEquals(emptyList<TrackEntity>(), observe(emptySet()).single())
+        assertEquals(listOf(row), observe(requested).single())
         assertEquals(listOf("observeByIds"), queries)
     }
 
-    @Test fun moreThan999IdsUseOneFullQueryAndKeepMatchesAcrossTheWholeSelection() = runTest {
-        val requested = List(1_000) { "queued-$it" }.toSet()
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun largeSelectionReadsBoundedBatchesInOneTransactionPerInvalidation() = runTest {
+        val requested = List(1_000) { "queued-$it" }
+        val missing = requested[500]
         val first = track(requested.first())
         val last = track(requested.last())
-        val queries = mutableListOf<String>()
-        val dao = trackDao { name, _ ->
-            queries += name
-            flowOf(listOf(last, track("outside"), first))
+        val outside = track("outside")
+        val rows = mutableMapOf(first.id to first, last.id to last, outside.id to outside)
+        val queries = mutableListOf<List<*>>()
+        var inTransaction = false
+        var transactions = 0
+        val dao = trackDao { name, args ->
+            assertEquals("getAll", name)
+            assertTrue(inTransaction)
+            val batch = args?.first() as List<*>
+            queries += batch
+            batch.mapNotNull { rows[it as String] }
         }
 
-        assertEquals(listOf(last, first), dao.observeTrackSelection(requested).single())
-        assertEquals(listOf("observeUnordered"), queries)
+        val invalidations = MutableSharedFlow<Set<String>>(replay = 1)
+        val tracksChanged = setOf("tracks")
+        assertTrue(invalidations.tryEmit(tracksChanged))
+        val observed = dao.observeTrackSelection(
+            requested.toSet(),
+            observeInvalidations = { invalidations },
+            readInTransaction = { read ->
+                assertFalse(inTransaction)
+                inTransaction = true
+                transactions++
+                try {
+                    read()
+                } finally {
+                    inTransaction = false
+                }
+            },
+        )
+        val snapshots = mutableListOf<List<TrackEntity>>()
+        val listener = backgroundScope.launch { observed.toList(snapshots) }
+        runCurrent()
+
+        val batches = listOf(requested.take(999), requested.drop(999))
+        assertEquals(1, invalidations.subscriptionCount.value)
+        assertEquals(1, transactions)
+        assertEquals(batches, queries)
+        assertEquals(listOf(first, last), snapshots.single())
+
+        val added = track(missing)
+        val updated = last.copy(progress = 0.5f, downloadState = "DOWNLOADING")
+        rows[missing] = added
+        rows[last.id] = updated
+        assertTrue(invalidations.tryEmit(tracksChanged))
+        runCurrent()
+
+        assertEquals(2, transactions)
+        assertEquals(batches + batches, queries)
+        assertEquals(listOf(listOf(first, last), listOf(first, added, updated)), snapshots)
+
+        listener.cancelAndJoin()
+        assertEquals(0, invalidations.subscriptionCount.value)
+        assertTrue(invalidations.tryEmit(tracksChanged))
+        runCurrent()
+        assertEquals(2, transactions)
     }
 
     private fun trackDao(query: (String, Array<out Any?>?) -> Any): TrackDao = Proxy.newProxyInstance(

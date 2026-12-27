@@ -185,9 +185,6 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     fun observeByIds(ids: List<String>): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks")
-    fun observeUnordered(): Flow<List<TrackEntity>>
-
     @Query("SELECT * FROM tracks WHERE id = :id")
     suspend fun get(id: String): TrackEntity?
 

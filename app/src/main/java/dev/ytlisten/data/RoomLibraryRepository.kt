@@ -43,10 +43,27 @@ import java.time.ZonedDateTime
 // Older Android SQLite versions allow 999 bind parameters. This query binds one per ID.
 private const val TRACK_ID_BIND_LIMIT = 999
 
-internal fun TrackDao.observeTrackSelection(ids: Set<String>): Flow<List<TrackEntity>> = when {
+internal fun TrackDao.observeTrackSelection(
+    ids: Set<String>,
+    observeInvalidations: () -> Flow<Set<String>>,
+    readInTransaction: suspend (suspend () -> List<TrackEntity>) -> List<TrackEntity>,
+): Flow<List<TrackEntity>> = when {
     ids.isEmpty() -> flowOf(emptyList())
     ids.size <= TRACK_ID_BIND_LIMIT -> observeByIds(ids.toList())
-    else -> observeUnordered().map { rows -> rows.filter { it.id in ids } }
+    else -> {
+        val batches = ids.chunked(TRACK_ID_BIND_LIMIT)
+        val readSelection: suspend () -> List<TrackEntity> = {
+            val context = currentCoroutineContext()
+            buildList {
+                for (batch in batches) {
+                    context.ensureActive()
+                    addAll(getAll(batch))
+                }
+            }
+        }
+        // Publish all batches together from the same database snapshot.
+        observeInvalidations().map { readInTransaction(readSelection) }
+    }
 }
 
 /** Split elapsed playback at local day boundaries. A local day can be shorter or longer than 24 hours. */
@@ -87,7 +104,11 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         return src.map { list -> list.map { it.toTrack() } }.distinctUntilChanged().flowOn(Dispatchers.Default)
     }
 
-    override fun tracksByIds(ids: Set<String>): Flow<List<Track>> = tracks.observeTrackSelection(ids)
+    override fun tracksByIds(ids: Set<String>): Flow<List<Track>> = tracks.observeTrackSelection(
+        ids,
+        observeInvalidations = { db.invalidationTracker.createFlow("tracks", emitInitialState = true) },
+        readInTransaction = { db.withTransaction(it) },
+    )
         .distinctUntilChanged()
         .map { rows -> rows.map { it.toTrack() } }
         .flowOn(Dispatchers.Default)
