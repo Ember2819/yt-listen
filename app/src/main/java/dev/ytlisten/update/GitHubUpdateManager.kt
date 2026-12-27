@@ -51,11 +51,13 @@ class GitHubUpdateManager(
     override val currentVersion: String = BuildConfig.VERSION_NAME
 
     private val work = UpdateWork(scope, _state)
+    private val installSession by lazy { loadInstallSession() }
+
     // The KTX edit block discards commit()'s result. Don't start an install if persistence failed.
     @SuppressLint("UseKtx")
-    private val installSession by lazy {
+    private fun loadInstallSession(): ActiveInstallSession<Intent> {
         val prefs = app.getSharedPreferences("update-installer", Context.MODE_PRIVATE)
-        ActiveInstallSession<Intent>(
+        return ActiveInstallSession(
             read = { prefs.getInt("session", -1).takeUnless { it == -1 } },
             save = { id ->
                 val edit = prefs.edit()
@@ -64,6 +66,7 @@ class GitHubUpdateManager(
             },
         )
     }
+
     private val updatesDir get() = File(app.cacheDir, "updates")
 
     private val client by lazy {
