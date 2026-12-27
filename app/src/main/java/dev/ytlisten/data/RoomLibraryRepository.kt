@@ -10,6 +10,7 @@ import dev.ytlisten.core.LibraryRepository
 import dev.ytlisten.core.ListenRecord
 import dev.ytlisten.core.ListeningStats
 import dev.ytlisten.core.NavidromeId
+import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.OfflineDownloadStatus
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.QueuePlaylistEntry
@@ -283,7 +284,6 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
             // While the row still exists a new play resolves as a library item, not a fresh stream.
             engine.playbackState.forgetStream(id, ::latestQueueOccurrence) {
                 engine.downloads.cancel(id)
-                if (NavidromeId.isSong(id) && NavidromeId.origin(id) == null) engine.navidromeStore.onLegacySongRemoved()
                 tracks.delete(id) // playlist refs cascade
             }
             storedDownloadClaims.remove(id)
@@ -375,6 +375,13 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     }
 
     override suspend fun setFavorite(id: String, favorite: Boolean) = tracks.setFavorite(id, favorite)
+
+    override suspend fun linkServerTrack(id: String, server: NavidromeServer): Boolean {
+        if (!NavidromeId.isLegacy(id)) return false
+        val current = engine.navidromeStore.current() ?: return false
+        if (current.server != server) return false
+        return tracks.linkServerTrack(id, current.origin) == 1
+    }
 
     override suspend fun renameTrack(id: String, title: String) {
         title.trim().takeIf { it.isNotEmpty() }?.let { tracks.setTitle(id, it) }
@@ -537,8 +544,8 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
      * [LibraryBackupException] (TOO_LARGE) or the stream's own IOException; part of a file may then be written.
      */
     override suspend fun exportLibrary(output: OutputStream) {
-        val (snapshot, owner) = db.withTransaction { snapshot() to engine.navidromeStore.legacySongOwner() }
-        val backup = withContext(Dispatchers.Default) { LibraryBackup.fromLibrary(snapshot, System.currentTimeMillis(), owner) }
+        val snapshot = db.withTransaction { snapshot() }
+        val backup = withContext(Dispatchers.Default) { LibraryBackup.fromLibrary(snapshot, System.currentTimeMillis()) }
         withContext(Dispatchers.IO) { LibraryBackup.write(backup, output) }
     }
 
@@ -547,10 +554,15 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
      * transaction (see [LibraryImportPlanner]): nothing is removed or overwritten and nothing is downloaded. Throws
      * [LibraryBackupException] for a file that can't be imported; the library is then unchanged.
      */
-    override suspend fun importLibrary(input: InputStream): LibraryImportResult {
-        val backup = withContext(Dispatchers.IO) { LibraryBackup.read(input) }
+    override suspend fun importLibrary(input: InputStream, legacyServer: NavidromeServer?): LibraryImportResult {
+        val incoming = withContext(Dispatchers.IO) { LibraryBackup.read(input) }
+        val backup = if (legacyServer != null && incoming.tracks.any { NavidromeId.isLegacy(it.id) }) {
+            val account = engine.navidromeStore.current()?.takeIf { it.server == legacyServer }
+                ?: throw LibraryBackupException.accountChanged()
+            withContext(Dispatchers.Default) { incoming.forAccount(account.origin) }
+        } else incoming
         return db.withTransaction {
-            val (plan, summary) = LibraryImportPlanner.plan(snapshot(), backup, engine.navidromeStore.legacySongOwner())
+            val (plan, summary) = LibraryImportPlanner.plan(snapshot(), backup)
             if (plan.newTracks.isNotEmpty()) tracks.insertAllIgnore(plan.newTracks)
             for (m in plan.trackMerges) tracks.mergeImported(m.id, m.favorite, m.playCount, m.lastPlayedAt, m.lastPositionMs)
             for (p in plan.newPlaylists) {

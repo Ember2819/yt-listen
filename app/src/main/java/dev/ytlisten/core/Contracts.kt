@@ -70,6 +70,8 @@ interface LibraryRepository {
     suspend fun setFavorite(id: String, favorite: Boolean)
     /** Sets a user-chosen display title for a track (blank is ignored). */
     suspend fun renameTrack(id: String, title: String)
+    /** Link an older unassigned song to the account the listener just confirmed. */
+    suspend fun linkServerTrack(id: String, server: NavidromeServer): Boolean
 
     suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean = false)
     suspend fun removeChannel(id: String)
@@ -100,7 +102,8 @@ interface LibraryRepository {
 
     /** Portable metadata only. The caller owns both streams. */
     suspend fun exportLibrary(output: OutputStream)
-    suspend fun importLibrary(input: InputStream): LibraryImportResult
+    /** Only associate old server IDs with the account shown when the listener confirmed the import. */
+    suspend fun importLibrary(input: InputStream, legacyServer: NavidromeServer? = null): LibraryImportResult
 
     /** Listening time and plays, recorded by the player from the day this was installed. */
     fun listeningStats(): Flow<ListeningStats>

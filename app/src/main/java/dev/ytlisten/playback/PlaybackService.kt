@@ -210,9 +210,11 @@ class PlaybackService : MediaLibraryService() {
 
     private fun observeSettings() {
         scope.launch {
-            engine.navidromeStore.account.collect { account ->
+            engine.navidromeStore.account.collect {
                 val id = exo.currentMediaItem?.mediaId ?: return@collect
-                if (NavidromeId.isSong(id) && account?.acceptsSong(id) != true && trackResolver.isLocal(id) == false) {
+                if (!NavidromeId.isSong(id) || trackResolver.isLocal(id) != false) return@collect
+                val account = engine.navidromeStore.forSong(id)
+                if (account?.acceptsSong(id) != true && exo.currentMediaItem?.mediaId == id && trackResolver.isLocal(id) == false) {
                     closeRemoteSource(id)
                 }
             }

@@ -228,7 +228,9 @@ class LyricsTest {
 
     // ---- The repository ----------------------------------------------------------------------------------
 
-    private val account = NavidromeAccount("https://music.example.com", "ann", "s", "t")
+    private val account = NavidromeAccount("https://music.example.com", "ann", "s", "t").let {
+        it.copy(legacyOwner = it.origin, legacySongs = setOf("nd.abc123"))
+    }
 
     private class Fakes {
         val lrclibUrls = mutableListOf<HttpUrl>()

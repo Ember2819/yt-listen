@@ -40,8 +40,6 @@ class YtListenApp : Application() {
         }
 
         engine.scope.launch {
-            runCatching { engine.db.tracks().removeSignedArtwork() }
-                .onFailure { Log.w(TAG, "Couldn't remove old server artwork URLs", it) }
             runCatching { engine.downloads.schedulePeriodicChannelRefresh() }
                 .onFailure { Log.w(TAG, "Couldn't schedule channel refresh", it) }
             runCatching { engine.library.recoverPendingDownloads() }

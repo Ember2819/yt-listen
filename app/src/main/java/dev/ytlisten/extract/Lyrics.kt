@@ -35,13 +35,13 @@ import kotlin.math.roundToLong
  * kept in memory for a while; failures are not.
  */
 class FreeLyricsRepository internal constructor(
-    private val account: suspend () -> NavidromeAccount?,
+    private val account: suspend (String) -> NavidromeAccount?,
     private val subsonic: suspend (NavidromeAccount, String, Map<String, String>) -> JsonObject,
     private val lrclib: suspend (HttpUrl) -> JsonElement,
     private val now: () -> Long = System::currentTimeMillis,
 ) : LyricsRepository {
     constructor(navidromeStore: NavidromeStore) : this(
-        account = { navidromeStore.current() },
+        account = navidromeStore::forSong,
         subsonic = { a, method, params -> Subsonic.call(a, method, params) },
         lrclib = { url -> Http.apiClient.getJson(url.toString(), mapOf("User-Agent" to Lrclib.USER_AGENT)) },
     )
@@ -50,10 +50,8 @@ class FreeLyricsRepository internal constructor(
 
     override suspend fun lookup(track: Track): Lyrics? = withContext(Dispatchers.Default) {
         val songId = NavidromeId.songId(track.id)
-        val server = if (songId != null) account() ?: throw IOException("Not signed in to a Navidrome server") else null
-        if (server != null && !server.acceptsSong(track.id)) {
-            throw IOException("This song belongs to a different server account")
-        }
+        val server = if (songId != null) account(track.id) ?: throw IOException("Not signed in to a Navidrome server") else null
+        server?.requireSong(track.id)
         // The server's address is part of the key, so another server's lyrics are never shown for a song.
         val key = listOf(track.id, track.title, track.channelName, track.durationSec, server?.url, server?.user).joinToString("\u0000")
         cache.get(key, now())?.let { return@withContext it.lyrics }

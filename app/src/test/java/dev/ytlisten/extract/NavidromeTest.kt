@@ -74,10 +74,31 @@ class NavidromeTest {
     }
 
     @Test
+    fun recoverOnlyTheServerAndUsernameFromOlderCovers() {
+        for (base in listOf("https://music.example.com", "http://[::1]:4533/room%2Fone//shared", "https://music.example.com:9090/sub")) {
+            for (user in listOf("A", "a", "Zoë + 一 & ?", "a@example.org")) {
+                val account = NavidromeAccount(base, user, "test", "token")
+                val old = requireNotNull(account.coverUrl("album?a=1&b=2"))
+                assertEquals(account.origin, NavidromeAccount.originFromCover(old))
+                val otherSignIn = account.copy(salt = "", token = "enc:0000")
+                assertEquals(account.origin, NavidromeAccount.originFromCover(requireNotNull(otherSignIn.coverUrl("other"))))
+            }
+        }
+        val root = "https://music.example.com/rest/getCoverArt"
+        for (bad in listOf("", "file:///sdcard/cover.jpg", root, "$root?u=", "$root?u=%20", "$root?u=a&u=b",
+            "$root/extra?u=one", "https://music.example.com/cover.jpg?u=one")) {
+            assertNull(NavidromeAccount.originFromCover(bad))
+        }
+    }
+
+    @Test
     fun onlyTheOriginalAccountMayUseAnUnscopedSavedSong() {
         val first = NavidromeAccount("https://music.example.com", "ann", "a", "one")
         val owner = first.copy(legacyOwner = first.origin, legacySongs = setOf("nd.s1"))
         val other = owner.copy(user = "bob")
+        assertFalse(first.acceptsSong("nd.s1"))
+        assertFalse(owner.acceptsSong("nd.s2"))
+        assertFalse(owner.copy(legacyOwner = null).acceptsSong("nd.s1"))
         assertEquals("nd.s1", owner.localSongId("s1"))
         assertTrue(owner.acceptsSong("nd.s1"))
         assertFalse(other.acceptsSong("nd.s1"))
@@ -163,10 +184,13 @@ class NavidromeTest {
         val failure = runCatching { backend.resolve(firstId, AudioQuality.BEST) }.exceptionOrNull()
         assertTrue(failure is IOException)
         backend.scrobble(firstId)
+        val unknown = runCatching { backend.resolve("nd.s1", AudioQuality.BEST) }.exceptionOrNull()
+        assertTrue(unknown is IOException && "Link server account" in unknown.message.orEmpty())
+        backend.scrobble("nd.s1")
         assertTrue(calls.isEmpty())
 
         assertEquals("Home Song", backend.resolve(secondId, AudioQuality.BEST).title)
-        backend.scrobble("nd.s1")
+        backend.scrobble(secondId)
         val relogin = first.copy(salt = "new-salt", token = "new-token")
         current = relogin
         assertEquals("Home Song", backend.resolve(firstId, AudioQuality.BEST).title)

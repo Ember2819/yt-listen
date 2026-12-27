@@ -224,7 +224,7 @@ fun TrackActionsSheet(
         val (target, server) = link
         ConfirmDialog(
             title = "Link server account?",
-            body = "“${target.title}” will use ${server.user} on ${server.name} for future streaming. " +
+            body = "“${target.title}” will use ${server.user} on ${server.url} for future streaming. " +
                 "Confirm only if this is the original account. Any local downloads will stay on this device.",
             confirmLabel = "Link account",
             onConfirm = confirm@{

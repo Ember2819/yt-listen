@@ -11,6 +11,7 @@ import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
 import dev.ytlisten.core.OfflineDownloadStatus
 import dev.ytlisten.core.LyricLine
+import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.Chapter
 import dev.ytlisten.core.ChaptersRepository
 import dev.ytlisten.core.Lyrics
@@ -258,6 +259,11 @@ class FakeLibraryRepository(
     override suspend fun clearDownload(id: String) = edit(id) { it.copy(downloadState = DownloadState.PAUSED, localPath = null, fileSizeBytes = 0, progress = 0f) }
     override suspend fun setFavorite(id: String, favorite: Boolean) = edit(id) { it.copy(favorite = favorite) }
     override suspend fun renameTrack(id: String, title: String) = edit(id) { it.copy(title = title.trim().ifEmpty { it.title }) }
+    override suspend fun linkServerTrack(id: String, server: NavidromeServer): Boolean {
+        if (snapshot.none { it.id == id && it.needsServerLink }) return false
+        edit(id) { it.copy(needsServerLink = false) }
+        return true
+    }
 
     override suspend fun saveChannel(channel: ChannelItem, autoDownload: Boolean) = channelState.update { list ->
         if (list.any { it.id == channel.id }) list
@@ -294,7 +300,7 @@ class FakeLibraryRepository(
     }
 
     override suspend fun exportLibrary(output: java.io.OutputStream): Unit = error("Preview library")
-    override suspend fun importLibrary(input: java.io.InputStream): LibraryImportResult = error("Preview library")
+    override suspend fun importLibrary(input: java.io.InputStream, legacyServer: NavidromeServer?): LibraryImportResult = error("Preview library")
     override suspend fun deletePlaylist(id: Long) = playlistState.update { list -> list.filterNot { it.id == id } }
     private fun editPlaylist(id: Long, change: (Playlist) -> Playlist) =
         playlistState.update { list -> list.map { if (it.id == id) change(it) else it } }

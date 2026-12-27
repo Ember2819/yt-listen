@@ -109,9 +109,15 @@ shared-link sheet, library, downloads and player treat them like any YouTube vid
 `extract/Navidrome.kt` lets the listener stream or download their own music from a Navidrome or Subsonic server.
 `NavidromeRepository` (`core/Contracts.kt`) signs in and browses albums, artists, playlists and search results.
 Songs are ordinary `VideoItem`s with IDs of the form `nd.<account>~<song id>`. The account key is derived from the
-normalised server URL and username, so changing the password preserves the library. Pre-upgrade `nd.<song id>`
-rows stay bound to their original account. Backups include that key in track IDs and playlist entries when known.
-A legacy backup with no account information depends on the user connecting the original account first.
+normalised server URL and username, so changing the password preserves the library. Migration 2 to 3 reads
+the account from each older song’s cover URL, stores just the account key in `legacyServerOrigin` and clears
+the URL. The original `nd.<song id>` stays in place for downloads, history, playlists and saved queues.
+Tracks without a known account remain available offline. Streaming them requires linking the original
+account from the song menu.
+
+Exports put each known account key in the song ID and matching playlist entries. On import, only unscoped
+IDs use the account shown in the confirmation. Without a sign-in, these songs remain unlinked. If an ID
+would conflict with an existing linked song, the import asks for the original account before making changes.
 
 `StreamResolver` sends those IDs to `NavidromeBackend`, which returns a signed `/rest/stream` URL (the original
 file, or 128 kbps MP3 on Data saver). Sign-in changes invalidate remote resolutions and cancel server transfers.

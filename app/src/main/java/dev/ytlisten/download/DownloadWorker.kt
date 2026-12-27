@@ -106,9 +106,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val session = if (NavidromeId.isSong(id)) ServerDownloadSession(engine.navidromeStore.sessionIds) else null
         serverSession = session
         val legacyOrigin = if (session != null) {
-            val account = engine.navidromeStore.current()
+            val account = engine.navidromeStore.forSong(id)
             session.checkCurrent()
-            check(account != null && account.acceptsSong(id)) { "Connect to the original server account and retry." }
+            checkNotNull(account) { "Connect to the original server account and retry." }
+            account.requireSong(id)
             account.origin.takeIf { NavidromeId.origin(id) == null }
         } else null
         // Only the resolver has the current sign-in's artwork URL for a server song.

@@ -42,5 +42,10 @@ class MigrationsTest {
             "4e6f1c93787195bc6257aaa606641505",
             schema(1).getValue("identityHash").jsonPrimitive.content,
         )
+        assertEquals(
+            "The version 2 schema was shipped before server account links",
+            "a79c6fde893a5e0218d8445753f648b5",
+            schema(2).getValue("identityHash").jsonPrimitive.content,
+        )
     }
 }

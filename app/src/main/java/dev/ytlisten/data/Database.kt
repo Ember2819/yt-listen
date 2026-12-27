@@ -44,6 +44,8 @@ data class TrackEntity(
     val favorite: Boolean,
     val sourceUsed: String?,
     val mimeType: String?,
+    /** Account identity for pre-1.11 Navidrome IDs. New IDs already contain it. */
+    val legacyServerOrigin: String? = null,
 ) {
     fun toTrack(): Track = Track(
         id = id,
@@ -63,6 +65,7 @@ data class TrackEntity(
         lastPositionMs = lastPositionMs,
         favorite = favorite,
         sourceUsed = sourceUsed,
+        needsServerLink = legacyServerOrigin == null && NavidromeId.isLegacy(id),
     )
 }
 
@@ -151,12 +154,14 @@ data class CompletedDownload(val id: String, val localPath: String?, val fileSiz
 
 @Dao
 interface TrackDao {
-    @Query("SELECT id FROM tracks WHERE id GLOB 'nd.*' AND instr(id, '~') = 0")
-    suspend fun legacyServerSongIds(): List<String>
+    @Query("SELECT id FROM tracks WHERE id GLOB 'nd.*' AND instr(id, '~') = 0 AND legacyServerOrigin = :origin")
+    suspend fun legacyServerSongIds(origin: String): List<String>
 
-    /** Older builds kept a signed remote cover URL. Local cached artwork is still usable. */
-    @Query("UPDATE tracks SET thumbnailUrl = NULL WHERE id GLOB 'nd.*' AND thumbnailUrl IS NOT NULL")
-    suspend fun removeSignedArtwork()
+    @Query("SELECT legacyServerOrigin FROM tracks WHERE id = :id")
+    suspend fun legacyServerOrigin(id: String): String?
+
+    @Query("UPDATE tracks SET legacyServerOrigin = :origin WHERE id = :id AND legacyServerOrigin IS NULL")
+    suspend fun linkServerTrack(id: String, origin: String): Int
 
     @Query("SELECT id, title, channelName FROM tracks ORDER BY lastPlayedAt DESC, addedAt DESC")
     suspend fun searchable(): List<SearchableTrack>

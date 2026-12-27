@@ -409,11 +409,12 @@ fun SettingsScreen() {
         )
     }
     (backupState as? BackupState.ConfirmImport)?.let { pending ->
+        val importServer = (server as? ServerStatus.Connected)?.server
         ConfirmDialog(
             "Import library?",
-            listOfNotNull(pending.name, IMPORT_CONSEQUENCES).joinToString("\n\n"),
+            listOfNotNull(pending.name, importConsequences(importServer)).joinToString("\n\n"),
             "Import",
-            { backup.confirmImport(resolver) },
+            { backup.confirmImport(resolver, importServer) },
             backup::dismiss,
         )
     }

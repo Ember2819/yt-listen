@@ -1,6 +1,8 @@
 package dev.ytlisten.data
 
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import dev.ytlisten.extract.NavidromeAccount
 
 /**
  * Database schema history. The library must survive every app update, so there is NO destructive
@@ -21,10 +23,45 @@ import androidx.room.migration.Migration
  *
  * Version 1 is the first shipped schema (baseline); never edit 1.json.
  */
-const val DB_VERSION = 2
+const val DB_VERSION = 3
+
+/**
+ * Older server IDs omitted their account. A library can hold songs from multiple sign-ins.
+ * Preserve IDs (including all playlist, download and queue references) and use the old cover
+ * only to recover each row's account. The signed URL is removed in the same transaction.
+ */
+internal object Migration2To3 : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tracks ADD COLUMN legacyServerOrigin TEXT")
+        // Page by primary key so large collections never hold all the cover URLs at once.
+        var after = ""
+        db.compileStatement("UPDATE tracks SET legacyServerOrigin = ? WHERE id = ?").use { update ->
+            while (true) {
+                val rows = db.query(
+                    "SELECT id, thumbnailUrl FROM tracks WHERE id GLOB 'nd.*' AND id > ? " +
+                        "AND thumbnailUrl IS NOT NULL ORDER BY id LIMIT 250",
+                    arrayOf(after),
+                ).use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1))
+                    }
+                }
+                if (rows.isEmpty()) break
+                for ((id, cover) in rows) {
+                    val origin = NavidromeAccount.originFromCover(cover) ?: continue
+                    update.bindString(1, origin)
+                    update.bindString(2, id)
+                    update.executeUpdateDelete()
+                }
+                after = rows.last().first
+            }
+        }
+        db.execSQL("UPDATE tracks SET thumbnailUrl = NULL WHERE id GLOB 'nd.*' AND thumbnailUrl IS NOT NULL")
+    }
+}
 
 /** Hand-written migrations, registered with `addMigrations`. */
-val MIGRATIONS: Array<Migration> = arrayOf()
+val MIGRATIONS: Array<Migration> = arrayOf(Migration2To3)
 
 /** Steps covered by `@Database(autoMigrations = ...)`; listed here so the coverage test can see them. */
 val AUTO_MIGRATIONS: List<Pair<Int, Int>> = listOf(

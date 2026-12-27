@@ -40,6 +40,8 @@ object NavidromeId {
 
     fun isSong(id: String) = ID.matches(id)
 
+    internal fun isLegacy(id: String) = id.startsWith("nd.") && '~' !in id && isSong(id)
+
     /** The server's own id of the song, or null when [id] isn't a Navidrome song's. */
     fun songId(id: String): String? = ID.matchEntire(id)?.groups?.get(2)?.value
 
@@ -197,6 +199,7 @@ data class Track(
     val lastPositionMs: Long,     // resume position (used for long videos > 10min)
     val favorite: Boolean,
     val sourceUsed: String?,      // which extraction backend succeeded (shown in track info)
+    val needsServerLink: Boolean = false,
 )
 
 data class SavedChannel(

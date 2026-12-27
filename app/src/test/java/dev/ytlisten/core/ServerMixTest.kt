@@ -10,7 +10,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ServerMixTest {
-    private val server = NavidromeAccount("https://music.example.org", "sam", "salt", "test")
+    private val server = NavidromeAccount("https://music.example.org", "sam", "salt", "test").let {
+        it.copy(legacyOwner = it.origin, legacySongs = setOf("nd.first", "nd.second"))
+    }
     private fun song(id: Int, artist: String = "Artist $id") =
         VideoItem("nd.$id", "Song $id", artist, null, 120, null)
 
@@ -43,6 +45,11 @@ class ServerMixTest {
         assertEquals("Stars & rain", url.queryParameter("name"))
         assertFalse("playlistId" in url.queryParameterNames)
         assertEquals(listOf("second", "first"), url.queryParameterValues("songId"))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsUnlinkedSongBeforeMakingAServerRequest() {
+        Subsonic.newPlaylistUrl(server, "Mix", listOf("nd.first", "nd.unlinked"))
     }
 
     @Test(expected = IllegalArgumentException::class)

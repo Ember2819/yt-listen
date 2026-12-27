@@ -94,6 +94,8 @@ class LibraryBackupException(val reason: Reason, message: String, cause: Throwab
         TOO_LARGE,
         /** A Listen backup that is cut short, corrupt or holds values that can't be imported. */
         INVALID,
+        /** The account selected at confirmation is unavailable, or an older song has an ambiguous ID. */
+        SERVER_ACCOUNT,
     }
 
     internal companion object {
@@ -105,6 +107,10 @@ class LibraryBackupException(val reason: Reason, message: String, cause: Throwab
         fun tooLargeToExport() = LibraryBackupException(Reason.TOO_LARGE, "The library is too large to back up in one file.")
         fun invalid(detail: String, cause: Throwable? = null) =
             LibraryBackupException(Reason.INVALID, "This backup is damaged or incomplete.", cause ?: IllegalArgumentException(detail))
+        fun accountChanged() = LibraryBackupException(Reason.SERVER_ACCOUNT,
+            "The Navidrome account changed. Check your sign-in and import the backup again.")
+        fun accountRequired() = LibraryBackupException(Reason.SERVER_ACCOUNT,
+            "An older song has the same ID as a linked song. Connect to the backup’s original Navidrome account and try again.")
     }
 }
 
@@ -156,9 +162,9 @@ internal object LibraryBackup {
     // ---- export ----
 
     /** The backup of [library]: what's written, without anything device- or server-specific. */
-    fun fromLibrary(library: LibrarySnapshot, exportedAt: Long, legacySongOwner: String? = null): BackupFile {
+    fun fromLibrary(library: LibrarySnapshot, exportedAt: Long): BackupFile {
         val refsByPlaylist = library.refs.groupBy { it.playlistId }
-        val scopedIds = legacySongIds(library, legacySongOwner)
+        val scopedIds = legacySongIds(library)
         return BackupFile(
             format = FORMAT,
             version = VERSION,
@@ -345,17 +351,25 @@ internal data class LibrarySnapshot(
     val channels: List<ChannelEntity>,
 )
 
-/** Maps legacy rows to their scoped IDs using the local library's account binding. */
-private fun legacySongIds(library: LibrarySnapshot, owner: String?): Map<String, String> {
-    if (owner == null) return emptyMap()
-    return buildMap {
-        for (track in library.tracks) {
-            val song = NavidromeId.songId(track.id) ?: continue
-            if (NavidromeId.origin(track.id) != null) continue
-            val scoped = NavidromeId.of(song, owner) ?: continue
-            put(track.id, scoped)
+/** Different older rows can have come from different accounts, including ones now signed out. */
+private fun legacySongIds(library: LibrarySnapshot): Map<String, String> = buildMap {
+    for (track in library.tracks) {
+        val owner = track.legacyServerOrigin ?: continue
+        if (!NavidromeId.isLegacy(track.id)) continue
+        NavidromeId.of(track.id.removePrefix("nd."), owner)?.let { put(track.id, it) }
+    }
+}
+
+/** Bind only IDs without an account to the account confirmed for this import, before matching local rows. */
+internal fun ValidBackup.forAccount(origin: String): ValidBackup {
+    val ids = buildMap {
+        for (track in tracks) {
+            if (!NavidromeId.isLegacy(track.id)) continue
+            put(track.id, requireNotNull(NavidromeId.of(track.id.removePrefix("nd."), origin)))
         }
     }
+    if (ids.isEmpty()) return this
+    return copy(tracks = tracks.remapTracks(ids), playlists = playlists.map { it.remapTracks(ids) })
 }
 
 private fun List<BackupTrack>.remapTracks(ids: Map<String, String>): List<BackupTrack> {
@@ -419,17 +433,15 @@ internal data class ImportPlan(
 internal object LibraryImportPlanner {
     data class Result(val plan: ImportPlan, val summary: LibraryImportResult)
 
-    fun plan(existing: LibrarySnapshot, backup: ValidBackup, legacySongOwner: String? = null): Result {
+    fun plan(existing: LibrarySnapshot, backup: ValidBackup): Result {
         val have = existing.tracks.associateBy { it.id }
-        val scopedIds = legacySongIds(existing, legacySongOwner)
+        val scopedIds = legacySongIds(existing)
         val legacyIds = if (scopedIds.isEmpty()) emptyMap() else buildMap {
             val incoming = backup.tracks.mapTo(HashSet()) { it.id }
             for ((legacy, scoped) in scopedIds) {
-                if (scoped !in incoming) continue
-                // A mixed older backup can have an unowned song alongside a scoped song from another account.
-                // If both IDs already exist, match both exactly so that restoring this file is idempotent.
-                if (legacy in incoming && scoped in have) continue
-                put(scoped, legacy)
+                // Without a confirmed account a raw ID may name a different song on another server.
+                if (legacy in incoming) throw LibraryBackupException.accountRequired()
+                if (scoped in incoming) put(scoped, legacy)
             }
         }
         val newTracks = ArrayList<TrackEntity>()

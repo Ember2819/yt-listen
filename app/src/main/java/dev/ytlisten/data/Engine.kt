@@ -41,7 +41,13 @@ class Engine private constructor(context: Context) {
     val piped: PipedBackend by lazy { PipedBackend(app, settings) }
     val invidious: InvidiousBackend by lazy { InvidiousBackend(app) }
     val ytDlp: YtDlpBackend by lazy { YtDlpBackend(app) }
-    val navidromeStore: NavidromeStore by lazy { NavidromeStore(app) { db.tracks().legacyServerSongIds() } }
+    val navidromeStore: NavidromeStore by lazy {
+        NavidromeStore(
+            app,
+            legacySongIds = { origin -> db.tracks().legacyServerSongIds(origin) },
+            legacyOrigin = { id -> db.tracks().legacyServerOrigin(id) },
+        )
+    }
     val navidromeBackend: NavidromeBackend by lazy { NavidromeBackend(navidromeStore) }
     val navidrome: SubsonicNavidromeRepository by lazy { SubsonicNavidromeRepository(navidromeStore) }
     val lyrics by lazy { FreeLyricsRepository(navidromeStore) }

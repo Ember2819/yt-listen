@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.LibraryRepository
+import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.data.LibraryBackupException
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.components.PillButton
@@ -131,7 +132,7 @@ internal class LibraryTransfer(
         }
     }
 
-    fun confirmImport(resolver: ContentResolver) {
+    fun confirmImport(resolver: ContentResolver, legacyServer: NavidromeServer?) {
         val pending = _state.value as? BackupState.ConfirmImport ?: return
         _state.value = BackupState.Importing
         scope.launch {
@@ -139,7 +140,7 @@ internal class LibraryTransfer(
                 val result = withContext(Dispatchers.IO) {
                     val input = resolver.openInputStream(pending.uri) ?: throw FileNotFoundException("No input stream")
                     try {
-                        library.importLibrary(input)
+                        library.importLibrary(input, legacyServer)
                     } finally {
                         // Closing the read stream cannot undo the import transaction.
                         runCatching { input.close() }
@@ -196,10 +197,15 @@ internal fun LibraryImportResult.summary(): String {
     }.joinToString(" ")
 }
 
-internal const val IMPORT_CONSEQUENCES =
+internal fun importConsequences(server: NavidromeServer?) =
     "Merge tracks, favourites, playlists and channels. Existing downloads and titles stay in place. " +
-        "New tracks stream until you download them. Play history and channel auto-download preferences are included. " +
-        "For older backups with server tracks, sign in to the original Navidrome account first."
+        "New tracks stream until you download them. Play history and channel auto-download preferences are included.\n\n" +
+        if (server != null) {
+            "Older songs without an account will link to ${server.user} on ${server.url}. " +
+                "If they came from another account, switch to it first."
+        } else {
+            "Older server songs without an account will stay unlinked. Connect to the original Navidrome account first to link them."
+        }
 
 /** The rows inside the "Library backup" settings group. */
 @Composable

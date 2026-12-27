@@ -32,7 +32,7 @@
 - Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
 - The main Search tab searches YouTube. Library filters work offline
 - Connect a Navidrome or Subsonic server in **Settings → Navidrome** to unlock its own tab. Browse albums, artists and playlists, search your server, or shuffle the whole collection
-- To stream a restored server song, use the original server address and username. Older backups lack an account identifier, so connect to that account before importing them
+- To stream a restored server song, use the original server address and username. Connect to that account before importing older backups. If a song has no account after an upgrade, choose **Link server account** from its menu. Downloaded songs still play offline
 - Open **Navidrome → Mixes** for a random selection, favourites, most-played albums or recent additions. Refresh for a new mix, play it immediately or save it as a playlist on your server. Mixes use only your server’s songs
 - Home shortcuts for recent listening and playlists, with filters for favourites, playlists and offline tracks
 - **Rediscover** on Home brings back up to ten saved tracks you’ve played at least three times and last heard four or more weeks ago. It appears once three tracks qualify and leaves unfinished tracks in Continue listening
