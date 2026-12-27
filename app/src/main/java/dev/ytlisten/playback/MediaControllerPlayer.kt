@@ -309,14 +309,16 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         }
     }
 
-    override fun addToQueue(track: Track) {
-        remember(listOf(track))
+    override fun addToQueue(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        remember(tracks)
+        val items = tracks.map(MediaItems::forController)
         exec { c ->
-            val item = MediaItems.forController(track)
-            if (c.mediaItemCount == 0) {
-                c.setMediaItem(item); c.prepare(); c.play()
-            } else {
-                c.addMediaItem(item)
+            val wasEmpty = c.mediaItemCount == 0
+            c.addMediaItems(items)
+            if (wasEmpty) {
+                c.prepare()
+                c.play()
             }
         }
     }

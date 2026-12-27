@@ -150,8 +150,11 @@ interface PlayerController {
     fun previous()
     fun seekTo(positionMs: Long)
     fun skipToQueueIndex(index: Int)
+    /** Inserts after the current item, or starts playback if the queue is empty at dispatch. */
     fun playNext(track: Track)
-    fun addToQueue(track: Track)
+    fun addToQueue(track: Track) = addToQueue(listOf(track))
+    /** Appends in list order, or starts playback if the queue is empty at dispatch. */
+    fun addToQueue(tracks: List<Track>)
     fun removeFromQueue(index: Int, expected: PlayerState)
     /** Removes the suffix after the current occurrence if the confirmed queue and index still match. */
     fun clearUpNext(expected: PlayerState)

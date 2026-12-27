@@ -387,10 +387,29 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
     }
     override fun seekTo(positionMs: Long) = value.update { it.copy(positionMs = positionMs) }
     override fun skipToQueueIndex(index: Int) = show(value.value.queue, index)
-    override fun playNext(track: Track) = value.update {
-        it.copy(queueRevision = it.queueRevision + 1, queue = it.queue.toMutableList().apply { add((it.currentIndex + 1).coerceIn(0, size), track) })
+    override fun playNext(track: Track) = addTracks(listOf(track), playNext = true)
+    override fun addToQueue(tracks: List<Track>) = addTracks(tracks, playNext = false)
+
+    private fun addTracks(tracks: List<Track>, playNext: Boolean) {
+        if (tracks.isEmpty()) return
+        value.update { s ->
+            val queue = if (playNext) s.queue.toMutableList().apply {
+                addAll((s.currentIndex + 1).coerceIn(0, size), tracks)
+            } else s.queue + tracks
+            val updated = s.copy(queue = queue, queueRevision = s.queueRevision + 1)
+            if (s.queue.isNotEmpty()) updated else {
+                val first = queue.first()
+                updated.copy(
+                    current = first,
+                    currentIndex = 0,
+                    isPlaying = true,
+                    positionMs = 0,
+                    durationMs = first.durationSec * 1000,
+                    bufferedMs = first.durationSec * 600,
+                )
+            }
+        }
     }
-    override fun addToQueue(track: Track) = value.update { it.copy(queue = it.queue + track, queueRevision = it.queueRevision + 1) }
     override fun removeFromQueue(index: Int, expected: PlayerState) = value.update { s ->
         if (!s.sameQueueAs(expected) || index !in s.queue.indices || index == s.currentIndex) s
         else s.copy(

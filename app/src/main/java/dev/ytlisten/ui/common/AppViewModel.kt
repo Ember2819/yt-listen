@@ -77,6 +77,7 @@ sealed interface LinkState {
 }
 
 private const val UNDO_WINDOW_MS = 5000L
+private const val OFFLINE_PLAYBACK_MESSAGE = "Connect to the internet to stream these tracks."
 
 /** A not-yet-saved video, shaped as a Track so the player can stream it. */
 fun VideoItem.asStreamTrack(): Track = Track(
@@ -246,10 +247,16 @@ class AppViewModel internal constructor(
     // region Playback ------------------------------------------------------------------------
 
     private var pendingPlayback: Job? = null
+    private var playbackGeneration = 0L
+
+    private fun supersedePlayback() {
+        playbackGeneration++
+        pendingPlayback?.cancel()
+    }
 
     fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
-        pendingPlayback?.cancel()
+        supersedePlayback()
         startPlayback(tracks, index, shuffle)
     }
 
@@ -266,23 +273,25 @@ class AppViewModel internal constructor(
         val visible = visibleTracks(tracks)
         if (visible.isEmpty() || (selectedId != null && visible.none { it.id == selectedId })) return
 
-        pendingPlayback?.cancel()
+        supersedePlayback()
         if (deps.hasNetwork()) {
             startAvailablePlayback(visible, selectedId, shuffle)
             return
         }
 
         pendingPlayback = perform("Couldn't check downloaded tracks") {
-            val available = withContext(offlineAudioDispatcher) {
-                val context = currentCoroutineContext()
-                visible.filter { track ->
-                    context.ensureActive()
-                    library.hasOfflineAudio(track)
-                }
-            }
+            val available = offlineTracks(visible)
             if (selectedId == null || selectedId !in hiddenIds.value) {
                 startAvailablePlayback(visibleTracks(available), selectedId, shuffle)
             }
+        }
+    }
+
+    private suspend fun offlineTracks(tracks: List<Track>): List<Track> = withContext(offlineAudioDispatcher) {
+        val context = currentCoroutineContext()
+        tracks.filter { track ->
+            context.ensureActive()
+            library.hasOfflineAudio(track)
         }
     }
 
@@ -293,7 +302,7 @@ class AppViewModel internal constructor(
 
     private fun startAvailablePlayback(tracks: List<Track>, selectedId: String?, shuffle: Boolean) {
         val index = if (selectedId == null) 0 else tracks.indexOfFirst { it.id == selectedId }
-        if (tracks.isEmpty() || index < 0) message("Connect to the internet to stream these tracks.")
+        if (tracks.isEmpty() || index < 0) message(OFFLINE_PLAYBACK_MESSAGE)
         else startPlayback(tracks, index, shuffle)
     }
 
@@ -307,7 +316,7 @@ class AppViewModel internal constructor(
         library.track(video.id).first() ?: video.asStreamTrack()
 
     fun playNow(video: VideoItem): Job {
-        pendingPlayback?.cancel()
+        supersedePlayback()
         val job = perform("Couldn't play that video") { startPlayback(listOf(trackFor(video))) }
         pendingPlayback = job
         return job
@@ -321,23 +330,41 @@ class AppViewModel internal constructor(
 
     fun enqueueTrack(track: Track) = queueTrack(track, playNext = false)
 
-    private fun queueTrack(track: Track, playNext: Boolean) {
-        requestNotifications()
-        val text = when {
-            player.state.value.current == null -> {
-                pendingPlayback?.cancel()
-                player.playQueue(listOf(track))
-                "Starting playback"
+    /** Resolves playlist tracks in saved order and appends the playable ones as a single batch. */
+    fun enqueuePlaylist(loadTracks: suspend () -> List<Track>) {
+        val generation = playbackGeneration
+        perform("Couldn't add the playlist to the queue") {
+            val visible = visibleTracks(loadTracks())
+            if (visible.isEmpty() || generation != playbackGeneration) return@perform
+            val playable = if (deps.hasNetwork()) visible else offlineTracks(visible)
+            // An explicit play selection made during the check supersedes this addition.
+            if (generation != playbackGeneration) return@perform
+            if (playable.isEmpty()) {
+                message(OFFLINE_PLAYBACK_MESSAGE)
+                return@perform
             }
-            playNext -> {
-                player.playNext(track)
-                "Playing next"
-            }
-            else -> {
-                player.addToQueue(track)
-                "Added to queue"
-            }
+            val available = visibleTracks(playable)
+            if (available.isEmpty()) return@perform
+            pendingPlayback?.cancel()
+            requestNotifications()
+            player.addToQueue(available)
+            confirmQueueAction("Added to queue")
         }
+    }
+
+    private fun queueTrack(track: Track, playNext: Boolean) {
+        pendingPlayback?.cancel()
+        requestNotifications()
+        if (playNext) {
+            player.playNext(track)
+            confirmQueueAction("Playing next")
+        } else {
+            player.addToQueue(track)
+            confirmQueueAction("Added to queue")
+        }
+    }
+
+    private fun confirmQueueAction(text: String) {
         messageChannel.trySend(UiMessage(text, action = UiMessageAction.OpenQueue))
     }
 

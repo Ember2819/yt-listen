@@ -51,6 +51,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -687,6 +688,11 @@ private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp, active: Boolean) {
         SlateSheet({ menuId = null }) { close ->
             Column(Modifier.padding(bottom = 10.dp)) {
                 SectionHeader(playlist.name)
+                if (entry.count > 0) {
+                    SheetAction(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", {
+                        close { app.enqueuePlaylist { model.playlistTracks(playlist) } }
+                    })
+                }
                 SheetAction(Icons.Rounded.PushPin, if (entry.pinned) "Unpin playlist" else "Pin playlist", {
                     close { model.setPlaylistPinned(playlist.id, !entry.pinned) }
                 })
