@@ -3,6 +3,7 @@ package dev.ytlisten.widget
 import androidx.media3.common.Player
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.PlaybackSnapshot
+import dev.ytlisten.data.QueuedStream
 import dev.ytlisten.data.TrackEntity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
@@ -310,6 +311,22 @@ class WidgetModelTest {
         assertEquals(false, restored.favorite)
         assertFalse(restored.shuffle)
         assertFalse(restored.playing)
+    }
+
+    @Test fun aRestoredStreamShowsItsNameAndTheNextTrackWithoutFakeLibraryActions() = runBlocking {
+        val next = entity("next", "Saved next")
+        val id = "fixture0001"
+        val snapshot = PlaybackSnapshot(
+            listOf(id, next.id), 0, 7_123, false, RepeatMode.OFF, 1f,
+            streams = mapOf(id to QueuedStream("Transient", "Performer", 60)),
+        )
+        val restored = playing.restoreFromQueue(snapshot, { if (it == next.id) next else null }) {
+            error("The next title should be available without rebuilding the entire queue")
+        }
+        assertEquals("Transient", restored.track?.title)
+        assertEquals(7_123L, restored.progress?.positionMs)
+        assertEquals("Saved next", restored.upNext)
+        assertNull(restored.favorite)
     }
 
     @Test fun aRemovedCurrentTrackRestoresTheNextSurvivorFromTheBeginning() = runBlocking {

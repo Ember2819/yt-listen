@@ -10,6 +10,7 @@ import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.PlaybackSnapshot
 import dev.ytlisten.data.TrackEntity
+import dev.ytlisten.data.restoredTracks
 import dev.ytlisten.playback.QueueStart
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -327,21 +328,29 @@ internal suspend fun WidgetState.restoreFromQueue(
     val id = snapshot.queueIds.getOrNull(snapshot.index) ?: return WidgetState.EMPTY
     val wrap = snapshot.repeat == RepeatMode.ALL
     val nextId = snapshot.queueIds.getOrNull(snapshot.index + 1) ?: snapshot.queueIds.first().takeIf { wrap }
-    val current = find(id)
-    val next = nextId?.let { if (it == id) current else find(it) }
+    val currentRow = find(id)
+    val current = currentRow ?: snapshot.streams[id]?.asTrack(id)
+    val next = nextId?.let { if (it == id) current else find(it) ?: snapshot.streams[it]?.asTrack(it) }
     if (current != null && (nextId == null || next != null)) {
-        return restoreTrack(current, snapshot.positionMs, next, snapshot.shuffle)
+        return restoreTrack(current, snapshot.positionMs, next, snapshot.shuffle, currentRow != null)
     }
     // Match the service's starting point when tracks have been removed from the library.
-    val remaining = findAll(snapshot.queueIds)
+    val rows = findAll(snapshot.queueIds)
+    val remaining = snapshot.restoredTracks(rows)
     if (remaining.isEmpty()) return WidgetState.EMPTY
     val start = QueueStart.after(snapshot.queueIds, snapshot.index, snapshot.positionMs, remaining.mapTo(HashSet()) { it.id })
     val track = remaining[start.index]
     val following = remaining.getOrNull(start.index + 1) ?: remaining.first().takeIf { wrap }
-    return restoreTrack(track, start.positionMs, following, snapshot.shuffle)
+    return restoreTrack(track, start.positionMs, following, snapshot.shuffle, rows.any { it.id == track.id })
 }
 
-private fun WidgetState.restoreTrack(track: TrackEntity, positionMs: Long, next: TrackEntity?, shuffle: Boolean): WidgetState {
+private fun WidgetState.restoreTrack(
+    track: TrackEntity,
+    positionMs: Long,
+    next: TrackEntity?,
+    shuffle: Boolean,
+    saved: Boolean,
+): WidgetState {
     val cached = takeIf { it.track?.mediaId == track.id }
     val duration = cached?.progress?.durationMs ?: track.durationSec.takeIf { it > 0L }?.times(1_000L)
     return WidgetState(
@@ -350,7 +359,7 @@ private fun WidgetState.restoreTrack(track: TrackEntity, positionMs: Long, next:
         progress = duration?.let { WidgetModel.sampleProgress(positionMs, it, 0L, advancing = false, speed = 1f) },
         upNext = next?.title,
         shuffle = shuffle,
-        favorite = track.favorite,
+        favorite = track.favorite.takeIf { saved },
         upNextId = next?.id,
     )
 }

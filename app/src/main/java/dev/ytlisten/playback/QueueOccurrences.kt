@@ -7,15 +7,20 @@ import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 
 private const val EXTRA_OCCURRENCE = "dev.ytlisten.QUEUE_OCCURRENCE"
+private const val EXTRA_STREAM = "dev.ytlisten.QUEUE_STREAM"
 private val nextOccurrence = AtomicLong()
 
 /** Service-assigned identity for one appearance of a track, retained on move and shuffle. */
 internal val MediaItem.queueOccurrence: Long
     get() = mediaMetadata.extras?.getLong(EXTRA_OCCURRENCE) ?: 0L
 
-internal fun MediaItem.asNewOccurrence(): MediaItem {
+internal val MediaItem.isQueuedStream: Boolean
+    get() = mediaMetadata.extras?.getBoolean(EXTRA_STREAM) == true
+
+internal fun MediaItem.asNewOccurrence(stream: Boolean = false): MediaItem {
     val extras = mediaMetadata.extras?.let(::Bundle) ?: Bundle()
     extras.putLong(EXTRA_OCCURRENCE, nextOccurrence.incrementAndGet())
+    extras.putBoolean(EXTRA_STREAM, stream)
     return buildUpon().setMediaMetadata(mediaMetadata.buildUpon().setExtras(extras).build()).build()
 }
 

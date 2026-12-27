@@ -41,6 +41,8 @@ import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.PlaybackSnapshot
+import dev.ytlisten.data.QueuedStream
+import dev.ytlisten.data.restoredTracks
 import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.AllSourcesFailedException
 import dev.ytlisten.extract.ErrorText
@@ -229,9 +231,33 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- state persistence ----
 
+    private data class StoredQueue(val ids: List<String>, val streams: Map<String, QueuedStream>)
+    private var storedQueue: StoredQueue? = null
+
+    /** Capture the queue once per structural change, not on every seek and ten-second position save. */
+    private fun queueForSave(): StoredQueue {
+        storedQueue?.let { return it }
+        val streams = mutableMapOf<String, QueuedStream>()
+        val ids = List(exo.mediaItemCount) { index ->
+            val item = exo.getMediaItemAt(index)
+            if (item.isQueuedStream) {
+                val metadata = item.mediaMetadata
+                streams[item.mediaId] = QueuedStream(
+                    metadata.title?.toString().orEmpty().take(512),
+                    metadata.artist?.toString().orEmpty().take(256),
+                    metadata.durationMs?.div(1000) ?: -1,
+                )
+            }
+            item.mediaId
+        }
+        return StoredQueue(ids, streams).also { storedQueue = it }
+    }
+
     private fun snapshot(): PlaybackSnapshot {
+        val queue = queueForSave()
         return PlaybackSnapshot(
-            queueIds = (0 until exo.mediaItemCount).map { exo.getMediaItemAt(it).mediaId },
+            queueIds = queue.ids,
+            streams = queue.streams,
             index = exo.currentMediaItemIndex,
             positionMs = exo.currentPosition.coerceAtLeast(0),
             shuffle = exo.shuffleModeEnabled,
@@ -279,7 +305,7 @@ class PlaybackService : MediaLibraryService() {
         restoring = scope.launch {
             try {
                 val snap = engine.playbackState.load() ?: return@launch
-                val items = withContext(Dispatchers.IO) { buildItems(snap.queueIds) }
+                val items = withContext(Dispatchers.IO) { buildItems(snap) }
                 if (items.isEmpty() || exo.mediaItemCount > 0 || revision != queueRevision) return@launch
                 val start = snap.startIn(items)
                 applyingRestore = true
@@ -302,8 +328,14 @@ class PlaybackService : MediaLibraryService() {
     private fun PlaybackSnapshot.startIn(items: List<MediaItem>) =
         QueueStart.after(queueIds, index, positionMs, items.mapTo(HashSet()) { it.mediaId })
 
-    private suspend fun buildItems(ids: List<String>): List<MediaItem> =
-        engine.library.getEntities(ids).map { MediaItems.fromEntity(this, engine.storage, it).asNewOccurrence() }
+    private suspend fun buildItems(snapshot: PlaybackSnapshot): List<MediaItem> {
+        val rows = engine.library.getEntities(snapshot.queueIds)
+        val saved = if (snapshot.streams.isEmpty()) emptySet() else rows.mapTo(HashSet()) { it.id }
+        return snapshot.restoredTracks(rows).map {
+            val stream = it.id in snapshot.streams && it.id !in saved
+            MediaItems.fromEntity(this, engine.storage, it).asNewOccurrence(stream)
+        }
+    }
 
     /** Media3 turns Android Auto's playFromSearch and prepareFromSearch into an item with a query and no id. */
     private suspend fun resolveSearch(
@@ -347,6 +379,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
                 queueRevision++
+                storedQueue = null
                 // An explicit playlist wins even if it is cleared again before the database read finishes.
                 if (!applyingRestore) restoring?.cancel()
                 publishExtras()
@@ -738,7 +771,7 @@ class PlaybackService : MediaLibraryService() {
                 mediaItems.map { item ->
                     val resolved = byId[item.mediaId]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
                         ?: item.buildUpon().setUri(MediaItems.trackUri(item.mediaId)).build()
-                    resolved.asNewOccurrence()
+                    resolved.asNewOccurrence(stream = item.mediaId !in byId)
                 }.toMutableList()
             }
         }
@@ -761,7 +794,7 @@ class PlaybackService : MediaLibraryService() {
                 expanded.mapNotNull { id ->
                     val resolved = byId[id]?.let { MediaItems.fromEntity(this@PlaybackService, engine.storage, it) }
                         ?: sent[id]?.buildUpon()?.setUri(MediaItems.trackUri(id))?.build()
-                    resolved?.asNewOccurrence()
+                    resolved?.asNewOccurrence(stream = id !in byId)
                 }
             }
             val idx = if (expanded === ids) startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) else 0

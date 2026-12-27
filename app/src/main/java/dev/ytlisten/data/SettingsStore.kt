@@ -160,6 +160,7 @@ data class PlaybackSnapshot(
     val speed: Float,
     val originalOrder: List<String>? = null,
     val originalOrderIndices: List<Int>? = null,
+    val streams: Map<String, QueuedStream> = emptyMap(),
 )
 
 class PlaybackStateStore(context: Context) {
@@ -167,6 +168,7 @@ class PlaybackStateStore(context: Context) {
 
     private object K {
         val queue = stringPreferencesKey("queue")
+        val streams = stringPreferencesKey("queue_streams")
         val originalOrder = stringPreferencesKey("original_order")
         val originalOrderIndices = stringPreferencesKey("original_order_indices")
         val index = intPreferencesKey("index")
@@ -181,6 +183,7 @@ class PlaybackStateStore(context: Context) {
         val ids = p.safe(K.queue)?.split(',')?.filter { it.isNotBlank() } ?: emptyList()
         PlaybackSnapshot(
             queueIds = ids,
+            streams = decodeStreams(p.safe(K.streams)),
             index = (p.safe(K.index) ?: 0).coerceIn(0, (ids.size - 1).coerceAtLeast(0)),
             positionMs = p.safe(K.position)?.coerceAtLeast(0) ?: 0,
             shuffle = p.safe(K.shuffle) ?: false,
@@ -200,6 +203,8 @@ class PlaybackStateStore(context: Context) {
         try {
             store.edit { p ->
                 p[K.queue] = s.queueIds.joinToString(",")
+                if (s.streams.isNotEmpty()) p[K.streams] = encodeStreams(s.streams)
+                else p.remove(K.streams)
                 if (s.originalOrder != null) p[K.originalOrder] = s.originalOrder.joinToString(",")
                 else p.remove(K.originalOrder)
                 if (s.originalOrderIndices != null) p[K.originalOrderIndices] = s.originalOrderIndices.joinToString(",")
