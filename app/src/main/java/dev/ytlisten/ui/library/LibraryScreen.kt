@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,6 +71,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -86,7 +88,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SortOrder
@@ -132,6 +133,7 @@ import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
+import kotlinx.coroutines.launch
 
 private val tabs = listOf("Tracks", "Channels", "Playlists", "Downloads")
 
@@ -155,7 +157,7 @@ fun LibraryScreen() {
     val context = LocalContext.current
     val tab by app.libraryTab.collectAsStateWithLifecycle()
     val server by app.serverStatus.collectAsStateWithLifecycle()
-    val tracks by model.tracks.collectAsStateWithLifecycle()
+    val overview by model.overview.collectAsStateWithLifecycle()
     val storage by model.storage.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf<Track?>(null) }
     var picking by remember { mutableStateOf<List<Track>?>(null) }
@@ -189,9 +191,8 @@ fun LibraryScreen() {
                                 CircleIconButton(Icons.Rounded.Dns, "Connect to Navidrome", nav::openServer, tint = Slate.colors.textSecondary)
                             }
                         }
-                        val total = tracks?.total.orEmpty()
                         Text(
-                            "${plural(total.size, "track")} · ${formatBytes(storage)} on device",
+                            "${plural(overview.trackCount, "track")} · ${formatBytes(storage)} on device",
                             style = Slate.type.small,
                             color = Slate.colors.textSecondary,
                             maxLines = 1,
@@ -199,7 +200,6 @@ fun LibraryScreen() {
                     }
                 }
             }
-            val active = remember(tracks) { tracks?.total.orEmpty().count { it.downloadState.showInDownloadStatus } }
             SegmentedTabs(
                 tabs,
                 tab,
@@ -208,7 +208,7 @@ fun LibraryScreen() {
                     model.clearSelection()
                     app.libraryTab.value = it
                 },
-                badges = mapOf(3 to active),
+                badges = mapOf(3 to overview.downloadBadgeCount),
             )
             val holder = rememberSaveableStateHolder()
             AnimatedContent(
@@ -223,10 +223,10 @@ fun LibraryScreen() {
             ) { shown ->
                 holder.SaveableStateProvider(shown) {
                     when (shown) {
-                        0 -> TracksTab(model, tracks, bottom, selecting, { menu = it })
+                        0 -> TracksTab(model, bottom, selecting) { menu = it }
                         1 -> ChannelsTab(model, bottom)
-                        2 -> PlaylistsTab(model, tracks?.total.orEmpty(), bottom)
-                        else -> DownloadsTab(model, tracks, storage, bottom) { menu = it }
+                        2 -> PlaylistsTab(model, bottom)
+                        else -> DownloadsTab(model, storage, bottom) { menu = it }
                     }
                 }
             }
@@ -291,7 +291,9 @@ private fun TabList(bottom: Dp, content: LazyListScope.() -> Unit) {
 }
 
 @Composable
-private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, selecting: Boolean, onMenu: (Track) -> Unit) {
+private fun TracksTab(model: LibraryViewModel, bottom: Dp, selecting: Boolean, onMenu: (Track) -> Unit) {
+    val tracks by model.tracks.collectAsStateWithLifecycle()
+    val list = tracks
     val appearance = rememberAppearance()
     val app = LocalApp.current
     val nav = LocalNav.current
@@ -375,7 +377,8 @@ private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, sel
                 )
             }
         }
-        items(list.visible, key = { it.id }, contentType = { "track" }) { track ->
+        itemsIndexed(list.visible, key = { _, track -> track.id }, contentType = { _, _ -> "track" }) { index, track ->
+            val isCurrent = playing.id == track.id
             SwipeToRemove(
                 onRemove = { app.removeTracks(listOf(track)) },
                 modifier = Modifier.animateItem().appear(appearance, track.id),
@@ -389,13 +392,13 @@ private fun TracksTab(model: LibraryViewModel, list: TrackList?, bottom: Dp, sel
                             model.toggle(track.id)
                         } else {
                             focus.clearFocus()
-                            app.play(list.visible, list.visible.indexOfFirst { it.id == track.id })
+                            app.play(list.visible, index)
                         }
                     },
                     onLongClick = { model.toggle(track.id) },
                     onMore = { onMenu(track) },
-                    isCurrent = playing.id == track.id,
-                    isPlaying = playing.playing,
+                    isCurrent = isCurrent,
+                    isPlaying = isCurrent && playing.playing,
                     selectionMode = selecting,
                     selected = track.id in model.selection,
                 )
@@ -499,12 +502,12 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
 }
 
 @Composable
-private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: Dp) {
-    val playlists by model.playlists.collectAsStateWithLifecycle()
+private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
+    val playlists by model.playlistRows.collectAsStateWithLifecycle()
     val app = LocalApp.current
     val nav = LocalNav.current
     val context = LocalContext.current
-    val byId = remember(tracks) { tracks.associateBy { it.id } }
+    val scope = rememberCoroutineScope()
     var creating by rememberSaveable { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf<Playlist?>(null) }
@@ -534,8 +537,8 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
                 )
             }
         } else {
-            items(list, key = { it.id }) { playlist ->
-                val members = remember(playlist, byId) { playlist.trackIds.mapNotNull { byId[it] } }
+            items(list, key = { it.playlist.id }) { entry ->
+                val playlist = entry.playlist
                 Row(
                     Modifier
                         .animateItem()
@@ -544,13 +547,13 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
                         .padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlaylistArt(members, Modifier.size(60.dp))
+                    PlaylistCoverArt(entry.covers, Modifier.size(60.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val length = members.sumOf { it.durationSec.coerceAtLeast(0) }
+                        val length = entry.durationSec
                         Text(
-                            plural(members.size, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
+                            plural(entry.count, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
                             style = Slate.type.small,
                             color = Slate.colors.textSecondary,
                             maxLines = 1,
@@ -580,7 +583,9 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
             Column(Modifier.padding(bottom = 10.dp)) {
                 SectionHeader(playlist.name)
                 SheetAction(Icons.Rounded.Share, "Share playlist", {
-                    close { sharePlaylist(context, playlist.name, playlist.trackIds.mapNotNull { byId[it] }) }
+                    close {
+                        scope.launch { sharePlaylist(context, playlist.name, model.playlistTracks(playlist)) }
+                    }
                 })
                 SheetAction(Icons.Rounded.DriveFileRenameOutline, "Rename", { close { renaming = playlist } })
                 SheetAction(Icons.Rounded.DeleteOutline, "Delete playlist", { close { deleting = playlist } }, danger = true)
@@ -603,16 +608,10 @@ private fun PlaylistsTab(model: LibraryViewModel, tracks: List<Track>, bottom: D
 }
 
 @Composable
-private fun DownloadsTab(model: LibraryViewModel, list: TrackList?, storage: Long, bottom: Dp, onMenu: (Track) -> Unit) {
+private fun DownloadsTab(model: LibraryViewModel, storage: Long, bottom: Dp, onMenu: (Track) -> Unit) {
     val app = LocalApp.current
-    val all = list?.total.orEmpty()
-    val byState = remember(list) { all.groupBy { it.downloadState } }
-    val active = remember(byState) {
-        listOf(DownloadState.DOWNLOADING, DownloadState.RESOLVING, DownloadState.QUEUED).flatMap { byState[it].orEmpty() }
-    }
-    val failed = byState[DownloadState.FAILED].orEmpty()
-    val paused = byState[DownloadState.PAUSED].orEmpty()
-    val done = byState[DownloadState.DONE].orEmpty()
+    val downloads by model.downloads.collectAsStateWithLifecycle()
+    val list = downloads
 
     fun LazyListScope.group(label: String, tracks: List<Track>, action: String? = null, onAction: () -> Unit = {}) {
         if (tracks.isEmpty()) return
@@ -631,13 +630,14 @@ private fun DownloadsTab(model: LibraryViewModel, list: TrackList?, storage: Lon
             item { SkeletonRows(SkeletonKind.Track, 6, Modifier.padding(top = 12.dp)) }
             return@TabList
         }
+        val (trackCount, active, failed, paused, done) = list
         item(key = "storage") { StorageCard(storage, done.size) }
         if (active.isEmpty() && failed.isEmpty() && paused.isEmpty()) {
             item(key = "idle") {
                 EmptyState(
                     Illustration.Download,
                     "Nothing downloading",
-                    if (all.size > done.size) "Tap the download arrow beside a track to keep it offline." else if (done.isEmpty()) "Downloads will appear here." else "Everything in your library is on this device.",
+                    if (trackCount > done.size) "Tap the download arrow beside a track to keep it offline." else if (done.isEmpty()) "Downloads will appear here." else "Everything in your library is on this device.",
                 )
             }
         }

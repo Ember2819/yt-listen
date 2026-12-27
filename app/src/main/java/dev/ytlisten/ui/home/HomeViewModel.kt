@@ -19,9 +19,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 
 data class HomePlaylist(val playlist: Playlist, val covers: List<Track>, val count: Int)
 
@@ -60,24 +60,71 @@ private fun List<Track>.lastHeard(limit: Int, include: (Track) -> Boolean): List
     return top.sortedWith(order.reversed())
 }
 
+internal class HomePlaylistCache {
+    private data class Membership(val playlist: Playlist, val coverIndices: List<Int>, val count: Int)
+
+    private var previousTrackIds: List<String> = emptyList()
+    private var previousPlaylists: List<Playlist> = emptyList()
+    private var memberships: List<Membership> = emptyList()
+
+    fun resolve(tracks: List<Track>, playlists: List<Playlist>): List<HomePlaylist> {
+        if (playlists.isEmpty()) {
+            previousTrackIds = emptyList()
+            previousPlaylists = emptyList()
+            memberships = emptyList()
+            return emptyList()
+        }
+        // Reuse the member positions while progress updates leave the ordered track IDs intact.
+        if (playlists != previousPlaylists || !sameTrackIds(tracks)) {
+            val indexById = HashMap<String, Int>()
+            tracks.forEachIndexed { index, track -> indexById[track.id] = index }
+            memberships = playlists.map { playlist ->
+                val coverIndices = ArrayList<Int>(4)
+                var count = 0
+                for (id in playlist.trackIds) {
+                    val index = indexById[id] ?: continue
+                    if (coverIndices.size < 4) coverIndices.add(index)
+                    count++
+                }
+                Membership(playlist, coverIndices, count)
+            }
+            previousTrackIds = tracks.map { it.id }
+            previousPlaylists = playlists
+        }
+        return memberships.map { membership ->
+            HomePlaylist(membership.playlist, membership.coverIndices.map(tracks::get), membership.count)
+        }
+    }
+
+    private fun sameTrackIds(tracks: List<Track>): Boolean {
+        if (tracks.size != previousTrackIds.size) return false
+        tracks.forEachIndexed { index, track -> if (track.id != previousTrackIds[index]) return false }
+        return true
+    }
+}
+
 /** [all] arrives in most-recently-added order. Keep that order for playback from each shelf. */
 internal fun homeState(
     all: List<Track>,
     channels: List<SavedChannel>,
     playlists: List<Playlist>,
     hidden: Set<String>,
+    playlistCache: HomePlaylistCache = HomePlaylistCache(),
 ): HomeState {
     val tracks = if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
-    val byId = if (playlists.isEmpty()) emptyMap() else tracks.associateBy { it.id }
-    val collections = playlists.map { playlist ->
-        val covers = playlist.trackIds.asSequence().mapNotNull(byId::get).take(4).toList()
-        HomePlaylist(playlist, covers, playlist.trackIds.count { it in byId })
-    }
+    val collections = playlistCache.resolve(tracks, playlists)
     val playlistShortcuts = collections.asSequence().filter { it.count > 0 }.take(2).toList()
         .ifEmpty { collections.take(2) }
     val slots = 6 - playlistShortcuts.size
     val resume = tracks.lastHeard(10) { it.isResumable() }
-    val offline = tracks.filter { it.downloadState == DownloadState.DONE && it.localPath != null }
+    val offline = mutableListOf<Track>()
+    val downloads = mutableListOf<Track>()
+    val favourites = mutableListOf<Track>()
+    for (track in tracks) {
+        if (track.downloadState == DownloadState.DONE && track.localPath != null) offline.add(track)
+        if (track.downloadState.showInDownloadStatus) downloads.add(track)
+        if (track.favorite) favourites.add(track)
+    }
     // Give finished tracks priority here. Incomplete ones already have a dedicated resume shelf.
     val history = tracks.lastHeard(slots + resume.size) { it.lastPlayedAt != null || it.playCount > 0 }
     val shortcuts = (
@@ -90,23 +137,26 @@ internal fun homeState(
         shortcuts = shortcuts,
         playlistShortcuts = playlistShortcuts,
         continueListening = resume,
-        downloads = tracks.filter { it.downloadState.showInDownloadStatus },
+        downloads = downloads,
         offline = offline,
         recent = tracks.take(12),
-        favourites = tracks.filter { it.favorite },
+        favourites = favourites,
         channels = channels,
         playlists = collections,
     )
 }
 
 class HomeViewModel(private val deps: UiDeps, private val app: AppViewModel) : ViewModel() {
+    private val playlistCache = HomePlaylistCache()
+
     val state: StateFlow<HomeState?> = combine(
         deps.library.tracks(SortOrder.RECENTLY_ADDED),
         deps.library.channels(),
         deps.library.playlists(),
         app.hidden,
-        ::homeState,
-    ).flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    ) { tracks, channels, playlists, hidden ->
+        homeState(tracks, channels, playlists, hidden, playlistCache)
+    }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(5000), null)
 
     var refreshing by mutableStateOf(false)
         private set

@@ -194,14 +194,15 @@ fun HomeScreen() {
                             } else {
                                 item { ShelfTitle(plural(tracks.size, "track"), "Shuffle") { app.play(tracks, shuffle = true) } }
                                 itemsIndexed(tracks, key = { _, it -> it.id }, contentType = { _, _ -> "track" }) { index, track ->
+                                    val current = playing.id == track.id
                                     TrackRow(track, { app.play(tracks, index) }, onMore = { menu = track },
-                                        onLongClick = { menu = track }, isCurrent = playing.id == track.id, isPlaying = playing.playing)
+                                        onLongClick = { menu = track }, isCurrent = current, isPlaying = current && playing.playing)
                                 }
                             }
                         }
                         else -> {
                             if (home.shortcuts.isNotEmpty() || home.playlistShortcuts.isNotEmpty()) {
-                                item("shortcuts") { Shortcuts(home, playing, showMenu) }
+                                item("shortcuts") { Shortcuts(home.shortcuts, home.playlistShortcuts, playing, showMenu) }
                             }
                             if (home.continueListening.isNotEmpty()) {
                                 item("resume") {
@@ -320,10 +321,10 @@ private fun FilterRow(filter: Filter, select: (Filter) -> Unit, narrow: Boolean)
 }
 
 @Composable
-private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) -> Unit) {
+private fun Shortcuts(tracks: List<Track>, playlists: List<HomePlaylist>, playing: PlaybackMarker, onMenu: (Track) -> Unit) {
     val nav = LocalNav.current
     val app = LocalApp.current
-    val total = home.shortcuts.size + home.playlistShortcuts.size
+    val total = tracks.size + playlists.size
     val colors = Slate.colors
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         val columns = when {
@@ -341,8 +342,8 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(columns) { offset ->
                         val index = start + offset
-                        val track = home.shortcuts.getOrNull(index)
-                        val entry = home.playlistShortcuts.getOrNull(index - home.shortcuts.size)
+                        val track = tracks.getOrNull(index)
+                        val entry = playlists.getOrNull(index - tracks.size)
                         if (track == null && entry == null) {
                             Spacer(Modifier.weight(1f))
                             return@repeat
@@ -356,7 +357,7 @@ private fun Shortcuts(home: HomeState, playing: PlaybackMarker, onMenu: (Track) 
                                         when {
                                             entry != null -> nav.openPlaylist(entry.playlist.id)
                                             track != null && track.isResumable() -> app.resume(track)
-                                            else -> app.play(home.shortcuts, index)
+                                            else -> app.play(tracks, index)
                                         }
                                     },
                                     onLongClick = track?.let { { onMenu(it) } },

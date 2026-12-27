@@ -53,4 +53,50 @@ class HomeStateTest {
         assertFalse(homeState(emptyList(), emptyList(), listOf(empty), emptySet()).isEmpty)
         assertTrue(homeState(emptyList(), emptyList(), emptyList(), emptySet()).isEmpty)
     }
+
+    @Test fun cachedPlaylistMembershipTracksHiddenIdsAndPlaylistEdits() {
+        val tracks = List(6) { base.copy(id = it.toString()) }
+        val playlist = Playlist(1, "Test", listOf("missing", "5", "4", "3", "2", "1", "0"), 0)
+        val cache = HomePlaylistCache()
+        fun entry(list: Playlist = playlist, hidden: Set<String> = emptySet()) =
+            homeState(tracks, emptyList(), listOf(list), hidden, cache).playlists.single()
+
+        assertEquals(listOf("5", "4", "3", "2"), entry().covers.map { it.id })
+        val reordered = cache.resolve(tracks.reversed(), listOf(playlist)).single()
+        assertEquals(listOf("5", "4", "3", "2"), reordered.covers.map { it.id })
+        val hidden = entry(hidden = setOf("5"))
+        assertEquals(5, hidden.count)
+        assertEquals(listOf("4", "3", "2", "1"), hidden.covers.map { it.id })
+        assertEquals(6, entry().count)
+        val edited = entry(playlist.copy(name = "Edited", trackIds = listOf("0", "missing", "1")))
+        assertEquals("Edited", edited.playlist.name)
+        assertEquals(2, edited.count)
+        assertEquals(listOf("0", "1"), edited.covers.map { it.id })
+    }
+
+    @Test fun progressUpdatesDoNotWalkLargePlaylistReferencesAgain() {
+        val tracks = List(5_000) { base.copy(id = it.toString(), downloadState = DownloadState.DOWNLOADING) }
+        val ids = tracks.map { it.id }
+        var reads = 0
+        val refs = object : AbstractList<String>() {
+            override val size = ids.size
+            override fun get(index: Int): String {
+                reads++
+                return ids[index]
+            }
+        }
+        val playlists = List(20) { Playlist(it.toLong(), "Playlist $it", refs, 0) }
+        val cache = HomePlaylistCache()
+        cache.resolve(tracks, playlists)
+        assertEquals(100_000, reads)
+
+        repeat(10) { step ->
+            val updated = tracks.toMutableList()
+            updated[0] = tracks[0].copy(progress = (step + 1) / 10f)
+            val result = cache.resolve(updated, playlists)
+            assertEquals(updated[0], result.first().covers.first())
+            assertEquals(tracks.size, result.last().count)
+        }
+        assertEquals(100_000, reads)
+    }
 }

@@ -1,0 +1,84 @@
+package dev.ytlisten.ui.library
+
+import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.Playlist
+import dev.ytlisten.core.Track
+
+data class TrackList(
+    /** Everything in the library, ignoring the filters. */
+    val total: List<Track>,
+    val visible: List<Track>,
+)
+
+internal fun filterLibraryTracks(all: List<Track>, needle: String, favourites: Boolean): TrackList {
+    val visible = if (needle.isEmpty() && !favourites) all else all.filter {
+        (!favourites || it.favorite) &&
+            (needle.isEmpty() || it.title.contains(needle, true) || it.channelName.contains(needle, true))
+    }
+    return TrackList(all, visible)
+}
+
+internal data class LibraryOverview(val trackCount: Int, val downloadBadgeCount: Int)
+
+internal data class LibraryDownloads(
+    val trackCount: Int,
+    val active: List<Track>,
+    val failed: List<Track>,
+    val paused: List<Track>,
+    val done: List<Track>,
+)
+
+internal fun groupLibraryDownloads(tracks: List<Track>): LibraryDownloads {
+    val downloading = mutableListOf<Track>()
+    val resolving = mutableListOf<Track>()
+    val queued = mutableListOf<Track>()
+    val failed = mutableListOf<Track>()
+    val paused = mutableListOf<Track>()
+    val done = mutableListOf<Track>()
+    for (track in tracks) {
+        when (track.downloadState) {
+            DownloadState.DOWNLOADING -> downloading.add(track)
+            DownloadState.RESOLVING -> resolving.add(track)
+            DownloadState.QUEUED -> queued.add(track)
+            DownloadState.FAILED -> failed.add(track)
+            DownloadState.PAUSED -> paused.add(track)
+            DownloadState.DONE -> done.add(track)
+            DownloadState.STREAMING -> Unit
+        }
+    }
+    downloading.addAll(resolving)
+    downloading.addAll(queued)
+    return LibraryDownloads(tracks.size, downloading, failed, paused, done)
+}
+
+internal data class LibraryPlaylist(
+    val playlist: Playlist,
+    val covers: List<String?>,
+    val count: Int,
+    val durationSec: Long,
+)
+
+// A change to progress or listening history cannot change the playlist rows.
+internal fun samePlaylistMetadata(previous: List<Track>, current: List<Track>): Boolean =
+    previous.size == current.size && previous.indices.all { index ->
+        val old = previous[index]
+        val new = current[index]
+        old.id == new.id && old.thumbnailUrl == new.thumbnailUrl && old.durationSec == new.durationSec
+    }
+
+internal fun summarizePlaylists(tracks: List<Track>, playlists: List<Playlist>): List<LibraryPlaylist> {
+    if (playlists.isEmpty()) return emptyList()
+    val byId = tracks.associateBy { it.id }
+    return playlists.map { playlist ->
+        val covers = ArrayList<String?>(4)
+        var count = 0
+        var durationSec = 0L
+        for (id in playlist.trackIds) {
+            val track = byId[id] ?: continue
+            if (covers.size < 4) covers.add(track.thumbnailUrl)
+            count++
+            durationSec += track.durationSec.coerceAtLeast(0)
+        }
+        LibraryPlaylist(playlist, covers, count, durationSec)
+    }
+}
