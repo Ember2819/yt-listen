@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.library
 
+import android.os.StatFs
 import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.appear
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
@@ -80,12 +81,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,7 +106,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SortOrder
@@ -148,7 +154,9 @@ import dev.ytlisten.ui.server.ServerStatus
 import dev.ytlisten.ui.theme.Motion
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val tabs = listOf("Tracks", "Channels", "Playlists", "Downloads")
 private const val DOWNLOADS_TAB = 3
@@ -802,8 +810,31 @@ private fun DownloadsTab(model: LibraryViewModel, storage: Long, layout: TabLayo
 @Composable
 private fun StorageCard(bytes: Long, count: Int) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val completedBytes by rememberUpdatedState(bytes)
+    var freeBytes by remember(context) { mutableStateOf<Long?>(null) }
+    var resumeCount by remember(lifecycle) { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeCount++ }
+    LaunchedEffect(context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            // The first emission refreshes on start. A resume can also happen without a new start.
+            snapshotFlow { completedBytes to resumeCount }.collect {
+                freeBytes = withContext(Dispatchers.IO) {
+                    try {
+                        val directory = context.filesDir ?: return@withContext null
+                        StatFs(directory.absolutePath).availableBytes.takeIf { it >= 0 }
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                }
+            }
+        }
+    }
+
     val colors = Slate.colors
-    val free = remember(bytes) { context.filesDir.usableSpace }
+    val free = freeBytes
     val shape = RoundedCornerShape(Radius.l)
     Column(
         Modifier
@@ -814,16 +845,28 @@ private fun StorageCard(bytes: Long, count: Int) {
             .padding(horizontal = 18.dp, vertical = 16.dp)
             .semantics(mergeDescendants = true) {},
     ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(formatBytes(bytes), style = Slate.type.monoLarge.copy(fontSize = 34.sp, lineHeight = 40.sp))
-            Spacer(Modifier.weight(1f))
-            Text("${formatBytes(free)} free", Modifier.padding(bottom = 5.dp), style = Slate.type.mono, color = colors.textTertiary)
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Column(Modifier.alignByBaseline().padding(end = 12.dp)) {
+                Text(formatBytes(bytes), style = Slate.type.monoLarge.copy(fontSize = 34.sp, lineHeight = 40.sp))
+                Text("Storage used", style = Slate.type.small, color = colors.textSecondary)
+            }
+            Text(
+                if (free == null) "Free space unavailable" else "${formatBytes(free)} free",
+                Modifier.alignByBaseline(),
+                style = Slate.type.mono,
+                color = colors.textTertiary,
+            )
         }
-        Text("Storage used", style = Slate.type.small, color = colors.textSecondary)
-        // Share of the space this app could ever use that it is using now.
-        val share = if (bytes + free > 0) (bytes.toFloat() / (bytes + free)) else 0f
         Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)).background(colors.hairline)) {
-            if (bytes > 0) Box(Modifier.fillMaxWidth(share.coerceIn(0.02f, 1f)).height(6.dp).clip(RoundedCornerShape(50)).background(colors.accent))
+            if (bytes > 0 && free != null) {
+                // Share of the currently used plus available space occupied by downloads.
+                val share = (bytes / (bytes.toDouble() + free)).toFloat()
+                Box(Modifier.fillMaxWidth(share.coerceIn(0.02f, 1f)).height(6.dp).clip(RoundedCornerShape(50)).background(colors.accent))
+            }
         }
         Text(
             plural(count, "track") + " available offline",
