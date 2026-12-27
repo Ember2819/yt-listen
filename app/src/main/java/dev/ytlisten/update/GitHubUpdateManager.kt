@@ -326,9 +326,8 @@ class GitHubUpdateManager(
 
     internal fun showConfirmation(confirmation: ActiveInstallSession.Confirmation<Intent>, launch: (Intent) -> Unit) {
         onInstallStatus(confirmation.sessionId, needsConfirmation = true) {
-            val request = installSession.take(confirmation) ?: return@onInstallStatus null
             try {
-                launch(request)
+                installSession.launch(confirmation, launch)
                 null
             } catch (e: Exception) {
                 Log.w(TAG, "Couldn't open installer", e)

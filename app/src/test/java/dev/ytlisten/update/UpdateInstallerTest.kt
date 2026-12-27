@@ -87,8 +87,10 @@ class UpdateInstallerTest {
         active.defer(17, "install")
         val first = requireNotNull(active.confirmations.value)
         active.defer(18, "unrelated session")
-        assertEquals("install", active.take(first))
-        assertNull(active.take(first))
+        val launches = mutableListOf<String>()
+        active.launch(first) { launches += it }
+        active.launch(first) { error("Same confirmation opened twice") }
+        assertEquals(listOf("install"), launches)
         assertNull(active.confirmations.value)
         assertEquals(InstallOutcome.Success, active.receive(17) { InstallOutcome.Success })
     }
@@ -103,9 +105,9 @@ class UpdateInstallerTest {
         active.commit(18, Job()) {}
         active.defer(18, "aborted")
         val aborted = requireNotNull(active.confirmations.value)
-        assertNull(active.take(dismissed))
+        active.launch(dismissed) { error("Dismissed confirmation opened") }
         assertEquals(InstallOutcome.Aborted, active.receive(18) { InstallOutcome.Aborted })
-        assertNull(active.take(aborted))
+        active.launch(aborted) { error("Aborted confirmation opened") }
         assertNull(active.confirmations.value)
     }
 
@@ -115,8 +117,10 @@ class UpdateInstallerTest {
         active.defer(17, "old")
         val old = requireNotNull(active.confirmations.value)
         active.defer(17, "new")
-        assertNull(active.take(old))
-        assertEquals("new", active.take(requireNotNull(active.confirmations.value)))
+        active.launch(old) { error("Stale confirmation opened") }
+        val launches = mutableListOf<String>()
+        active.launch(requireNotNull(active.confirmations.value)) { launches += it }
+        assertEquals(listOf("new"), launches)
     }
 
     @Test fun aDeferredConfirmationSurvivesProcessLossUntilConsumed() {
@@ -127,10 +131,24 @@ class UpdateInstallerTest {
         first.defer(33, "stale")
         val recreated = record.restore()
         val confirmation = requireNotNull(recreated.confirmations.value)
-        assertEquals("install", recreated.take(confirmation))
+        recreated.launch(confirmation) {
+            assertEquals("install", it)
+            assertEquals("install", record.restore().confirmations.value?.request)
+        }
         assertNull(record.restore().confirmations.value)
         assertEquals(InstallOutcome.Success, record.restore().receive(32) { InstallOutcome.Success })
         assertNull(record.sessionId)
+    }
+
+    @Test fun finishingALaunchCannotEraseASubsequentConfirmation() {
+        val record = SessionRecord()
+        val active = record.restore()
+        active.commit(18, Job()) {}
+        active.defer(18, "first")
+        active.launch(requireNotNull(active.confirmations.value)) {
+            active.defer(18, "second")
+        }
+        assertEquals("second", record.restore().confirmations.value?.request)
     }
 
     @Test fun restoreCannotResurrectDismissalsOrReplaceFreshCallbacks() {

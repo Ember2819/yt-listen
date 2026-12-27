@@ -26,13 +26,15 @@ internal class InstallSessionStore(private val app: Context) {
      * with additional data still works in memory but cannot safely be reconstructed from these fields.
      */
     fun saveRequest(id: Int, request: Intent?) {
-        val standard = request != null && request.action != null && request.`package` != null &&
-            request.component == null && request.selector == null && request.data == null &&
-            request.type == null && request.clipData == null && request.categories.isNullOrEmpty() &&
-            request.extras?.size() == 1 && request.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) == id
+        val standard = request?.takeIf {
+            it.action != null && it.`package` != null && it.component == null && it.selector == null &&
+                it.data == null && it.type == null && it.clipData == null && it.categories.isNullOrEmpty() &&
+                it.extras?.size() == 1 && it.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) == id
+        }
         prefs.edit(commit = true) {
-            putString("action", if (standard) request?.action else null)
-            putString("installer", if (standard) request?.`package` else null)
+            putString("action", standard?.action)
+            putString("installer", standard?.`package`)
+            if (standard == null) remove("flags") else putInt("flags", standard.flags)
         }
     }
 
@@ -44,6 +46,7 @@ internal class InstallSessionStore(private val app: Context) {
             save(null)
             return null
         }
-        return Intent(action).setPackage(installer).putExtra(PackageInstaller.EXTRA_SESSION_ID, id)
+        return Intent(action).setPackage(installer).setFlags(prefs.getInt("flags", 0))
+            .putExtra(PackageInstaller.EXTRA_SESSION_ID, id)
     }
 }

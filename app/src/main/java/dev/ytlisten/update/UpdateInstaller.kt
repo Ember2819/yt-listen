@@ -141,12 +141,14 @@ internal class ActiveInstallSession<T : Any>(
         pending.value = Confirmation(sessionId, request)
     }
 
-    fun take(confirmation: Confirmation<T>): T? {
-        if (pending.value !== confirmation) return null
+    fun launch(confirmation: Confirmation<T>, start: (T) -> Unit) {
+        if (pending.value !== confirmation) return
         pending.value = null
-        if (confirmation.sessionId != read()) return null
-        saveRequest(confirmation.sessionId, null)
-        return confirmation.request
+        val id = confirmation.sessionId
+        if (id != read()) return
+        // Keep the durable copy until Android accepts the launch. A failed launch ends the session.
+        start(confirmation.request)
+        if (pending.value == null && id == read()) saveRequest(id, null)
     }
 
     /** A confirmation keeps the session active until a terminal result arrives. */
