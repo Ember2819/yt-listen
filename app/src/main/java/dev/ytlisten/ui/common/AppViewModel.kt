@@ -22,10 +22,13 @@ import dev.ytlisten.ui.components.ToastState
 import dev.ytlisten.ui.server.serverStatus
 import dev.ytlisten.ui.settings.LibraryTransfer
 import dev.ytlisten.ui.theme.Wallpaper
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -170,7 +173,9 @@ class AppViewModel internal constructor(
                 // Saving an imported playlist may have restored just one track from a selection.
                 if (pending[id] != coroutineContext.job) return@forEach
                 pending.remove(id)
-                attempt { library.removeTrack(id) }.onFailure { message("Couldn't remove a track") }
+                attempt { library.removeTrack(id) }
+                    .onSuccess { pendingQueueAdditions.forEach { it.removedIds += id } }
+                    .onFailure { message("Couldn't remove a track") }
             }
             hiddenIds.update { it - ids.filterNot(pending::containsKey).toSet() }
         }
@@ -248,10 +253,22 @@ class AppViewModel internal constructor(
 
     private var pendingPlayback: Job? = null
     private var playbackGeneration = 0L
+    private var queueAdditionJobs: Job? = null
+    private val pendingQueueAdditions = ArrayDeque<QueueAddition>()
+
+    private class QueueAddition {
+        val turn = CompletableDeferred<Unit>()
+        // A pending addition can outlast the undo window, when the ID leaves hiddenIds.
+        val removedIds = mutableSetOf<String>()
+    }
 
     private fun supersedePlayback() {
         playbackGeneration++
         pendingPlayback?.cancel()
+        val oldAdditions = queueAdditionJobs
+        queueAdditionJobs = null
+        pendingQueueAdditions.clear()
+        oldAdditions?.cancel()
     }
 
     fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
@@ -295,9 +312,10 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun visibleTracks(tracks: List<Track>): List<Track> {
+    private fun visibleTracks(tracks: List<Track>, removedIds: Set<String> = emptySet()): List<Track> {
         val hidden = hiddenIds.value
-        return if (hidden.isEmpty()) tracks else tracks.filterNot { it.id in hidden }
+        if (hidden.isEmpty() && removedIds.isEmpty()) return tracks
+        return tracks.filterNot { it.id in hidden || it.id in removedIds }
     }
 
     private fun startAvailablePlayback(tracks: List<Track>, selectedId: String?, shuffle: Boolean) {
@@ -322,29 +340,35 @@ class AppViewModel internal constructor(
         return job
     }
 
-    fun playNext(video: VideoItem) = perform { playNextTrack(trackFor(video)) }
+    fun playNext(video: VideoItem) = queueTrack(playNext = true) { trackFor(video) }
 
-    fun enqueue(video: VideoItem) = perform { enqueueTrack(trackFor(video)) }
+    fun enqueue(video: VideoItem) = queueTrack(playNext = false) { trackFor(video) }
 
-    fun playNextTrack(track: Track) = queueTrack(track, playNext = true)
+    fun playNextTrack(track: Track) {
+        queueTrack(playNext = true) { track }
+    }
 
-    fun enqueueTrack(track: Track) = queueTrack(track, playNext = false)
+    fun enqueueTrack(track: Track) {
+        queueTrack(playNext = false) { track }
+    }
 
     /** Resolves playlist tracks in saved order and appends the playable ones as a single batch. */
     fun enqueuePlaylist(loadTracks: suspend () -> List<Track>) {
-        val generation = playbackGeneration
-        perform("Couldn't add the playlist to the queue") {
+        queueAddition("Couldn't add the playlist to the queue", resolve = {
             val visible = visibleTracks(loadTracks())
-            if (visible.isEmpty() || generation != playbackGeneration) return@perform
-            val playable = if (deps.hasNetwork()) visible else offlineTracks(visible)
-            // An explicit play selection made during the check supersedes this addition.
-            if (generation != playbackGeneration) return@perform
+            when {
+                visible.isEmpty() -> null
+                deps.hasNetwork() -> visible
+                else -> offlineTracks(visible)
+            }
+        }) { playable ->
+            if (playable == null) return@queueAddition
             if (playable.isEmpty()) {
                 message(OFFLINE_PLAYBACK_MESSAGE)
-                return@perform
+                return@queueAddition
             }
-            val available = visibleTracks(playable)
-            if (available.isEmpty()) return@perform
+            val available = visibleTracks(playable, removedIds)
+            if (available.isEmpty()) return@queueAddition
             pendingPlayback?.cancel()
             requestNotifications()
             player.addToQueue(available)
@@ -352,7 +376,8 @@ class AppViewModel internal constructor(
         }
     }
 
-    private fun queueTrack(track: Track, playNext: Boolean) {
+    private fun queueTrack(playNext: Boolean, resolve: suspend () -> Track): Job = queueAddition(resolve = resolve) { track ->
+        if (track.id in hiddenIds.value || track.id in removedIds) return@queueAddition
         pendingPlayback?.cancel()
         requestNotifications()
         if (playNext) {
@@ -361,6 +386,36 @@ class AppViewModel internal constructor(
         } else {
             player.addToQueue(track)
             confirmQueueAction("Added to queue")
+        }
+    }
+
+    private fun <T> queueAddition(
+        failure: String = "That didn't work",
+        resolve: suspend () -> T,
+        commit: QueueAddition.(T) -> Unit,
+    ): Job {
+        val generation = playbackGeneration
+        val jobs = queueAdditionJobs ?: SupervisorJob(viewModelScope.coroutineContext.job).also { queueAdditionJobs = it }
+        val addition = QueueAddition()
+        pendingQueueAdditions.addLast(addition)
+        if (pendingQueueAdditions.size == 1) addition.turn.complete(Unit)
+
+        // Start resolving immediately. Only the player command waits behind earlier taps.
+        return viewModelScope.launch(jobs, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val resolved = attempt { resolve() }
+                addition.turn.await()
+                ensureActive()
+                if (generation == playbackGeneration) {
+                    attempt { addition.commit(resolved.getOrThrow()) }.onFailure { message(failure) }
+                }
+            } finally {
+                if (generation == playbackGeneration) {
+                    val wasFirst = pendingQueueAdditions.firstOrNull() === addition
+                    pendingQueueAdditions.remove(addition)
+                    if (wasFirst) pendingQueueAdditions.firstOrNull()?.turn?.complete(Unit)
+                }
+            }
         }
     }
 

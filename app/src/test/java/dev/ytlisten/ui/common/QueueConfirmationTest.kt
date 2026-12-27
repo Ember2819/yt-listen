@@ -11,11 +11,13 @@ import dev.ytlisten.core.hasLocalAudioFile
 import dev.ytlisten.ui.preview.FakeContainer
 import dev.ytlisten.ui.preview.FakePlayerController
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
@@ -54,10 +56,10 @@ class QueueConfirmationTest {
     private fun startApp(
         player: PlayerController,
         library: LibraryRepository = base.library,
-        online: Boolean = true,
+        hasNetwork: () -> Boolean = { true },
         offlineDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) {
-        app = AppViewModel(UiDeps(base.settings, base.search, library, player, hasNetwork = { online }), offlineDispatcher)
+        app = AppViewModel(UiDeps(base.settings, base.search, library, player, hasNetwork = hasNetwork), offlineDispatcher)
     }
 
     @Test fun bothConfirmationsOpenTheQueueWithoutChangingPlayback() = runTest {
@@ -202,7 +204,7 @@ class QueueConfirmationTest {
         val hidden = tracks[1].downloadedAt(files.newFile("hidden").apply { writeBytes(byteArrayOf(1)) })
         val last = tracks[0].downloadedAt(files.newFile("last").apply { writeBytes(byteArrayOf(1)) })
         val savedOrder = listOf(first, missing, hidden, last)
-        startApp(player, library, online = false, offlineDispatcher = StandardTestDispatcher(offline))
+        startApp(player, library, hasNetwork = { false }, offlineDispatcher = StandardTestDispatcher(offline))
 
         app.enqueuePlaylist { savedOrder }
         runCurrent()
@@ -232,7 +234,7 @@ class QueueConfirmationTest {
         val library = object : LibraryRepository by base.library {
             override fun hasOfflineAudio(track: Track) = true
         }
-        startApp(player, library, online = false, offlineDispatcher = StandardTestDispatcher(offline))
+        startApp(player, library, hasNetwork = { false }, offlineDispatcher = StandardTestDispatcher(offline))
 
         app.enqueuePlaylist { tracks.take(2) }
         runCurrent()
@@ -244,6 +246,136 @@ class QueueConfirmationTest {
         assertEquals(listOf(tracks.last()), newer.queue)
         assertEquals(newer, player.state.value)
         assertNull(app.toasts.current)
+    }
+
+    @Test fun pendingSingleTrackAdditionsCannotCancelNewerPlayNow() = runTest {
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val added = CompletableDeferred<Track>()
+        val played = CompletableDeferred<Track>()
+        val lookups = mutableListOf<String>()
+        val library = object : LibraryRepository by base.library {
+            override fun track(id: String) = flow<Track?> {
+                lookups += id
+                emit(if (id == tracks[0].id) added.await() else played.await())
+            }
+        }
+        startApp(player, library)
+
+        app.playNext(tracks[0].asVideo())
+        app.enqueue(tracks[0].asVideo())
+        runCurrent()
+        val playNow = app.playNow(tracks[1].asVideo())
+        runCurrent()
+        assertEquals(listOf(tracks[0].id, tracks[0].id, tracks[1].id), lookups)
+
+        added.complete(tracks[0])
+        runCurrent()
+        assertTrue(playNow.isActive)
+        assertTrue(player.state.value.queue.isEmpty())
+        assertNull(app.toasts.current)
+
+        played.complete(tracks[1])
+        runCurrent()
+        assertEquals(listOf(tracks[1]), player.state.value.queue)
+        assertEquals(tracks[1], player.state.value.current)
+    }
+
+    @Test fun additionsCommitInTapOrderWhileAnOfflineFileCheckIsPending() = runTest {
+        val offline = TestCoroutineScheduler()
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val resolved = CompletableDeferred<Track>()
+        var online = false
+        var onlinePlaylistLoaded = false
+        val library = object : LibraryRepository by base.library {
+            override fun track(id: String) = flow<Track?> { emit(resolved.await()) }
+            override fun hasOfflineAudio(track: Track) = true
+        }
+        startApp(player, library, hasNetwork = { online }, offlineDispatcher = StandardTestDispatcher(offline))
+
+        app.enqueuePlaylist { listOf(tracks[0]) }
+        runCurrent()
+        online = true
+        app.enqueue(tracks[1].asVideo())
+        app.enqueuePlaylist {
+            onlinePlaylistLoaded = true
+            listOf(tracks[2])
+        }
+        app.enqueueTrack(tracks[3])
+        runCurrent()
+        assertTrue(onlinePlaylistLoaded)
+        resolved.complete(tracks[1])
+        runCurrent()
+        assertTrue(player.state.value.queue.isEmpty())
+        assertNull(app.toasts.current)
+
+        offline.runCurrent()
+        runCurrent()
+        assertEquals(tracks, player.state.value.queue)
+        assertEquals(tracks[0], player.state.value.current)
+        assertTrue(player.state.value.isPlaying)
+    }
+
+    @Test fun newGenerationCanAddToTheQueueBeforeAnOldFileCheckReturns() = runTest {
+        val offline = TestCoroutineScheduler()
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val library = object : LibraryRepository by base.library {
+            override fun hasOfflineAudio(track: Track) = true
+        }
+        startApp(player, library, hasNetwork = { false }, offlineDispatcher = StandardTestDispatcher(offline))
+
+        app.enqueuePlaylist { listOf(tracks[0]) }
+        app.enqueueTrack(tracks[1])
+        runCurrent()
+        app.play(listOf(tracks[2]))
+        app.enqueueTrack(tracks[3])
+        runCurrent()
+        assertEquals(tracks.drop(2), player.state.value.queue)
+
+        offline.runCurrent()
+        runCurrent()
+        assertEquals(tracks.drop(2), player.state.value.queue)
+    }
+
+    @Test fun cancelledAndFailedAdditionsLeaveLaterRequestsInOrder() = runTest {
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val first = CompletableDeferred<Track>()
+        val failed = CompletableDeferred<List<Track>>()
+        val library = object : LibraryRepository by base.library {
+            override fun track(id: String) = flow<Track?> { emit(first.await()) }
+        }
+        startApp(player, library)
+
+        val firstAddition = app.enqueue(tracks[0].asVideo())
+        val cancelled = app.enqueue(tracks[1].asVideo())
+        app.enqueuePlaylist { failed.await() }
+        app.enqueueTrack(tracks[3])
+        cancelled.cancel()
+        failed.completeExceptionally(IllegalStateException("Playlist lookup failed"))
+        runCurrent()
+        assertTrue(player.state.value.queue.isEmpty())
+
+        firstAddition.cancel()
+        runCurrent()
+        assertEquals(listOf(tracks[3]), player.state.value.queue)
+        assertEquals(tracks[3], player.state.value.current)
+    }
+
+    @Test fun additionsSkipTracksDeletedWhileWaitingForTheirTurn() = runTest {
+        val player = FakePlayerController(emptyList(), simulate = false)
+        val first = CompletableDeferred<List<Track>>()
+        startApp(player)
+
+        app.enqueuePlaylist { first.await() }
+        app.enqueueTrack(tracks[1])
+        app.enqueuePlaylist { tracks.drop(1) }
+        app.removeTracks(tracks.subList(1, 3))
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(app.hidden.value.isEmpty())
+
+        first.complete(listOf(tracks[0]))
+        runCurrent()
+        assertEquals(listOf(tracks[0], tracks[3]), player.state.value.queue)
     }
 
     private fun Track.downloadedAt(file: File) = copy(downloadState = DownloadState.DONE, localPath = file.path)
