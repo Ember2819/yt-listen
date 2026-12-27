@@ -8,7 +8,11 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -71,6 +75,12 @@ fun NavHostController.switchTab(index: Int) {
 /** Pops anything pushed over a tab's root. False when there was nothing to pop. */
 fun NavHostController.popToTab(index: Int): Boolean = popBackStack(tabRoutes[index], inclusive = false)
 
+private const val UPDATES_FOCUS_REQUEST = "updatesFocusRequest"
+
+internal fun NavBackStackEntry.requestUpdatesFocus(request: String) {
+    savedStateHandle[UPDATES_FOCUS_REQUEST] = request
+}
+
 @Composable
 private fun Page(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize()) { content() }
@@ -101,7 +111,18 @@ fun ListenNavHost(controller: NavHostController, modifier: Modifier = Modifier) 
         composable<HomeRoute> { Page { HomeScreen() } }
         composable<SearchRoute> { Page { SearchScreen() } }
         composable<LibraryRoute> { Page { LibraryScreen() } }
-        composable<SettingsRoute> { Page { SettingsScreen() } }
+        composable<SettingsRoute> { entry ->
+            val handle = entry.savedStateHandle
+            val requests = remember(entry) { handle.getStateFlow<String?>(UPDATES_FOCUS_REQUEST, null) }
+            val request by requests.collectAsStateWithLifecycle()
+            Page {
+                SettingsScreen(updatesFocusRequest = request) { handled ->
+                    if (handle.get<String>(UPDATES_FOCUS_REQUEST) == handled) {
+                        handle.set<String?>(UPDATES_FOCUS_REQUEST, null)
+                    }
+                }
+            }
+        }
         composable<ChannelRoute> { entry -> Page { ChannelScreen(entry.toRoute<ChannelRoute>().id) } }
         composable<PlaylistRoute> { entry -> Page { PlaylistScreen(entry.toRoute<PlaylistRoute>().id) } }
         composable<StatsRoute> { Page { StatsScreen() } }

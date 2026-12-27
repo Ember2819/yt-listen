@@ -111,13 +111,13 @@ fun YtListenRoot(
     container: AppContainer,
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
-    openSettings: Boolean = false,
-    onOpenSettingsConsumed: () -> Unit = {},
+    updatesRequest: String? = null,
+    onUpdatesRequestRouted: (String) -> Unit = {},
     openPlayer: Boolean = false,
     onOpenPlayerConsumed: () -> Unit = {},
 ) {
     val deps = remember(container) { container.toUiDeps() }
-    ListenApp(deps, sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, openPlayer = openPlayer, onOpenPlayerConsumed = onOpenPlayerConsumed)
+    ListenApp(deps, sharedText, onSharedTextConsumed, updatesRequest, onUpdatesRequestRouted, openPlayer = openPlayer, onOpenPlayerConsumed = onOpenPlayerConsumed)
 }
 
 /** The whole app over any [UiDeps], real or fake. */
@@ -126,8 +126,8 @@ fun ListenApp(
     deps: UiDeps,
     sharedText: String? = null,
     onSharedTextConsumed: () -> Unit = {},
-    openSettings: Boolean = false,
-    onOpenSettingsConsumed: () -> Unit = {},
+    updatesRequest: String? = null,
+    onUpdatesRequestRouted: (String) -> Unit = {},
     /** Debug/demo only: a route to open first, and whether to open the player over it. */
     startRoute: Any? = null,
     startExpanded: Boolean = false,
@@ -158,7 +158,7 @@ fun ListenApp(
             LocalWallpaper provides wallpaper,
             LocalVisualizerEnabled provides settings.visualizer,
         ) {
-            Shell(sharedText, onSharedTextConsumed, openSettings, onOpenSettingsConsumed, startRoute, startExpanded, openPlayer, onOpenPlayerConsumed)
+            Shell(sharedText, onSharedTextConsumed, updatesRequest, onUpdatesRequestRouted, startRoute, startExpanded, openPlayer, onOpenPlayerConsumed)
         }
     }
 }
@@ -167,8 +167,8 @@ fun ListenApp(
 private fun Shell(
     sharedText: String?,
     onSharedTextConsumed: () -> Unit,
-    openSettings: Boolean,
-    onOpenSettingsConsumed: () -> Unit,
+    updatesRequest: String?,
+    onUpdatesRequestRouted: (String) -> Unit,
     startRoute: Any?,
     startExpanded: Boolean,
     openPlayer: Boolean,
@@ -249,11 +249,14 @@ private fun Shell(
 
     // Tapping the "update available" notification lands on Settings → Updates.
     val graphReady = entry != null
-    LaunchedEffect(openSettings, graphReady) {
-        if (openSettings && graphReady) {
+    LaunchedEffect(updatesRequest, graphReady) {
+        if (updatesRequest != null && graphReady) {
+            playerOverlay.value = PlayerOverlay.None
             sheet.collapse()
-            nav.openSettings()
-            onOpenSettingsConsumed()
+            focus.clearFocus()
+            if (controller.currentDestination?.hasRoute<SettingsRoute>() != true) nav.openSettings()
+            controller.currentBackStackEntry?.requestUpdatesFocus(updatesRequest)
+            onUpdatesRequestRouted(updatesRequest)
         }
     }
 

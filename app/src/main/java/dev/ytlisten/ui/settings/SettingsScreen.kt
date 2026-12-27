@@ -45,7 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -126,8 +126,10 @@ import dev.ytlisten.ui.theme.isBright
 import dev.ytlisten.ui.theme.variant
 import kotlin.math.roundToInt
 
+private const val UPDATES_TITLE = "Updates"
+
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (String) -> Unit = {}) {
     val model = depsViewModel { deps, app -> SettingsViewModel(deps, app) }
     val settings by model.settings.collectAsStateWithLifecycle()
     val storage by model.storage.collectAsStateWithLifecycle()
@@ -182,7 +184,7 @@ fun SettingsScreen() {
         }
         val scroll = rememberLazyListState()
         OnReselect(3) { scroll.animateScrollToItem(0) }
-        LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(scroll), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+        val sections = buildList<SettingsItem> {
             group("Appearance", first = true) {
                 Column(Modifier.padding(horizontal = Inset).padding(top = 8.dp, bottom = 6.dp)) {
                     Text("Theme", style = Slate.type.bodyStrong)
@@ -333,7 +335,7 @@ fun SettingsScreen() {
                     onDismiss = backup::dismiss,
                 )
             }
-            group("Updates") {
+            group(UPDATES_TITLE) {
                 val repo = model.effectiveRepo(current)
                 ValueRow("Current version", "The version installed on this device.", null, trailing = model.currentVersion)
                 ValueRow(
@@ -361,13 +363,23 @@ fun SettingsScreen() {
                     model.dismissUpdate()
                 }
             }
-            item("notifications") { NotificationRow() }
+            add(SettingsItem("notifications") { NotificationRow() })
             group("About") {
                 val version = remember {
                     runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "—"
                 }
                 ValueRow("Listen", "No account, no API keys. Audio stays on this device.", null, trailing = version)
                 ValueRow("Typefaces", "Geist and Geist Mono, SIL Open Font License 1.1", { license = true })
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(scroll), state = scroll, contentPadding = PaddingValues(bottom = bottom + 16.dp)) {
+            items(sections, key = { it.key }) { it.content() }
+        }
+        val updatesIndex = sections.indexOfFirst { it.key == UPDATES_TITLE }
+        LaunchedEffect(updatesFocusRequest, updatesIndex) {
+            if (updatesFocusRequest != null && updatesIndex >= 0) {
+                scroll.scrollToItem(updatesIndex)
+                onUpdatesFocused(updatesFocusRequest)
             }
         }
     }
@@ -448,8 +460,12 @@ fun SettingsScreen() {
     }
 }
 
-private fun LazyListScope.group(title: String, first: Boolean = false, content: @Composable () -> Unit) = item(title) {
-    Column { SettingsGroup(title, first, content) }
+private class SettingsItem(val key: String, val content: @Composable () -> Unit)
+
+private fun MutableList<SettingsItem>.group(title: String, first: Boolean = false, content: @Composable () -> Unit) {
+    add(SettingsItem(title) {
+        Column { SettingsGroup(title, first, content) }
+    })
 }
 
 /** Where text and controls start inside a settings card. */
