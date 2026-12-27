@@ -56,7 +56,7 @@ class QueueConfirmationTest {
         assertEquals("Playing next", next.message.text)
         assertEquals("View queue", next.message.action?.label)
         app.toasts.activate(next) { opened++ }
-        assertEquals(before.copy(queue = listOf(tracks[0], tracks[2], tracks[1])), player.state.value)
+        assertEquals(before.copy(queue = listOf(tracks[0], tracks[2], tracks[1]), queueRevision = before.queueRevision + 1), player.state.value)
 
         app.enqueueTrack(tracks[3])
         runCurrent()
@@ -64,7 +64,7 @@ class QueueConfirmationTest {
         assertEquals("Added to queue", added.message.text)
         assertSame(UiMessageAction.OpenQueue, added.message.action)
         app.toasts.activate(added) { opened++ }
-        assertEquals(before.copy(queue = listOf(tracks[0], tracks[2], tracks[1], tracks[3])), player.state.value)
+        assertEquals(before.copy(queue = listOf(tracks[0], tracks[2], tracks[1], tracks[3]), queueRevision = before.queueRevision + 2), player.state.value)
         assertEquals(2, opened)
     }
 
