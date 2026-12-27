@@ -193,10 +193,6 @@ fun PlaylistScreen(playlistId: Long) {
         menu = track
     }
 
-    fun removeVisibleTrack(trackId: String) {
-        if (visibleTracks(model.state.value)?.any { it.id == trackId } == true) model.removeWithUndo(trackId)
-    }
-
     BackHandler(searching, onBack = ::closeSearch)
     val listState = if (searching) rememberLazyListState() else playlistList
     val ime = if (searching) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
@@ -341,7 +337,7 @@ fun PlaylistScreen(playlistId: Long) {
                 }
             }
             items(visible, key = { it.id }, contentType = { "track" }) { track ->
-                SwipeToRemove(onRemove = { removeVisibleTrack(track.id) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
+                SwipeToRemove(onRemove = { model.removeWithUndo(track.id) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
                     TrackRow(
                         track,
                         onClick = { playVisible(track.id) },
@@ -359,7 +355,8 @@ fun PlaylistScreen(playlistId: Long) {
         TrackActionsSheet(
             track,
             onDismiss = { menu = null },
-            onRemoveFromPlaylist = { removeVisibleTrack(track.id) },
+            // The sheet closes asynchronously. The model rechecks membership by ID even if results are refreshing.
+            onRemoveFromPlaylist = { model.removeWithUndo(track.id) },
             showQueueActions = visible?.any { it.id == track.id } == true,
         )
     }
@@ -508,8 +505,23 @@ private fun AddTracksSheet(playlist: Playlist, model: PlaylistViewModel, onDismi
     SlateSheet(onDismiss) { close ->
         Column(Modifier.navigationBarsPadding()) {
             SectionHeader("Add tracks", count = "${members.size} in playlist", actionLabel = "Done", onAction = { close {} })
-            SlateTextField(query, { query = it }, "Filter library", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), leading = Icons.Rounded.Search, height = 44.dp)
             val list = rememberLazyListState()
+            SlateTextField(
+                query,
+                {
+                    query = it
+                    list.requestScrollToItem(0)
+                },
+                "Filter library",
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                leading = Icons.Rounded.Search,
+                height = 44.dp,
+            )
+            if (options == null) {
+                // Keep the saved anchor while the shared library query restarts after backgrounding.
+                SkeletonRows(SkeletonKind.Track, 3, Modifier.heightIn(min = 240.dp))
+                return@Column
+            }
             LazyColumn(
                 Modifier
                     .fillMaxWidth()
@@ -517,7 +529,7 @@ private fun AddTracksSheet(playlist: Playlist, model: PlaylistViewModel, onDismi
                     .ditherScrollEdges(list, top = 28.dp, bottom = 28.dp, color = Slate.colors.surface),
                 list,
             ) {
-                if (options != null && visible.isEmpty()) {
+                if (visible.isEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                             Text(
