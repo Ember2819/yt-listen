@@ -51,7 +51,7 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
 done
 
 echo "==> Building Listen $VERSION (versionCode $GRADLE_CODE)"
-./gradlew --quiet --offline :app:testDebugUnitTest
+./gradlew --quiet :app:testDebugUnitTest
 # Require Gradle to produce each expected signed APK for this invocation.
 rm -f -- "${BUILD_APKS[@]}"
 ./gradlew --quiet :app:assembleRelease
