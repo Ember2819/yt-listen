@@ -42,6 +42,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -132,13 +133,13 @@ internal class LibraryTransfer(
         }
     }
 
-    fun confirmImport(resolver: ContentResolver, legacyServer: NavidromeServer?) {
+    fun confirmImport(resolver: ContentResolver, uri: Uri, legacyServer: NavidromeServer?) {
         val pending = _state.value as? BackupState.ConfirmImport ?: return
-        _state.value = BackupState.Importing
+        if (pending.uri != uri || !_state.compareAndSet(pending, BackupState.Importing)) return
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val input = resolver.openInputStream(pending.uri) ?: throw FileNotFoundException("No input stream")
+                    val input = resolver.openInputStream(uri) ?: throw FileNotFoundException("No input stream")
                     try {
                         library.importLibrary(input, legacyServer)
                     } finally {
@@ -155,6 +156,11 @@ internal class LibraryTransfer(
                     ?: "Couldn’t import this file. Check that it’s readable and your device has enough space.")
             }
         }
+    }
+
+    /** The dialog also closes after confirmation. Leave a fast import's result visible. */
+    fun closeConfirmation(uri: Uri) {
+        _state.update { if (it is BackupState.ConfirmImport && it.uri == uri) BackupState.Idle else it }
     }
 
     fun dismiss() {
@@ -197,15 +203,10 @@ internal fun LibraryImportResult.summary(): String {
     }.joinToString(" ")
 }
 
-internal fun importConsequences(server: NavidromeServer?) =
+internal const val IMPORT_CONSEQUENCES =
     "Merge tracks, favourites, playlists and channels. Existing downloads and titles stay in place. " +
         "New tracks stream until you download them. Play history and channel auto-download preferences are included.\n\n" +
-        if (server != null) {
-            "Older songs without an account will link to ${server.user} on ${server.url}. " +
-                "If they came from another account, switch to it first."
-        } else {
-            "Older server songs without an account will stay unlinked. Connect to the original Navidrome account first to link them."
-        }
+        "Older server songs without an account stay unlinked by default. Use Link server account from a song’s menu to link it later."
 
 /** The rows inside the "Library backup" settings group. */
 @Composable

@@ -144,7 +144,9 @@ object Subsonic {
      */
     fun normalizeUrl(input: String): String? {
         var s = input.trim().substringBefore('#').trimEnd('/')
-        if (s.isEmpty() || ' ' in s) return null
+        // The old sign-in store decoded %20 in path segments. OkHttp restores the encoding and
+        // still rejects spaces in the host.
+        if (s.isEmpty()) return null
         if (!s.contains("://")) s = (if (isLocal(s.substringBefore('/').substringBefore(':'))) "http://" else "https://") + s
         val url = s.toHttpUrlOrNull() ?: return null
         val segments = url.pathSegments

@@ -115,9 +115,10 @@ the URL. The original `nd.<song id>` stays in place for downloads, history, play
 Tracks without a known account remain available offline. Streaming them requires linking the original
 account from the song menu.
 
-Exports put each known account key in the song ID and matching playlist entries. On import, only unscoped
-IDs use the account shown in the confirmation. Without a sign-in, these songs remain unlinked. If an ID
-would conflict with an existing linked song, the import asks for the original account before making changes.
+Exports put each known account key in the song ID and matching playlist entries. On import, older backups
+can match a saved song by raw ID, original add time, artist and duration, preserving its account. Unmatched
+older songs remain unlinked unless the listener explicitly selects the displayed account. If the original
+ID collides with a linked song and no account was selected, the import stops before making changes.
 
 `StreamResolver` sends those IDs to `NavidromeBackend`, which returns a signed `/rest/stream` URL (the original
 file, or 128 kbps MP3 on Data saver). Sign-in changes invalidate remote resolutions and cancel server transfers.

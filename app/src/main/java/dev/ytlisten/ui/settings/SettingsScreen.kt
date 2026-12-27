@@ -410,12 +410,22 @@ fun SettingsScreen() {
     }
     (backupState as? BackupState.ConfirmImport)?.let { pending ->
         val importServer = (server as? ServerStatus.Connected)?.server
+        var linkOlder by remember(pending.uri, importServer) { mutableStateOf(false) }
         ConfirmDialog(
             "Import library?",
-            listOfNotNull(pending.name, importConsequences(importServer)).joinToString("\n\n"),
+            listOfNotNull(pending.name, IMPORT_CONSEQUENCES).joinToString("\n\n"),
             "Import",
-            { backup.confirmImport(resolver, importServer) },
-            backup::dismiss,
+            { backup.confirmImport(resolver, pending.uri, importServer.takeIf { linkOlder }) },
+            { backup.closeConfirmation(pending.uri) },
+            options = {
+                if (importServer != null) {
+                    ToggleRow(
+                        "Link older songs",
+                        "Only turn this on if all new songs without an account came from ${importServer.user} on ${importServer.url}.",
+                        linkOlder,
+                    ) { linkOlder = it }
+                }
+            },
         )
     }
     if (confirmClear) {

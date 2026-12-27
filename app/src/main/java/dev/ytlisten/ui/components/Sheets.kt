@@ -432,6 +432,7 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     danger: Boolean = false,
+    options: (@Composable () -> Unit)? = null,
 ) {
     SlateModal(
         onDismiss,
@@ -450,6 +451,7 @@ fun ConfirmDialog(
         },
     ) {
         Text(body, style = Slate.type.body, color = Slate.colors.textSecondary)
+        options?.invoke()
     }
 }
 

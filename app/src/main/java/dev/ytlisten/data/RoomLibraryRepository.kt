@@ -556,13 +556,13 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
      */
     override suspend fun importLibrary(input: InputStream, legacyServer: NavidromeServer?): LibraryImportResult {
         val incoming = withContext(Dispatchers.IO) { LibraryBackup.read(input) }
-        val backup = if (legacyServer != null && incoming.tracks.any { NavidromeId.isLegacy(it.id) }) {
+        val importOrigin = if (legacyServer != null && incoming.tracks.any { NavidromeId.isLegacy(it.id) }) {
             val account = engine.navidromeStore.current()?.takeIf { it.server == legacyServer }
                 ?: throw LibraryBackupException.accountChanged()
-            withContext(Dispatchers.Default) { incoming.forAccount(account.origin) }
-        } else incoming
+            account.origin
+        } else null
         return db.withTransaction {
-            val (plan, summary) = LibraryImportPlanner.plan(snapshot(), backup)
+            val (plan, summary) = LibraryImportPlanner.plan(snapshot(), incoming, importOrigin)
             if (plan.newTracks.isNotEmpty()) tracks.insertAllIgnore(plan.newTracks)
             for (m in plan.trackMerges) tracks.mergeImported(m.id, m.favorite, m.playCount, m.lastPlayedAt, m.lastPositionMs)
             for (p in plan.newPlaylists) {

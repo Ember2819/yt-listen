@@ -112,8 +112,8 @@ class LibraryBackupTest {
         return LibrarySnapshot(tracks, playlists, refs, channels + plan.newChannels)
     }
 
-    private fun LibrarySnapshot.import(backup: ValidBackup): Pair<LibrarySnapshot, LibraryImportResult> {
-        val (plan, summary) = LibraryImportPlanner.plan(this, backup)
+    private fun LibrarySnapshot.import(backup: ValidBackup, origin: String? = null): Pair<LibrarySnapshot, LibraryImportResult> {
+        val (plan, summary) = LibraryImportPlanner.plan(this, backup, origin)
         return apply(plan) to summary
     }
 
@@ -258,9 +258,9 @@ class LibraryBackupTest {
             refs = listOf(PlaylistTrackRef(1, scoped, 0), PlaylistTrackRef(1, nd, 1)),
         )
         val local = empty.copy(tracks = listOf(track(nd).copy(legacyServerOrigin = owner)))
-        val backup = read(export(source)).forAccount(owner)
+        val backup = read(export(source))
 
-        val (merged, summary) = local.import(backup)
+        val (merged, summary) = local.import(backup, owner)
         assertEquals(LibraryImportResult(0, 1, 0, 1, tracksUpdated = 1), summary)
         assertEquals(track(nd, favorite = true, playCount = 8, lastPlayedAt = 50, lastPositionMs = 500)
             .copy(legacyServerOrigin = owner), merged.tracks.single())
@@ -307,15 +307,68 @@ class LibraryBackupTest {
             listOf(BackupPlaylist("Backup", 99, listOf(nd, "nd.track2", scoped))), emptyList(),
         )
         assertRejected(LibraryBackupException.Reason.SERVER_ACCOUNT) { local.import(old) }
-        val selected = old.forAccount(otherOwner)
-        val (merged, summary) = local.import(selected)
+        val (merged, summary) = local.import(old, otherOwner)
         assertEquals(LibraryImportResult(1, 1, 0, 1, serverTracksAdded = 1), summary)
         assertEquals(listOf(existing, second), merged.tracks.take(2))
         assertEquals(otherScoped, merged.tracks.last().id)
         assertEquals("On B", merged.tracks.last().title)
         assertEquals(listOf(otherScoped, "nd.track2", nd), merged.trackIdsOf(1))
-        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(selected).second)
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(old, otherOwner).second)
         assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(read(export(merged))).second)
+    }
+
+    @Test fun reimportingAnOldMixedAccountPlaylistReusesEachUpgradedRow() {
+        val b = "nd.song456"
+        val before = empty.copy(
+            tracks = listOf(track(nd, addedAt = 1_000), track(b, addedAt = 2_000)),
+            playlists = listOf(PlaylistEntity(1, "Mix", 300)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(1, b, 1)),
+        )
+        val old = read(export(before))
+        val migrated = before.copy(tracks = listOf(
+            before.tracks[0].copy(legacyServerOrigin = owner),
+            before.tracks[1].copy(legacyServerOrigin = otherOwner, title = "Edited locally"),
+        ))
+        for (selected in listOf(null, owner, otherOwner)) {
+            val (merged, summary) = migrated.import(old, selected)
+            assertEquals(LibraryImportResult(0, 0, 0, 0), summary)
+            assertEquals(migrated, merged)
+        }
+    }
+
+    @Test fun repeatedOldImportDoesNotDuplicateSongsAcrossSignIns() {
+        val old = read(export())
+        for (initial in listOf(null, owner)) {
+            val (first, _) = empty.import(old, initial)
+            for (selected in listOf(null, owner, otherOwner)) {
+                val (again, summary) = first.import(old, selected)
+                assertEquals(LibraryImportResult(0, 0, 0, 0), summary)
+                assertEquals(first, again)
+                assertEquals(listOf(if (initial == null) nd else scoped, yt), again.trackIdsOf(1))
+            }
+        }
+    }
+
+    @Test fun matchingMetadataAloneDoesNotJoinSongsSavedAtDifferentTimes() {
+        val old = read(export(empty.copy(tracks = listOf(track(nd, addedAt = 800)))))
+        val local = empty.copy(tracks = listOf(track(nd, addedAt = 900).copy(legacyServerOrigin = owner)))
+        val (merged, summary) = local.import(old, otherOwner)
+        assertEquals(1, summary.tracksAdded)
+        assertEquals(listOf(nd, otherScoped), merged.tracks.map { it.id })
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(old).second)
+    }
+
+    @Test fun equallyPlausibleScopedCopiesAreNeverPickedByIterationOrder() {
+        val old = read(export(empty.copy(tracks = listOf(track(nd)))))
+        val copies = listOf(track(scoped), track(otherScoped))
+        for (order in listOf(copies, copies.reversed())) {
+            val local = empty.copy(tracks = order)
+            val (merged, summary) = local.import(old)
+            assertEquals(1, summary.tracksAdded)
+            assertEquals(nd, merged.tracks.last().id)
+            assertTrue(merged.tracks.last().toTrack().needsServerLink)
+            assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(old).second)
+        }
     }
 
     @Test fun streamsAreLeftOpen() {

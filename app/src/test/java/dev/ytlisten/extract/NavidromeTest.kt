@@ -119,6 +119,8 @@ class NavidromeTest {
         assertEquals("http://nas.local:4533", Subsonic.normalizeUrl("nas.local:4533/app/"))
         assertEquals("http://nas:4533", Subsonic.normalizeUrl("nas:4533"))
         assertEquals("https://music.example.com:8443", Subsonic.normalizeUrl("music.example.com:8443"))
+        assertEquals("https://music.example.com/My%20Music", Subsonic.normalizeUrl("https://music.example.com/My Music"))
+        assertNull(Subsonic.normalizeUrl("https://not a host/with spaces"))
         assertNull(Subsonic.normalizeUrl(""))
         assertNull(Subsonic.normalizeUrl("not an address"))
     }

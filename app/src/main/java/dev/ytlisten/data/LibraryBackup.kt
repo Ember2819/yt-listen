@@ -110,7 +110,7 @@ class LibraryBackupException(val reason: Reason, message: String, cause: Throwab
         fun accountChanged() = LibraryBackupException(Reason.SERVER_ACCOUNT,
             "The Navidrome account changed. Check your sign-in and import the backup again.")
         fun accountRequired() = LibraryBackupException(Reason.SERVER_ACCOUNT,
-            "An older song has the same ID as a linked song. Connect to the backup’s original Navidrome account and try again.")
+            "An older song has the same ID as a linked song. Connect to the backup’s original account and select Link older songs.")
     }
 }
 
@@ -360,12 +360,42 @@ private fun legacySongIds(library: LibrarySnapshot): Map<String, String> = build
     }
 }
 
-/** Bind only IDs without an account to the account confirmed for this import, before matching local rows. */
-internal fun ValidBackup.forAccount(origin: String): ValidBackup {
+/**
+ * An older export can contain songs saved under several accounts. Match an existing copy by the
+ * original add time and song metadata before using a confirmed account for any new entries. Search
+ * both forms of the ID so signing in or out between imports doesn't duplicate the same backup.
+ */
+private fun ValidBackup.resolveOlderSongs(
+    have: Map<String, TrackEntity>,
+    scopedIds: Map<String, String>,
+    importOrigin: String?,
+): ValidBackup {
+    val older = tracks.filter { NavidromeId.isLegacy(it.id) }.associateBy { it.id }
+    if (older.isEmpty()) return this
+
+    fun BackupTrack.matches(row: TrackEntity) = addedAt == row.addedAt && channelName == row.channelName &&
+        durationSec == row.durationSec && (addedAt > 0 || title == row.title)
+
+    // Reuse a scoped copy only when the match is unique and it isn't a separate entry in this file.
+    val inBackup = tracks.mapTo(HashSet()) { it.id }
+    val copies = HashMap<String, String?>()
+    for (row in have.values) {
+        if ('~' !in row.id || row.id in inBackup) continue
+        val raw = NavidromeId.songId(row.id)?.let(NavidromeId::of) ?: continue
+        if (older[raw]?.matches(row) == true) copies[raw] = if (raw in copies) null else row.id
+    }
     val ids = buildMap {
-        for (track in tracks) {
-            if (!NavidromeId.isLegacy(track.id)) continue
-            put(track.id, requireNotNull(NavidromeId.of(track.id.removePrefix("nd."), origin)))
+        for ((id, track) in older) {
+            val local = have[id]
+            val copy = copies[id]
+            val target = when {
+                local != null && track.matches(local) -> scopedIds[id] ?: id
+                copy != null -> copy
+                importOrigin != null -> requireNotNull(NavidromeId.of(id.removePrefix("nd."), importOrigin))
+                id in scopedIds -> throw LibraryBackupException.accountRequired()
+                else -> id
+            }
+            if (target != id) put(id, target)
         }
     }
     if (ids.isEmpty()) return this
@@ -433,21 +463,20 @@ internal data class ImportPlan(
 internal object LibraryImportPlanner {
     data class Result(val plan: ImportPlan, val summary: LibraryImportResult)
 
-    fun plan(existing: LibrarySnapshot, backup: ValidBackup): Result {
+    fun plan(existing: LibrarySnapshot, backup: ValidBackup, importOrigin: String? = null): Result {
         val have = existing.tracks.associateBy { it.id }
         val scopedIds = legacySongIds(existing)
+        val resolved = backup.resolveOlderSongs(have, scopedIds, importOrigin)
         val legacyIds = if (scopedIds.isEmpty()) emptyMap() else buildMap {
-            val incoming = backup.tracks.mapTo(HashSet()) { it.id }
+            val incoming = resolved.tracks.mapTo(HashSet()) { it.id }
             for ((legacy, scoped) in scopedIds) {
-                // Without a confirmed account a raw ID may name a different song on another server.
-                if (legacy in incoming) throw LibraryBackupException.accountRequired()
                 if (scoped in incoming) put(scoped, legacy)
             }
         }
         val newTracks = ArrayList<TrackEntity>()
         val merges = ArrayList<TrackMerge>()
         var favoritesAdded = 0
-        for (b in backup.tracks.remapTracks(legacyIds)) {
+        for (b in resolved.tracks.remapTracks(legacyIds)) {
             val e = have[b.id]
             if (e == null) {
                 newTracks += importedTrack(b)
@@ -468,7 +497,7 @@ internal object LibraryImportPlanner {
         val refsByPlaylist = existing.refs.groupBy({ it.playlistId }) { ref ->
             legacyIds[ref.trackId]?.let { ref.copy(trackId = it) } ?: ref
         }
-        val incomingPlaylists = backup.playlists.map { it.remapTracks(legacyIds) }
+        val incomingPlaylists = resolved.playlists.map { it.remapTracks(legacyIds) }
         val matches = matchPlaylists(existing.playlists, incomingPlaylists, refsByPlaylist)
         val newPlaylists = ArrayList<NewPlaylist>()
         val appends = ArrayList<PlaylistAppend>()
