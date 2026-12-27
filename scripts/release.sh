@@ -41,35 +41,62 @@ if [[ ! -f keystore.properties ]]; then
   exit 1
 fi
 
-echo "==> Building Listen $VERSION (versionCode $GRADLE_CODE)"
-./gradlew --quiet :app:testDebugUnitTest --tests 'dev.ytlisten.data.*' --tests 'dev.ytlisten.update.*'
-./gradlew --quiet :app:assembleRelease
-
 OUT=app/build/outputs/apk/release
 DIST=dist
-rm -rf "$DIST" && mkdir -p "$DIST"
-shopt -s nullglob
-apks=("$OUT"/app-*-release.apk)
-[[ ${#apks[@]} -gt 0 ]] || { echo "No APKs in $OUT" >&2; exit 1; }
-for apk in "${apks[@]}"; do
-  abi="$(basename "$apk" | sed -E 's/^app-(.+)-release\.apk$/\1/')"
-  cp "$apk" "$DIST/listen-$VERSION-$abi.apk"
+BUILD_APKS=()
+RELEASE_APKS=()
+for abi in arm64-v8a armeabi-v7a x86_64; do
+  BUILD_APKS+=("$OUT/app-$abi-release.apk")
+  RELEASE_APKS+=("listen-$VERSION-$abi.apk")
 done
-(cd "$DIST" && sha256sum listen-*.apk > SHA256SUMS)
-ls -l "$DIST"
+
+echo "==> Building Listen $VERSION (versionCode $GRADLE_CODE)"
+./gradlew --quiet --offline :app:testDebugUnitTest
+# Require Gradle to produce each expected signed APK for this invocation.
+rm -f -- "${BUILD_APKS[@]}"
+./gradlew --quiet :app:assembleRelease
+
+for apk in "${BUILD_APKS[@]}"; do
+  if [[ ! -f "$apk" || ! -s "$apk" || -L "$apk" ]]; then
+    echo "Expected a nonempty release APK at $apk." >&2
+    exit 1
+  fi
+done
+
+ASSETS=()
+for name in "${RELEASE_APKS[@]}" SHA256SUMS; do
+  asset="$DIST/$name"
+  if [[ -L "$asset" || ( -e "$asset" && ! -f "$asset" ) ]]; then
+    echo "Expected a regular file or an unused path at $asset." >&2
+    exit 1
+  fi
+  ASSETS+=("$asset")
+done
+
+mkdir -p "$DIST"
+STAGING="$(mktemp -d "$DIST/.release.XXXXXXXX")"
+trap 'rm -rf -- "$STAGING"' EXIT
+for i in "${!BUILD_APKS[@]}"; do
+  cp -- "${BUILD_APKS[i]}" "$STAGING/${RELEASE_APKS[i]}"
+done
+(cd "$STAGING" && sha256sum "${RELEASE_APKS[@]}" > SHA256SUMS)
+for name in "${RELEASE_APKS[@]}" SHA256SUMS; do
+  mv -f -- "$STAGING/$name" "$DIST/$name"
+done
+ls -l -- "${ASSETS[@]}"
 
 if [[ -z "$REPO" ]]; then
   echo "==> Done. Pass owner/repo to publish a GitHub release."
   exit 0
 fi
 if ! command -v gh >/dev/null 2>&1; then
-  echo "==> gh (GitHub CLI) not found; upload $DIST/* to a release tagged v$VERSION by hand." >&2
+  echo "==> gh (GitHub CLI) not found. Upload the files listed above to a release tagged v$VERSION by hand." >&2
   exit 0
 fi
 
 NOTES_ARGS=(--generate-notes)
 [[ -n "$NOTES_FILE" ]] && NOTES_ARGS=(--notes-file "$NOTES_FILE")
 echo "==> Creating release v$VERSION on $REPO"
-gh release create "v$VERSION" "$DIST"/listen-*.apk "$DIST/SHA256SUMS" \
+gh release create "v$VERSION" "${ASSETS[@]}" \
   --repo "$REPO" --title "Listen $VERSION" "${NOTES_ARGS[@]}" "${EXTRA[@]}"
 echo "==> Published. In the app: Settings → Updates → GitHub repository = $REPO"
