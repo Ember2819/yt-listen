@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.provider.MediaStore
 import dev.ytlisten.data.PlaylistEntity
 import dev.ytlisten.data.SearchableTrack
+import java.text.Normalizer
 
 /** A play-from-search request searches the listener's library, without forwarding speech to a network service. */
 internal class PlaybackSearch(
@@ -65,7 +66,8 @@ internal class PlaybackSearch(
         )
         private const val MAX_RESULTS = 100
         private val separators = Regex("[^\\p{L}\\p{M}\\p{N}]+")
-        private fun String.words() = lowercase().replace(separators, " ").trim()
+        private fun String.words() = Normalizer.normalize(this, Normalizer.Form.NFC)
+            .lowercase().replace(separators, " ").trim()
         private fun String.hasPhrase(phrase: String) = " $this ".contains(" $phrase ")
 
         fun from(query: String, extras: Bundle?): PlaybackSearch {
