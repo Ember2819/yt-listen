@@ -19,10 +19,12 @@ import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.PlaylistUnavailableException
 import dev.ytlisten.extract.YouTubeLinks
 import dev.ytlisten.ui.components.ToastState
+import dev.ytlisten.ui.server.serverStatus
 import dev.ytlisten.ui.settings.LibraryTransfer
 import dev.ytlisten.ui.theme.Wallpaper
-import dev.ytlisten.ui.server.serverStatus
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class UiMessage(
     val text: String,
@@ -111,7 +114,12 @@ val Track.url: String get() = sourceUrl(id)
  * App-wide actions and transient state: snackbars, undoable removals, shared links and the
  * moment at which to ask for the notification permission. Outlives individual screens.
  */
-class AppViewModel(private val deps: UiDeps) : ViewModel() {
+class AppViewModel internal constructor(
+    private val deps: UiDeps,
+    private val offlineAudioDispatcher: CoroutineDispatcher,
+) : ViewModel() {
+    constructor(deps: UiDeps) : this(deps, Dispatchers.IO)
+
     val wallpaper = Wallpaper()
     val serverStatus = deps.serverStatus(viewModelScope)
     private val library = deps.library
@@ -237,18 +245,56 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     // endregion
     // region Playback ------------------------------------------------------------------------
 
+    private var pendingPlayback: Job? = null
+
     fun play(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
+        pendingPlayback?.cancel()
+        startPlayback(tracks, index, shuffle)
+    }
+
+    private fun startPlayback(tracks: List<Track>, index: Int = 0, shuffle: Boolean = false) {
         requestNotifications()
         val start = if (shuffle) tracks.indices.random() else index.coerceIn(tracks.indices)
         player.playQueue(tracks, start, shuffle)
     }
 
     /** Every track can stream, including one whose download is paused or still in progress. */
-    fun playAll(tracks: List<Track>, shuffle: Boolean = false) {
-        val available = if (deps.hasNetwork()) tracks else tracks.filter { it.downloadState == DownloadState.DONE }
-        if (available.isEmpty() && tracks.isNotEmpty()) message("Connect to the internet to stream these tracks.")
-        else play(available, 0, shuffle)
+    fun playAll(tracks: List<Track>, shuffle: Boolean = false) = playAvailable(tracks, null, shuffle)
+
+    internal fun playAvailable(tracks: List<Track>, selectedId: String?, shuffle: Boolean) {
+        val visible = visibleTracks(tracks)
+        if (visible.isEmpty() || (selectedId != null && visible.none { it.id == selectedId })) return
+
+        pendingPlayback?.cancel()
+        if (deps.hasNetwork()) {
+            startAvailablePlayback(visible, selectedId, shuffle)
+            return
+        }
+
+        pendingPlayback = perform("Couldn't check downloaded tracks") {
+            val available = withContext(offlineAudioDispatcher) {
+                val context = currentCoroutineContext()
+                visible.filter { track ->
+                    context.ensureActive()
+                    library.hasOfflineAudio(track)
+                }
+            }
+            if (selectedId == null || selectedId !in hiddenIds.value) {
+                startAvailablePlayback(visibleTracks(available), selectedId, shuffle)
+            }
+        }
+    }
+
+    private fun visibleTracks(tracks: List<Track>): List<Track> {
+        val hidden = hiddenIds.value
+        return if (hidden.isEmpty()) tracks else tracks.filterNot { it.id in hidden }
+    }
+
+    private fun startAvailablePlayback(tracks: List<Track>, selectedId: String?, shuffle: Boolean) {
+        val index = if (selectedId == null) 0 else tracks.indexOfFirst { it.id == selectedId }
+        if (tracks.isEmpty() || index < 0) message("Connect to the internet to stream these tracks.")
+        else startPlayback(tracks, index, shuffle)
     }
 
     /** Plays a track and returns to where the listener left off. */
@@ -260,8 +306,11 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
     private suspend fun trackFor(video: VideoItem): Track =
         library.track(video.id).first() ?: video.asStreamTrack()
 
-    fun playNow(video: VideoItem) = perform("Couldn't play that video") {
-        play(listOf(trackFor(video)))
+    fun playNow(video: VideoItem): Job {
+        pendingPlayback?.cancel()
+        val job = perform("Couldn't play that video") { startPlayback(listOf(trackFor(video))) }
+        pendingPlayback = job
+        return job
     }
 
     fun playNext(video: VideoItem) = perform { playNextTrack(trackFor(video)) }
@@ -276,6 +325,7 @@ class AppViewModel(private val deps: UiDeps) : ViewModel() {
         requestNotifications()
         val text = when {
             player.state.value.current == null -> {
+                pendingPlayback?.cancel()
                 player.playQueue(listOf(track))
                 "Starting playback"
             }

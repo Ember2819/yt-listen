@@ -78,11 +78,3 @@ internal class HomeTrackShelfCache(private val nowMillis: () -> Long = System::c
         rediscoverIndices = if (top.size < REDISCOVER_MIN_TRACKS) emptyList() else top.sortedWith(worstFirst.reversed())
     }
 }
-
-internal data class RediscoverQueue(val tracks: List<Track>, val index: Int)
-
-internal fun rediscoverQueue(tracks: List<Track>, selectedId: String?, hasNetwork: Boolean): RediscoverQueue? {
-    val available = if (hasNetwork) tracks else tracks.filter(Track::isAvailableOffline)
-    val index = if (selectedId == null) 0 else available.indexOfFirst { it.id == selectedId }
-    return if (available.isEmpty() || index < 0) null else RediscoverQueue(available, index)
-}

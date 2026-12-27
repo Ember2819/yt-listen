@@ -184,12 +184,7 @@ class HomeViewModel(private val deps: UiDeps, private val app: AppViewModel) : V
         private set
 
     fun playRediscover(tracks: List<Track>, selectedId: String? = null) {
-        val hidden = app.hidden.value
-        val visible = if (hidden.isEmpty()) tracks else tracks.filterNot { it.id in hidden }
-        if (visible.isEmpty() || (selectedId != null && visible.none { it.id == selectedId })) return
-        val queue = rediscoverQueue(visible, selectedId, deps.hasNetwork())
-        if (queue == null) app.message("Connect to the internet to stream these tracks.")
-        else app.play(queue.tracks, queue.index, shuffle = selectedId == null)
+        app.playAvailable(tracks, selectedId, shuffle = selectedId == null)
     }
 
     fun refresh() {

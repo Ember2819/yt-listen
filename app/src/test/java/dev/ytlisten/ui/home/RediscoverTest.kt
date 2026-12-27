@@ -3,7 +3,6 @@ package dev.ytlisten.ui.home
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Track
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -88,21 +87,6 @@ class RediscoverTest {
         assertEquals(updated.last(), shelves.rediscover.last())
         assertEquals(listOf(updated.last()), shelves.downloads)
         assertEquals(updated.size + shelves.rediscover.size, reads)
-    }
-
-    @Test fun offlineQueueRetainsOrderAndStartsAtTheTappedDownload() {
-        val stream = saved("stream").copy(downloadState = DownloadState.STREAMING, localPath = null)
-        val first = saved("first")
-        val missingFile = saved("missing-file").copy(localPath = null)
-        val partial = saved("partial").copy(downloadState = DownloadState.DOWNLOADING)
-        val tapped = saved("tapped")
-        val shelf = listOf(stream, first, missingFile, partial, tapped)
-
-        assertEquals(RediscoverQueue(shelf, 4), rediscoverQueue(shelf, tapped.id, hasNetwork = true))
-        assertEquals(RediscoverQueue(listOf(first, tapped), 1), rediscoverQueue(shelf, tapped.id, hasNetwork = false))
-        assertEquals(RediscoverQueue(listOf(first, tapped), 0), rediscoverQueue(shelf, null, hasNetwork = false))
-        assertNull(rediscoverQueue(shelf, stream.id, hasNetwork = false))
-        assertNull(rediscoverQueue(listOf(stream, missingFile, partial), null, hasNetwork = false))
     }
 
     private fun project(tracks: List<Track>, hidden: Set<String> = emptySet()): List<Track> =
