@@ -94,7 +94,26 @@ class ReleasesTest {
         fun release(tag: String, file: String) = GitHubRelease(tag, null, "", false, false, 0, "", listOf(asset(file)))
         val android = release("v1.9.0", "listen-1.9.0-arm64-v8a.apk")
         val ios = release("v2.0.0", "listen.ipa")
-        assertEquals(android, newestRelease(androidReleases(listOf(ios, android)), includePrereleases = false))
-        assertEquals(ios, newestRelease(androidReleases(listOf(ios)), includePrereleases = false))
+        assertEquals(android, newestAndroidRelease(listOf(ios, android), false, listOf("arm64-v8a")))
+        assertEquals(ios, newestAndroidRelease(listOf(ios), false, listOf("arm64-v8a")))
+        assertEquals(android, newestAndroidRelease(listOf(ios, android), false, listOf("x86_64")))
+    }
+
+    @Test fun selectsNewestReleaseWithCompatibleApk() {
+        fun release(tag: String, abi: String, draft: Boolean = false) =
+            GitHubRelease(tag, null, "", draft, false, 0, "", listOf(asset("listen-$tag-$abi.apk")))
+
+        val releases = listOf(
+            release("v2.5.0", "arm64-v8a", draft = true),
+            release("v2.4.0", "x86_64"),
+            release("v2.3.0-beta.1", "arm64-v8a"),
+            release("v2.1.0", "arm64-v8a"),
+            release("v2.2.0", "arm64-v8a"),
+        )
+        val abis = listOf("arm64-v8a")
+        val stable = newestAndroidRelease(releases, includePrereleases = false, supportedAbis = abis)
+        val preview = newestAndroidRelease(releases, includePrereleases = true, supportedAbis = abis)
+        assertEquals("listen-v2.2.0-arm64-v8a.apk", stable?.let { pickApk(it.assets, abis)?.name })
+        assertEquals("listen-v2.3.0-beta.1-arm64-v8a.apk", preview?.let { pickApk(it.assets, abis)?.name })
     }
 }

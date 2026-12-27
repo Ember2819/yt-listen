@@ -129,15 +129,15 @@ class GitHubUpdateManager(
 
     private suspend fun fetchNewest(repo: String, includePrereleases: Boolean): GitHubRelease? {
         val base = "https://api.github.com/repos/$repo"
-        return if (includePrereleases) {
-            newestRelease(androidReleases(ReleaseJson.releases(getJson("$base/releases?per_page=30", repo))), includePrereleases = true)
-        } else {
+        val abis = Build.SUPPORTED_ABIS.toList()
+        val latest = if (includePrereleases) null else {
             // /releases/latest skips drafts and pre-releases; a 404 here means "no full release".
-            val latest = ReleaseJson.release(getJson("$base/releases/latest", repo)) ?: return null
-            // The repo may also publish for other platforms: if one of those is the latest, look further back.
-            if (latest.hasApk) latest
-            else newestRelease(androidReleases(ReleaseJson.releases(getJson("$base/releases?per_page=30", repo))), includePrereleases = false) ?: latest
+            ReleaseJson.release(getJson("$base/releases/latest", repo)) ?: return null
         }
+        if (latest != null && pickApk(latest.assets, abis) != null) return latest
+
+        val releases = ReleaseJson.releases(getJson("$base/releases?per_page=30", repo))
+        return newestAndroidRelease(releases, includePrereleases, abis) ?: latest
     }
 
     private suspend fun getJson(url: String, repo: String): kotlinx.serialization.json.JsonElement? {
