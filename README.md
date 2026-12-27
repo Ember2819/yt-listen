@@ -32,7 +32,8 @@
 - Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
 - The main Search tab searches YouTube. Library filters work offline
 - Connect a Navidrome or Subsonic server in **Settings → Navidrome** to unlock its own tab. Browse albums, artists and playlists, search your server, or shuffle the whole collection
-- To stream a restored server song, use the original server address and username. For older backups from one account, connect to it and choose **Link older songs** during import. For mixed libraries, choose **Link server account** from each unlinked song’s menu. Downloaded songs still play offline
+- Update the destination device to Listen 1.11.0 or later before restoring a Navidrome backup made with 1.11.0. Older versions can skip server songs and their playlist entries
+- Use **Link older songs** during import only for backups from the connected account. For a mixed backup, leave it off. Connect to each song’s original server with the same username and choose **Link server account** from the song’s menu. Downloaded songs still play offline
 - Open **Navidrome → Mixes** for a random selection, favourites, most-played albums or recent additions. Refresh for a new mix, play it immediately or save it as a playlist on your server. Mixes use only your server’s songs
 - Home shortcuts for recent listening and playlists, with filters for favourites, playlists and offline tracks
 - **Rediscover** on Home brings back up to ten saved tracks you’ve played at least three times and last heard four or more weeks ago. It appears once three tracks qualify and leaves unfinished tracks in Continue listening
@@ -43,7 +44,7 @@
 - Pick **Arcticons** in **Settings → Appearance → App icon** for a white-outline launcher icon. For launchers with a custom icon picker, use the [transparent PNG](assets/icon-arcticons.png)
 - Background playback with lock-screen and notification controls
 - Tap **View queue** after adding tracks. **Clear up next** removes only the tracks after the current one. Shuffle, repeat and the queue position survive a restart
-- Choose **Save queue as playlist** to keep the whole queue in listening order, including tracks already played. Each song appears once, at its first position. Saving leaves playback unchanged and starts no downloads
+- Choose **Save queue as playlist** to keep songs in listening order, including tracks already played. Each song appears once, at its first position. Listen skips tracks you removed from your library unless you queue them again. Saving leaves playback unchanged and starts no downloads
 - Set a sleep timer for a duration or choose **End of track**. Skipping the selected track cancels the end-of-track timer
 - Several extraction backends with automatic fallback: NewPipe Extractor, Piped, Invidious, yt-dlp
 - Built-in updates from GitHub Releases
