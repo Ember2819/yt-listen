@@ -21,6 +21,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -51,10 +52,12 @@ object ListenWidgets {
     private const val ART_RETRY_MS = 60_000L
 
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val lock = Mutex()
-    private val ids = MutableStateFlow(emptyList<Int>())
-    internal val hasWidgets: Boolean get() = ids.value.isNotEmpty()
-    internal val placed = ids.map { it.isNotEmpty() }.distinctUntilChanged()
+    private val renderLock = Mutex()
+    private val placements = MutableStateFlow(WidgetPlacements())
+    private val activeSessions = placements.activeSessions()
+    internal val hasWidgets: Boolean get() = placements.value.ids.isNotEmpty()
+    // The playback bridge also needs to reschedule its tick if it missed the empty placement list.
+    internal val placed = activeSessions.map { it != null }
 
     /** What the player (or, before it reports, the saved state) says to show. Null until something does. */
     private val playerState = MutableStateFlow<WidgetState?>(null)
@@ -66,15 +69,15 @@ object ListenWidgets {
 
     @Volatile private var store: WidgetStore? = null
 
-    // Artwork. Guarded by [artLock], which is never held across a suspension.
-    private val artLock = Any()
+    // Placement changes and artwork share this lock, which is never held while waiting for artwork.
+    private val placementLock = Any()
     private var art: WidgetArtwork? = null
     private var artLoad: ArtLoad? = null
     private var failedArtKey: String? = null
     private var failedArtAt = 0L
 
-    /** What was last sent to the launcher. Guarded by [lock]. */
-    private var lastPushed: Pair<WidgetState, String?>? = null
+    /** What was last sent to the launcher. Guarded by [renderLock]. */
+    private var lastPushed: Triple<WidgetPlacements, WidgetState, String?>? = null
 
     /** Called by the playback service whenever what it plays changes, even before a widget is placed. */
     internal fun publish(state: WidgetState) {
@@ -105,9 +108,11 @@ object ListenWidgets {
         val app = context.applicationContext
         scope.launch {
             try {
-                lock.withLock {
+                val session = updatePlacements(app).activeSession ?: return@launch
+                renderLock.withLock {
+                    if (placements.value.activeSession != session) return@withLock
                     prepare(app)
-                    if (redraw) render(app, fromBroadcast = true)
+                    if (redraw) render(app, session, fromBroadcast = true)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -119,25 +124,22 @@ object ListenWidgets {
         }
     }
 
-    /** Refreshes the launcher IDs on widget broadcasts and once on process start. Must hold [lock]. */
-    private suspend fun prepare(context: Context) {
-        val currentIds = widgetIds(context).toList()
-        if (currentIds.isEmpty()) {
-            ids.value = currentIds
-            lastPushed = null
-            libraryMark.value = null
-            nextLibraryMark.value = null
-            synchronized(artLock) {
-                cancelArtLoadExcept(null)
-                art = null
-            }
-            return
+    private fun updatePlacements(context: Context): WidgetPlacements = synchronized(placementLock) {
+        val current = placements.value.withIds(widgetIds(context).toList())
+        placements.value = current
+        if (current.ids.isEmpty()) {
+            cancelArtLoadExcept(null)
+            art = null
         }
+        current
+    }
+
+    /** Opens the cache and restores saved playback state on the first use. Must hold [renderLock]. */
+    private suspend fun prepare(context: Context) {
         val cache = store ?: withContext(Dispatchers.IO) { WidgetStore(context) }.also {
             store = it
             startWatching(context)
         }
-        ids.value = currentIds
         if (playerState.value == null) {
             playerState.compareAndSet(null, restore(context, cache.saved))
         }
@@ -145,17 +147,19 @@ object ListenWidgets {
 
     private fun startWatching(context: Context) {
         scope.launch {
-            placed.collectLatest { placed ->
-                if (!placed) return@collectLatest
+            activeSessions.collectLatest { session ->
+                libraryMark.value = null
+                nextLibraryMark.value = null
+                if (session == null) return@collectLatest
                 coroutineScope {
                     launch { watchLibrary(context, libraryMark) { it.track?.mediaId } }
                     launch {
                         watchLibrary(context, nextLibraryMark) { state -> state.upNextId?.takeUnless { it == state.track?.mediaId } }
                     }
-                    combine(ids, playerState, libraryMark, nextLibraryMark, artArrived) { _, _, _, _, _ -> }
+                    combine(placements, playerState, libraryMark, nextLibraryMark, artArrived) { _, _, _, _, _ -> }
                         .collectLatest {
                             try {
-                                lock.withLock { render(context, fromBroadcast = false) }
+                                renderLock.withLock { render(context, session, fromBroadcast = false) }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Throwable) {
@@ -216,24 +220,27 @@ object ListenWidgets {
         IntArray(0)
     }
 
-    /** Must hold [lock]. A broadcast's redraw always reaches the launcher, even when nothing changed. */
-    private suspend fun render(context: Context, fromBroadcast: Boolean) {
-        val targets = ids.value
-        if (targets.isEmpty()) return
+    /** Must hold [renderLock]. A broadcast forces a redraw for the current placements. */
+    private suspend fun render(context: Context, session: Long, fromBroadcast: Boolean) {
         val store = store ?: return
         val initial = shown() ?: return
+        synchronized(placementLock) {
+            if (placements.value.activeSession != session) return
+            cancelArtLoadExcept(initial.track?.artKey)
+        }
         store.save(initial)
-        synchronized(artLock) { cancelArtLoadExcept(initial.track?.artKey) }
-        val loaded = initial.track?.let { artworkFor(context, it, fromBroadcast) }
+        val loaded = initial.track?.let { artworkFor(context, it, session, fromBroadcast) }
         val state = shown() ?: return
         if (state != initial) store.save(state)
         val artwork = loaded?.takeIf { it.key == state.track?.artKey }
-        val pushed = state to artwork?.key
+        val targets = placements.value
+        if (targets.activeSession != session) return
+        val pushed = Triple(targets, state, artwork?.key)
         if (!fromBroadcast && pushed == lastPushed) return
-        if (push(context, targets.toIntArray(), state, artwork)) lastPushed = pushed
+        if (push(context, targets.ids.toIntArray(), state, artwork)) lastPushed = pushed
     }
 
-    /** Cancels a pending load for a track the widget has left. Must hold [artLock]. */
+    /** Cancels a pending load for a track the widget has left. Must hold [placementLock]. */
     private fun cancelArtLoadExcept(key: String?) {
         val loading = artLoad ?: return
         if (loading.key == key) return
@@ -246,14 +253,20 @@ object ListenWidgets {
      * period, or longer for a broadcast, which gets no second chance to draw. A load that arrives later
      * redraws through [artArrived].
      */
-    private suspend fun artworkFor(context: Context, track: WidgetTrack, fromBroadcast: Boolean): WidgetArtwork? {
+    private suspend fun artworkFor(context: Context, track: WidgetTrack, session: Long, fromBroadcast: Boolean): WidgetArtwork? {
         val key = track.artKey
-        synchronized(artLock) { art?.takeIf { it.key == key }?.let { return it } }
+        synchronized(placementLock) {
+            if (placements.value.activeSession != session) return null
+            art?.takeIf { it.key == key }?.let { return it }
+        }
         store?.loadArt(key)?.let { saved ->
-            synchronized(artLock) { art = saved }
+            synchronized(placementLock) {
+                if (placements.value.activeSession != session) return null
+                art = saved
+            }
             return saved
         }
-        val load = startArtLoad(context, track) ?: return null
+        val load = startArtLoad(context, track, session) ?: return null
         val wait = if (fromBroadcast) BROADCAST_ART_WAIT_MS else ART_GRACE_MS - (SystemClock.elapsedRealtime() - load.startedAt)
         if (wait <= 0L) return null
         return try {
@@ -266,13 +279,14 @@ object ListenWidgets {
     }
 
     /** The load of [track]'s artwork, started if need be; null while a recent failure is being waited out. */
-    private fun startArtLoad(context: Context, track: WidgetTrack): ArtLoad? = synchronized(artLock) {
+    private fun startArtLoad(context: Context, track: WidgetTrack, session: Long): ArtLoad? = synchronized(placementLock) {
+        if (placements.value.activeSession != session) return null
         val key = track.artKey
         artLoad?.let { return it }
         if (failedArtKey == key && SystemClock.elapsedRealtime() - failedArtAt < ART_RETRY_MS) return null
         val result = scope.async {
             val loaded = withTimeoutOrNull(ART_TIMEOUT_MS) { WidgetArtLoader.load(context, track) }
-            synchronized(artLock) {
+            synchronized(placementLock) {
                 coroutineContext.ensureActive()
                 if (artLoad?.key != key) return@async null
                 artLoad = null
@@ -287,7 +301,9 @@ object ListenWidgets {
             if (loaded != null) {
                 artArrived.update { it + 1 }
                 withContext(Dispatchers.IO) {
-                    if (hasWidgets && playerState.value?.track?.artKey == key) store?.saveArt(loaded)
+                    if (placements.value.activeSession == session && playerState.value?.track?.artKey == key) {
+                        store?.saveArt(loaded)
+                    }
                 }
             }
             loaded
@@ -319,6 +335,18 @@ object ListenWidgets {
 
     private class ArtLoad(val key: String, val startedAt: Long, val result: Deferred<WidgetArtwork?>)
 }
+
+/** A new session survives conflation when all widgets are removed and quickly re-added. */
+internal data class WidgetPlacements(val ids: List<Int> = emptyList(), private val generation: Long = 0L) {
+    val activeSession: Long? get() = generation.takeIf { ids.isNotEmpty() }
+
+    fun withIds(ids: List<Int>): WidgetPlacements {
+        val nextGeneration = if (this.ids.isEmpty() && ids.isNotEmpty()) generation + 1 else generation
+        return WidgetPlacements(ids, nextGeneration)
+    }
+}
+
+internal fun Flow<WidgetPlacements>.activeSessions(): Flow<Long?> = map { it.activeSession }.distinctUntilChanged()
 
 internal suspend fun WidgetState.restoreFromQueue(
     snapshot: PlaybackSnapshot,
