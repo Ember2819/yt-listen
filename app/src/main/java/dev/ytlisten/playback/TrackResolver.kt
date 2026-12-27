@@ -69,6 +69,10 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
 
     fun isLocal(id: String): Boolean? = pinned[id]?.local
 
+    /** A remote source may have buffered the next track before a server switch. */
+    fun hasStaleServerPin(id: String): Boolean =
+        pinned[id]?.sessionId?.let { it != engine.navidromeStore.sessionId } == true
+
     /** Forget the resolution for [id]; if [rejected], also skip the backend that produced the failing URL. */
     fun invalidate(id: String, rejected: Boolean) {
         val p = pinned.remove(id)

@@ -57,7 +57,6 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
@@ -201,16 +200,19 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- settings: skip silence, volume normalisation, looping and haptic bass ----
 
+    private fun closeRemoteSource(id: String) {
+        // Keep the queue and position, so the listener can reconnect and resume.
+        exo.pause()
+        exo.stop()
+        trackResolver.invalidate(id, rejected = false)
+    }
+
     private fun observeSettings() {
         scope.launch {
-            engine.navidromeStore.account.drop(1).collect { account ->
+            engine.navidromeStore.account.collect { account ->
                 val id = exo.currentMediaItem?.mediaId ?: return@collect
-                if (NavidromeId.isSong(id) && account?.acceptsSong(id) != true && trackResolver.isLocal(id) != true) {
-                    // A buffered response can outlive sign-out. Close the remote source but keep the
-                    // queue and position, so the listener can reconnect and resume.
-                    exo.pause()
-                    exo.stop()
-                    trackResolver.invalidate(id, rejected = false)
+                if (NavidromeId.isSong(id) && account?.acceptsSong(id) != true && trackResolver.isLocal(id) == false) {
+                    closeRemoteSource(id)
                 }
             }
         }
@@ -432,6 +434,9 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (mediaItem != null && trackResolver.hasStaleServerPin(mediaItem.mediaId)) {
+                closeRemoteSource(mediaItem.mediaId)
+            }
             // Skipping or replacing the armed occurrence must not put a later track to sleep.
             if (sleepAtEndOfTrack && sleepOccurrence != mediaItem?.queueOccurrence) setSleepAtEndOfTrack(false)
             countedCurrent = false

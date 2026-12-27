@@ -309,9 +309,17 @@ class NavidromeStore(
         return if (old.isEmpty()) current else current.copy(legacySongs = old.toHashSet())
     }
 
+    // A removed track can still be in a live queue. After a restart, saved entries without
+    // library rows are skipped during restore and the database check alone is sufficient.
+    @Volatile private var removedLegacySong = false
+
+    internal fun onLegacySongRemoved() {
+        removedLegacySong = true
+    }
+
     suspend fun save(account: NavidromeAccount?) {
         val hasLegacySongs = try {
-            legacySongIds().isNotEmpty()
+            legacySongIds().isNotEmpty() || removedLegacySong
         } catch (_: SQLException) {
             // A database error must not prevent sign-out or discard a possible owner.
             true

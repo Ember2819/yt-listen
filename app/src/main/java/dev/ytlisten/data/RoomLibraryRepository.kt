@@ -181,6 +181,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     override suspend fun removeTrack(id: String) = downloadEdits.withLock {
         engine.downloads.cancel(id)
+        if (NavidromeId.isSong(id) && NavidromeId.origin(id) == null) engine.navidromeStore.onLegacySongRemoved()
         tracks.delete(id) // playlist refs cascade
         withContext(Dispatchers.IO) { engine.storage.deleteAll(id) }
         engine.resolver.invalidate(id)
