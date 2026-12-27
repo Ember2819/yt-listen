@@ -304,7 +304,7 @@ internal fun PlayerSheetHeader(title: String, detail: String?, action: (@Composa
         Column(Modifier.weight(1f)) {
             Text(title, Modifier.semantics { heading() }, style = Slate.type.title, color = Slate.colors.text, maxLines = 1)
             if (!detail.isNullOrEmpty()) {
-                Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail, style = Slate.type.small, color = Slate.colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         action?.invoke()

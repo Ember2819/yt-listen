@@ -28,14 +28,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import androidx.compose.ui.unit.offset
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.SlateColors
@@ -252,7 +255,17 @@ fun PillButton(
                 .clip(shape)
                 .background(background)
                 .indication(source, LocalIndication.current)
-                .padding(horizontal = if (compact) 16.dp else 22.dp),
+                .layout { measurable, constraints ->
+                    // A weighted row already fixes the button width. Give the label the space
+                    // inside the end caps before wrapping it on narrow or large-text displays.
+                    val inset = when {
+                        constraints.hasFixedWidth -> 10.dp
+                        compact -> 16.dp
+                        else -> 22.dp
+                    }.roundToPx().coerceAtMost(constraints.maxWidth / 2)
+                    val content = measurable.measure(constraints.offset(horizontal = -2 * inset))
+                    layout(content.width + 2 * inset, content.height) { content.placeRelative(inset, 0) }
+                },
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -263,7 +276,7 @@ fun PillButton(
                 Icon(icon, null, Modifier.size(18.dp), tint = tint)
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text, style = Slate.type.button, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, style = Slate.type.button, color = tint, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
