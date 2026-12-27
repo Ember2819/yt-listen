@@ -1,0 +1,83 @@
+package dev.ytlisten.data
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import dev.ytlisten.core.RepeatMode
+import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlaybackStateStoreTest {
+    private val removed = "fixture0001"
+    private val kept = "fixture0002"
+    private val queue = PlaybackSnapshot(
+        listOf(removed, kept), 1, 3_000L, false, RepeatMode.OFF, 1f,
+        streams = mapOf(removed to QueuedStream("First", "Artist", 90), kept to QueuedStream("Second", "Artist", 65)),
+    )
+
+    @Test fun deletionDuringColdRestoreCannotTurnAnOldStreamIntoANewOccurrence() = runTest {
+        val state = PlaybackStateStore(MemoryStore())
+        state.save(queue)
+        val snapshotRead = CompletableDeferred<Unit>()
+        val query = CompletableDeferred<Unit>()
+        val restore = async {
+            state.loadForRestore { snapshot ->
+                snapshotRead.complete(Unit)
+                query.await()
+                snapshot.restoredTracks(emptyList()).map { it.id }
+            }
+        }
+        snapshotRead.await()
+        // No Media3 occurrences have been assigned in this process yet.
+        state.forgetStream(removed, through = 0)
+        query.complete(Unit)
+        val (snapshot, items) = checkNotNull(restore.await())
+        assertEquals(listOf(kept), items)
+        assertEquals(setOf(kept), snapshot.streams.keys)
+        state.save(snapshot.copy(queueIds = items, index = 0), longArrayOf(3))
+        assertEquals(items, state.load()!!.restoredTracks(emptyList()).map { it.id })
+    }
+
+    @Test fun aFailedRemovalWriteIsReportedAndLeavesBothTheSnapshotAndFutureSavesAlone() = runTest {
+        val disk = MemoryStore()
+        val state = PlaybackStateStore(disk)
+        val tokens = longArrayOf(1, 2)
+        state.save(queue, tokens)
+        disk.failWrites = true
+        val failure = runCatching { state.forgetStream(removed, through = 2) }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(queue, state.load())
+        disk.failWrites = false
+        state.save(queue, tokens)
+        assertEquals(queue, state.load())
+    }
+
+    @Test fun persistedDeletionRejectsDelayedSavesButAcceptsFreshAdditions() = runTest {
+        val state = PlaybackStateStore(MemoryStore())
+        val tokens = longArrayOf(1, 2)
+        state.save(queue, tokens)
+        state.forgetStream(removed, through = 2)
+        state.save(queue, tokens)
+        assertEquals(listOf(kept), state.load()!!.queueIds)
+        state.save(queue, longArrayOf(3, 2))
+        assertEquals(queue, state.load())
+    }
+
+    private class MemoryStore : DataStore<Preferences> {
+        override val data = MutableStateFlow(emptyPreferences())
+        var failWrites = false
+
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+            val updated = transform(data.value)
+            if (failWrites) throw IOException("Simulated write failure")
+            data.value = updated
+            return updated
+        }
+    }
+}

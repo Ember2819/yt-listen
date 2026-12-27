@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
@@ -163,10 +165,13 @@ data class PlaybackSnapshot(
     val streams: Map<String, QueuedStream> = emptyMap(),
 )
 
-class PlaybackStateStore(context: Context) {
-    private val store = context.applicationContext.playbackStore
-    // Accessed only in serialized DataStore edits. Process-local tokens also cover delayed service saves.
+class PlaybackStateStore internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.applicationContext.playbackStore)
+
+    // Publish the in-memory cutoff only after its matching edit succeeds. Saves must see both together.
+    private val writes = Mutex()
     private val removedThrough = mutableMapOf<String, Long>()
+    @Volatile private var removalRevision = 0L
 
     private object K {
         val queue = stringPreferencesKey("queue")
@@ -201,23 +206,31 @@ class PlaybackStateStore(context: Context) {
         null
     }
 
-    /** Also invalidate the fallback on disk when the playback service is stopped or paused. */
-    internal suspend fun forgetStream(id: String, through: Long) {
-        try {
-            store.edit { p ->
-                if (through > 0) removedThrough[id] = through
-                val encoded = p.safe(K.streams) ?: return@edit
-                if (id !in encoded) return@edit
-                val streams = decodeStreams(encoded)
-                if (id !in streams) return@edit
-                if (streams.size == 1) p.remove(K.streams)
-                else p[K.streams] = encodeStreams(streams - id)
-            }
-        } catch (_: IOException) {
+    /** A removal between the snapshot and the Room lookup can make an old fallback look like a fresh stream. */
+    internal suspend fun <T> loadForRestore(resolve: suspend (PlaybackSnapshot) -> T): Pair<PlaybackSnapshot, T>? {
+        while (true) {
+            val revision = removalRevision
+            val snapshot = load() ?: return null
+            val items = resolve(snapshot)
+            if (snapshot.streams.isEmpty() || revision == removalRevision) return snapshot to items
         }
     }
 
-    suspend fun save(snapshot: PlaybackSnapshot, occurrences: LongArray = longArrayOf()) {
+    /** Remove the fallback before deleting its library row. A failed write must leave the row in place. */
+    internal suspend fun forgetStream(id: String, through: Long): Unit = writes.withLock {
+        store.edit { p ->
+            val encoded = p.safe(K.streams) ?: return@edit
+            if (id !in encoded) return@edit
+            val streams = decodeStreams(encoded)
+            if (id !in streams) return@edit
+            if (streams.size == 1) p.remove(K.streams)
+            else p[K.streams] = encodeStreams(streams - id)
+        }
+        if (through > 0) removedThrough[id] = through
+        removalRevision++
+    }
+
+    suspend fun save(snapshot: PlaybackSnapshot, occurrences: LongArray = longArrayOf()): Unit = writes.withLock {
         try {
             store.edit { p ->
                 val s = snapshot.withoutRemovedStreams(occurrences, removedThrough)

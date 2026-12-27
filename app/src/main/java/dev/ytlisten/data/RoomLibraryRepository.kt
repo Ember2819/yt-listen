@@ -248,11 +248,11 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         state == DownloadState.PAUSED.name || state == DownloadState.FAILED.name
 
     override suspend fun removeTrack(id: String) = downloadEdits.withLock {
-        engine.downloads.cancel(id)
-        if (NavidromeId.isSong(id) && NavidromeId.origin(id) == null) engine.navidromeStore.onLegacySongRemoved()
         withContext(Dispatchers.IO + NonCancellable) {
             // While the row still exists a new play resolves as a library item, not a fresh stream.
             engine.playbackState.forgetStream(id, latestQueueOccurrence())
+            engine.downloads.cancel(id)
+            if (NavidromeId.isSong(id) && NavidromeId.origin(id) == null) engine.navidromeStore.onLegacySongRemoved()
             tracks.delete(id) // playlist refs cascade
             storedDownloadClaims.remove(id)
             engine.storage.deleteAll(id)

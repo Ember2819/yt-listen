@@ -331,8 +331,9 @@ class PlaybackService : MediaLibraryService() {
         val revision = queueRevision
         restoring = scope.launch {
             try {
-                val snap = engine.playbackState.load() ?: return@launch
-                val items = withContext(Dispatchers.IO) { buildItems(snap) }
+                val (snap, items) = engine.playbackState.loadForRestore { snapshot ->
+                    withContext(Dispatchers.IO) { buildItems(snapshot) }
+                } ?: return@launch
                 if (items.isEmpty() || exo.mediaItemCount > 0 || revision != queueRevision) return@launch
                 val start = snap.startIn(items)
                 applyingRestore = true
