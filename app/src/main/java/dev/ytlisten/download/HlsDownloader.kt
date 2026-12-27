@@ -17,8 +17,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
@@ -63,6 +67,8 @@ internal object HlsPlaylist {
     }
 }
 
+internal fun hlsSegmentDirectory(part: File) = File(part.path + ".hls")
+
 /**
  * Downloads an HLS stream into one audio file. MP3 segments simply follow each other; AAC ones are fragments, which
  * are rewritten into an ordinary MP4 so the file can be seeked and other apps can open it.
@@ -92,23 +98,99 @@ internal class HlsDownloader(
 
     /** Writes every segment into [out], in order. */
     internal suspend fun join(stream: ResolvedStream, out: File, onProgress: suspend (Float) -> Unit) {
+        val spills = hlsSegmentDirectory(out)
+        // A process can die before finally runs. Each track reuses the same directory and batch slots.
+        if (!spills.deleteRecursively()) throw IOException("Couldn't clear temporary HLS segments")
         // Relative URIs are based on the final playlist address, which can be on a different CDN.
-        val playlist = fetch(stream.url, stream.headers)
-        val files = HlsPlaylist.parse(playlist.url, playlist.bytes.decodeToString())
-        var done = 0
-        out.outputStream().use { sink ->
-            for (batch in files.chunked(parallel)) {
-                val parts = coroutineScope { batch.map { async { fetch(it, stream.headers).bytes } }.awaitAll() }
-                parts.forEach { sink.write(it) }
-                done += batch.size
-                onProgress(done.toFloat() / files.size)
+        val (url, playlist) = fetch(stream.url, stream.headers) { response, body ->
+            val source = body.source()
+            if (body.contentLength() > MAX_PLAYLIST_BYTES || source.request(MAX_PLAYLIST_BYTES + 1)) {
+                throw IOException("HLS playlist is too large")
             }
+            val bytes = source.readByteArray()
+            checkBodySize(body, bytes.size.toLong())
+            response.request.url.toString() to bytes.decodeToString()
+        }
+        val files = HlsPlaylist.parse(url, playlist)
+        var done = 0
+        try {
+            out.outputStream().use { sink ->
+                for (batch in files.chunked(parallel)) {
+                    val parts = coroutineScope {
+                        batch.mapIndexed { slot, segmentUrl ->
+                            async {
+                                fetch(segmentUrl, stream.headers) { _, body -> readSegment(body, spills, slot) }
+                            }
+                        }.awaitAll()
+                    }
+                    for (part in parts) {
+                        coroutineContext.ensureActive()
+                        when (part) {
+                            is Segment.Memory -> sink.write(part.bytes)
+                            is Segment.OnDisk -> {
+                                part.file.inputStream().use { it.copyToWhileActive(sink) }
+                                part.file.delete()
+                            }
+                        }
+                    }
+                    done += batch.size
+                    onProgress(done.toFloat() / files.size)
+                }
+            }
+        } finally {
+            spills.deleteRecursively()
         }
     }
 
-    private class Resource(val url: String, val bytes: ByteArray)
+    private sealed interface Segment {
+        class Memory(val bytes: ByteArray) : Segment
+        class OnDisk(val file: File) : Segment
+    }
 
-    private suspend fun fetch(url: String, headers: Map<String, String>): Resource {
+    private suspend fun readSegment(body: ResponseBody, dir: File, slot: Int): Segment {
+        val source = body.source()
+        if (body.contentLength() <= IN_MEMORY_SEGMENT_BYTES && !source.request(IN_MEMORY_SEGMENT_BYTES + 1)) {
+            val bytes = source.readByteArray()
+            checkBodySize(body, bytes.size.toLong())
+            return Segment.Memory(bytes)
+        }
+        if (!dir.mkdir() && !dir.isDirectory) throw IOException("Couldn't create temporary HLS segment directory")
+        val file = File(dir, slot.toString())
+        try {
+            // request() leaves its bytes buffered. Copy them along with the rest of the response.
+            val size = file.outputStream().use { source.inputStream().copyToWhileActive(it) }
+            checkBodySize(body, size)
+            return Segment.OnDisk(file)
+        } catch (e: Throwable) {
+            file.delete()
+            throw e
+        }
+    }
+
+    private fun checkBodySize(body: ResponseBody, size: Long) {
+        if (size == 0L) throw IOException("Empty response body")
+        val declaredSize = body.contentLength()
+        if (declaredSize >= 0 && size != declaredSize) throw IOException("Incomplete response body")
+    }
+
+    private suspend fun InputStream.copyToWhileActive(out: OutputStream): Long {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            coroutineContext.ensureActive()
+            val count = read(buffer)
+            if (count == -1) return total
+            coroutineContext.ensureActive()
+            out.write(buffer, 0, count)
+            total += count
+        }
+    }
+
+    private suspend fun <T> fetch(
+        url: String,
+        headers: Map<String, String>,
+        read: suspend (Response, ResponseBody) -> T,
+    ): T {
         var delayMs = 1_000L
         for (attempt in 1..ATTEMPTS) {
             try {
@@ -118,9 +200,8 @@ internal class HlsDownloader(
                     if (!r.isSuccessful) throw HttpStatusException(r.code, url)
                     // We request whole resources. Appending a partial response would silently drop audio.
                     if (r.code == 206 || r.header("Content-Range") != null) throw IOException("Incomplete HLS response")
-                    val bytes = withContext(Dispatchers.IO) { r.body?.bytes() }
-                    if (bytes == null || bytes.isEmpty()) throw IOException("Empty response body")
-                    Resource(r.request.url.toString(), bytes)
+                    val body = r.body ?: throw IOException("Empty response body")
+                    withContext(Dispatchers.IO) { read(r, body) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -169,6 +250,8 @@ internal class HlsDownloader(
 
     private companion object {
         const val ATTEMPTS = 4
+        const val IN_MEMORY_SEGMENT_BYTES = 1024L * 1024
+        const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
         val REJECTED = setOf(401, 403, 404, 410)
     }
 }
