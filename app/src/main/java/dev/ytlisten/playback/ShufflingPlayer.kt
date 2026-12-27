@@ -36,6 +36,17 @@ class ShufflingPlayer(
 
     override fun seekToPrevious() = skip(exo::seekToPrevious)
 
+    override fun seekToNextMediaItem() = skip(exo::seekToNextMediaItem)
+
+    override fun seekToPreviousMediaItem() = skip(exo::seekToPreviousMediaItem)
+
+    override fun stop() {
+        // After a load failure ExoPlayer can retain both the error and playWhenReady on stop.
+        // A later skip must respect an explicit Stop from a controller.
+        if (exo.playerError != null) exo.pause()
+        exo.stop()
+    }
+
     private inline fun skip(seek: () -> Unit) {
         val previousIndex = exo.currentMediaItemIndex
         seek()

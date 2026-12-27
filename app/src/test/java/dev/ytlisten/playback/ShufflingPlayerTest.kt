@@ -72,11 +72,11 @@ class ShufflingPlayerTest {
                 null
             }
             // As in Media3, a skip while idle selects a track and leaves it unprepared.
-            "seekToNext" -> {
+            "seekToNext", "seekToNextMediaItem" -> {
                 if (currentIndex < items.lastIndex) currentIndex++
                 null
             }
-            "seekToPrevious" -> {
+            "seekToPrevious", "seekToPreviousMediaItem" -> {
                 if (currentIndex > 0) currentIndex--
                 null
             }
@@ -87,6 +87,8 @@ class ShufflingPlayerTest {
                 null
             }
             "play" -> { playWhenReady = true; null }
+            "pause" -> { playWhenReady = false; null }
+            "stop" -> { playbackState = Player.STATE_IDLE; null }
             else -> null
         }
     } as ExoPlayer
@@ -138,15 +140,35 @@ class ShufflingPlayerTest {
         assertNull(preparedIndex)
     }
 
-    @Test fun skippingAfterAStopKeepsPlaybackIdle() {
+    @Test fun stoppingAfterAFailedLoadPreventsASkipFromRestartingPlayback() {
         val player = ShufflingPlayer(exo)
         player.setMediaItems(arrayListOf(item("before"), item("after")))
-        // Media3 stop preserves playWhenReady and clears the error.
-        playWhenReady = true
+        failLoad()
+        player.stop()
 
         player.seekToNext()
 
         assertEquals(1, currentIndex)
+        assertNull(preparedIndex)
+    }
+
+    @Test fun mediaItemCommandsAlsoRecoverOnlyWhenPlaybackWasRequested() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("before"), item("after")))
+        failLoad()
+        player.seekToNextMediaItem()
+        assertEquals(1, preparedIndex)
+        failLoad()
+        player.seekToPreviousMediaItem()
+        assertEquals(0, preparedIndex)
+    }
+
+    @Test fun anIdlePlayerWithNoErrorDoesNotStartOnSkip() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("before"), item("after")))
+        playWhenReady = true
+        player.stop()
+        player.seekToNext()
         assertNull(preparedIndex)
     }
 
