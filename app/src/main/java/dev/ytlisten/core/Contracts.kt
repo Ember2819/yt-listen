@@ -5,6 +5,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /** Online discovery. Implementations must never require API keys and must fall back across backends. */
 interface SearchRepository {
@@ -40,6 +42,10 @@ fun interface ChaptersRepository {
 /** Local library (Room-backed). Adding a video enqueues its audio download automatically. */
 interface LibraryRepository {
     fun tracks(sort: SortOrder = SortOrder.RECENTLY_ADDED): Flow<List<Track>>
+    /** Saved tracks matching [ids], in unspecified order. Missing IDs are omitted. */
+    fun tracksByIds(ids: Set<String>): Flow<List<Track>> =
+        if (ids.isEmpty()) flowOf(emptyList()) else tracks().map { rows -> rows.filter { it.id in ids } }
+
     fun track(id: String): Flow<Track?>
     fun channels(): Flow<List<SavedChannel>>
     fun playlists(): Flow<List<Playlist>>

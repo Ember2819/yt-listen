@@ -1,9 +1,12 @@
 package dev.ytlisten.playback
 
 import dev.ytlisten.core.Track
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 
 /** Identity distinguishes a queue selection from an earlier visit to the same set of IDs. */
 internal class QueueTrackSelection(val ids: Set<String>)
@@ -13,16 +16,16 @@ internal data class QueueLibrarySnapshot(
     val tracks: Map<String, Track>,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 internal fun observeQueueLibrary(
     selections: Flow<QueueTrackSelection>,
-    library: Flow<List<Track>>,
-): Flow<QueueLibrarySnapshot> = combine(selections, library) { selection, tracks ->
-    val queued = buildMap {
-        for (track in tracks) {
-            if (track.id in selection.ids) put(track.id, track)
-        }
+    tracksByIds: (Set<String>) -> Flow<List<Track>>,
+): Flow<QueueLibrarySnapshot> = selections.flatMapLatest { selection ->
+    if (selection.ids.isEmpty()) {
+        emptyFlow()
+    } else {
+        tracksByIds(selection.ids).map { tracks -> QueueLibrarySnapshot(selection, tracks.associateBy { it.id }) }
     }
-    QueueLibrarySnapshot(selection, queued)
 }.distinctUntilChanged()
 
 /** Main-thread hints for the visible queue and a bounded tail of recently submitted tracks. */

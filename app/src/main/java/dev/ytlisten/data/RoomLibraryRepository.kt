@@ -29,6 +29,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +39,15 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
 import java.time.ZonedDateTime
+
+// Older Android SQLite versions allow 999 bind parameters. This query binds one per ID.
+private const val TRACK_ID_BIND_LIMIT = 999
+
+internal fun TrackDao.observeTrackSelection(ids: Set<String>): Flow<List<TrackEntity>> = when {
+    ids.isEmpty() -> flowOf(emptyList())
+    ids.size <= TRACK_ID_BIND_LIMIT -> observeByIds(ids.toList())
+    else -> byAdded().map { rows -> rows.filter { it.id in ids } }
+}
 
 /** Split elapsed playback at local day boundaries. A local day can be shorter or longer than 24 hours. */
 internal fun listeningByDay(end: ZonedDateTime, ms: Long): Map<Long, Long> {
@@ -76,6 +86,11 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         }
         return src.map { list -> list.map { it.toTrack() } }.distinctUntilChanged().flowOn(Dispatchers.Default)
     }
+
+    override fun tracksByIds(ids: Set<String>): Flow<List<Track>> = tracks.observeTrackSelection(ids)
+        .distinctUntilChanged()
+        .map { rows -> rows.map { it.toTrack() } }
+        .flowOn(Dispatchers.Default)
 
     override fun track(id: String): Flow<Track?> =
         tracks.observe(id).map { it?.toTrack() }.distinctUntilChanged().flowOn(Dispatchers.Default)

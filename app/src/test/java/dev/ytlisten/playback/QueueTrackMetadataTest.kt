@@ -3,7 +3,12 @@ package dev.ytlisten.playback
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Track
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -22,7 +27,11 @@ class QueueTrackMetadataTest {
         val unrelated = track("outside")
         val library = MutableStateFlow(queued + unrelated)
         val snapshots = mutableListOf<QueueLibrarySnapshot>()
-        backgroundScope.launch { observeQueueLibrary(MutableStateFlow(selection), library).toList(snapshots) }
+        backgroundScope.launch {
+            observeQueueLibrary(MutableStateFlow(selection)) { ids ->
+                library.map { rows -> rows.filter { it.id in ids } }
+            }.toList(snapshots)
+        }
         runCurrent()
         assertEquals(2_000, snapshots.single().tracks.size)
 
@@ -44,13 +53,66 @@ class QueueTrackMetadataTest {
         assertFalse(snapshots.last().tracks.containsKey(updated.id))
     }
 
+    @Test fun switchingSelectionsCancelsTheOldStreamEvenWhileTheNewQueryIsPending() = runTest {
+        val a = track("a")
+        val b = track("b")
+        val oldRows = MutableStateFlow(listOf(a))
+        val newRows = MutableSharedFlow<List<Track>>()
+        val original = QueueTrackSelection(setOf(a.id))
+        val current = QueueTrackSelection(setOf(a.id, b.id))
+        val selection = MutableStateFlow(QueueTrackSelection(emptySet()))
+        val started = mutableListOf<Set<String>>()
+        val stopped = mutableListOf<Set<String>>()
+        val snapshots = mutableListOf<QueueLibrarySnapshot>()
+
+        backgroundScope.launch {
+            observeQueueLibrary(selection) { ids ->
+                flow {
+                    started += ids
+                    try {
+                        emitAll(if (ids == original.ids) oldRows else newRows)
+                    } finally {
+                        stopped += ids
+                    }
+                }
+            }.toList(snapshots)
+        }
+        runCurrent()
+        assertEquals(emptyList<Set<String>>(), started)
+
+        selection.value = original
+        runCurrent()
+        assertEquals(listOf(QueueLibrarySnapshot(original, mapOf(a.id to a))), snapshots)
+
+        selection.value = current
+        runCurrent()
+        assertEquals(listOf(original.ids, current.ids), started)
+        assertEquals(listOf(original.ids), stopped)
+        oldRows.value = listOf(a.copy(favorite = true))
+        runCurrent()
+        assertEquals(1, snapshots.size)
+
+        // The overlapping ID was deleted by the time the new query ran.
+        newRows.emit(listOf(b))
+        runCurrent()
+        assertEquals(QueueLibrarySnapshot(current, mapOf(b.id to b)), snapshots.last())
+
+        selection.value = QueueTrackSelection(emptySet())
+        runCurrent()
+        assertEquals(listOf(original.ids, current.ids), stopped)
+        assertEquals(started, stopped)
+        newRows.emit(listOf(b.copy(favorite = true)))
+        runCurrent()
+        assertEquals(2, snapshots.size)
+    }
+
     @Test fun returningToTheSameIdsProducesASnapshotForTheCurrentSelection() = runTest {
         val entry = track("a")
         val original = QueueTrackSelection(setOf(entry.id))
         val selection = MutableStateFlow(original)
         val snapshots = mutableListOf<QueueLibrarySnapshot>()
         backgroundScope.launch {
-            observeQueueLibrary(selection, MutableStateFlow(listOf(entry))).toList(snapshots)
+            observeQueueLibrary(selection) { ids -> flowOf(listOf(entry).filter { it.id in ids }) }.toList(snapshots)
         }
         runCurrent()
         assertSame(original, snapshots.single().selection)

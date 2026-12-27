@@ -56,7 +56,6 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     private val pending = ArrayList<(MediaController) -> Unit>()
 
     private val queueSelection = MutableStateFlow(QueueTrackSelection(emptySet()))
-    private var libraryJob: Job? = null
     private var librarySnapshot: QueueLibrarySnapshot? = null
     private val trackHints = QueueTrackHints()
 
@@ -76,6 +75,15 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
                 watched = it
                 if (it) publish() // the position moved on while no one was looking
                 updateTicker()
+            }
+        }
+        scope.launch {
+            observeQueueLibrary(queueSelection, library::tracksByIds).flowOn(Dispatchers.Default).collect { snapshot ->
+                // A buffered result can reach main after the selection has changed.
+                if (snapshot.selection !== queueSelection.value) return@collect
+                librarySnapshot = snapshot
+                queueStale = true
+                publish()
             }
         }
         main.post { connect() }
@@ -154,22 +162,9 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
 
     private fun updateLibrarySelection(ids: Set<String>) {
         if (queueSelection.value.ids == ids) return
+        librarySnapshot = null
         queueSelection.value = QueueTrackSelection(ids)
         trackHints.retainQueue(ids)
-        if (ids.isEmpty()) {
-            libraryJob?.cancel()
-            libraryJob = null
-            librarySnapshot = null
-        } else if (libraryJob == null) {
-            libraryJob = scope.launch {
-                observeQueueLibrary(queueSelection, library.tracks()).flowOn(Dispatchers.Default).collect { snapshot ->
-                    if (snapshot.selection !== queueSelection.value) return@collect
-                    librarySnapshot = snapshot
-                    queueStale = true
-                    publish()
-                }
-            }
-        }
     }
 
     private fun trackFor(item: MediaItem): Track {
