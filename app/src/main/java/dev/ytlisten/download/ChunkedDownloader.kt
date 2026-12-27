@@ -121,8 +121,10 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
             when (r.code) {
                 401, 403, 404, 410 -> throw StreamRejectedException(r.code, "HTTP ${r.code}")
                 416 -> {
-                    val size = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-                    if (start == 0L || (size != null && size != start) || total > start) {
+                    val contentRange = r.headers("Content-Range").singleOrNull()
+                    val size = contentRange?.let { UNSATISFIED_CONTENT_RANGE.matchEntire(it) }
+                        ?.groupValues?.get(1)?.toLongOrNull()
+                    if (start == 0L || size != start || (total >= 0 && total != start)) {
                         throw StreamRejectedException(416, "Unexpected end of stream")
                     }
                     return@read ChunkResult(0, start, true)
@@ -194,6 +196,7 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
 
     private companion object {
         val CONTENT_RANGE = Regex("""bytes +(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
+        val UNSATISFIED_CONTENT_RANGE = Regex("""bytes \*/(\d+)""", RegexOption.IGNORE_CASE)
     }
 
     private suspend fun <T> retrying(attempts: Int = 4, block: suspend () -> T): T {

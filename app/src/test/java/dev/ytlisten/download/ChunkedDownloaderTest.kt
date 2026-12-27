@@ -100,6 +100,71 @@ class ChunkedDownloaderTest {
         assertEquals(11, ranges.size)
     }
 
+    @Test fun unsatisfiedRangeMatchingTheOffsetConfirmsThePrefixIsComplete() {
+        serveAfterPrefix { rangeNotSatisfiable("Bytes */4") }
+
+        assertEquals(4L, transfer(-1))
+        assertArrayEquals(prefix, part.readBytes())
+        assertEquals(listOf("0-24999", "4-25003"), ranges)
+    }
+
+    @Test fun aBare416CannotConfirmEof() {
+        assertRangeEndRejected()
+    }
+
+    @Test fun aMalformedRangeEndingInTheOffsetCannotConfirmEof() {
+        assertRangeEndRejected("invalid/4")
+    }
+
+    @Test fun aSatisfiedRangeCannotConfirmEof() {
+        assertRangeEndRejected("bytes 0-3/4")
+    }
+
+    @Test fun anUnsatisfiedRangeWithAnUnknownSizeCannotConfirmEof() {
+        assertRangeEndRejected("bytes */*")
+    }
+
+    @Test fun duplicateContentRangesCannotConfirmEof() {
+        assertRangeEndRejected("bytes */6", "bytes */4")
+    }
+
+    @Test fun anOverflowingSizeCannotConfirmEof() {
+        assertRangeEndRejected("bytes */9223372036854775808")
+    }
+
+    @Test fun anUnsatisfiedRangeMustMatchTheOffset() {
+        assertRangeEndRejected("bytes */6")
+    }
+
+    @Test fun anUnsatisfiedRangeMustAgreeWithTheKnownSize() {
+        assertRangeEndRejected("bytes */4", contentLength = 6)
+    }
+
+    @Test fun anUnsatisfiedRangeCannotOverrideAKnownEmptySize() {
+        assertRangeEndRejected("bytes */4", contentLength = 0)
+    }
+
+    @Test fun anUnsatisfiedRangeCannotCompleteAnEmptyFile() {
+        serve { rangeNotSatisfiable("bytes */0") }
+
+        assertEquals(416, assertThrows(StreamRejectedException::class.java) { transfer(-1) }.code)
+        assertEquals(0L, part.length())
+        assertEquals(listOf("0-24999"), ranges)
+    }
+
+    private fun assertRangeEndRejected(vararg contentRanges: String, contentLength: Long = -1L) {
+        serveAfterPrefix { rangeNotSatisfiable(*contentRanges) }
+
+        assertEquals(416, assertThrows(StreamRejectedException::class.java) { transfer(contentLength) }.code)
+        assertArrayEquals(prefix, part.readBytes())
+        assertEquals(listOf("0", "4"), ranges.map { it.substringBefore('-') })
+    }
+
+    private fun rangeNotSatisfiable(vararg contentRanges: String): Pair<String, ByteArray> {
+        val headers = contentRanges.joinToString("") { "\r\nContent-Range: $it" }
+        return "416 Range Not Satisfiable$headers" to byteArrayOf()
+    }
+
     @Test fun wholeResponseWithExactLengthConfirmsTheSavedPrefixIsComplete() {
         serveAfterPrefix { "200 OK\r\nContent-Length: 4" to prefix }
 
