@@ -1,5 +1,6 @@
 package dev.ytlisten.playback
 
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -34,16 +35,25 @@ class ShufflingPlayer(
 
     override fun seekToNext() = skip(exo::seekToNext)
 
-    override fun seekToPrevious() = skip(exo::seekToPrevious)
+    override fun seekToPrevious() {
+        if (exo.playbackState != Player.STATE_IDLE || exo.playerError == null) {
+            skip(exo::seekToPrevious)
+            return
+        }
+        // Use the timeline's previous item even when the failed position is past the restart threshold.
+        val previousIndex = exo.previousMediaItemIndex
+        if (previousIndex != C.INDEX_UNSET && previousIndex != exo.currentMediaItemIndex) {
+            seekToPreviousMediaItem()
+        }
+    }
 
     override fun seekToNextMediaItem() = skip(exo::seekToNextMediaItem)
 
     override fun seekToPreviousMediaItem() = skip(exo::seekToPreviousMediaItem)
 
     override fun stop() {
-        // After a load failure ExoPlayer can retain both the error and playWhenReady on stop.
-        // A later skip must respect an explicit Stop from a controller.
-        if (exo.playerError != null) exo.pause()
+        // ExoPlayer retains playWhenReady on stop, and a queued load error can arrive later.
+        exo.pause()
         exo.stop()
     }
 

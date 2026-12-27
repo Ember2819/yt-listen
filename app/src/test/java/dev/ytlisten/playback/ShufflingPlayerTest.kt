@@ -1,5 +1,6 @@
 package dev.ytlisten.playback
 
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -19,6 +20,7 @@ import java.util.IdentityHashMap
 class ShufflingPlayerTest {
     private val items = ArrayList<MediaItem>()
     private var shuffle = false
+    private var repeatMode = Player.REPEAT_MODE_OFF
     private var currentIndex = 0
     private var mutations = 0
     private var positionMs = 0L
@@ -27,13 +29,14 @@ class ShufflingPlayerTest {
     private var playbackState = Player.STATE_IDLE
     private var playerError: ExoPlaybackException? = null
 
-    /** Just the playlist half of an ExoPlayer. */
+    /** Models playlist navigation and the app-visible playback state. */
     @Suppress("UNCHECKED_CAST")
     private val exo = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ExoPlayer::class.java)) { _, method, args ->
         when (method.name) {
             "getMediaItemCount" -> items.size
             "getMediaItemAt" -> items[args[0] as Int]
             "getCurrentMediaItemIndex" -> currentIndex
+            "getPreviousMediaItemIndex" -> previousMediaItemIndex()
             "getPlaybackState" -> playbackState
             "getPlayWhenReady" -> playWhenReady
             "getPlayerError" -> playerError
@@ -76,8 +79,20 @@ class ShufflingPlayerTest {
                 if (currentIndex < items.lastIndex) currentIndex++
                 null
             }
-            "seekToPrevious", "seekToPreviousMediaItem" -> {
-                if (currentIndex > 0) currentIndex--
+            "seekToPrevious" -> {
+                val previousIndex = previousMediaItemIndex()
+                if (previousIndex != C.INDEX_UNSET && positionMs <= RESTART_THRESHOLD_MS) {
+                    currentIndex = previousIndex
+                }
+                if (items.isNotEmpty()) positionMs = 0L
+                null
+            }
+            "seekToPreviousMediaItem" -> {
+                val previousIndex = previousMediaItemIndex()
+                if (previousIndex != C.INDEX_UNSET) {
+                    currentIndex = previousIndex
+                    positionMs = 0L
+                }
                 null
             }
             "prepare" -> {
@@ -98,12 +113,21 @@ class ShufflingPlayerTest {
     private fun item(id: String) = MediaItem.Builder().setMediaId(id).build()
     private fun queue() = ordered.mapTo(ArrayList(), ::item)
 
+    // The app uses Media3's identity shuffle order over the physically reordered queue.
+    private fun previousMediaItemIndex(): Int = when {
+        currentIndex > 0 -> currentIndex - 1
+        repeatMode == Player.REPEAT_MODE_ALL -> items.lastIndex
+        else -> C.INDEX_UNSET
+    }
+
+    private fun loadError() = ExoPlaybackException.createForSource(
+        IOException("Offline"), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    )
+
     private fun failLoad(playWhenReady: Boolean = true) {
         this.playWhenReady = playWhenReady
         playbackState = Player.STATE_IDLE
-        playerError = ExoPlaybackException.createForSource(
-            IOException("Offline"), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-        )
+        playerError = loadError()
     }
 
     @Test fun nextAfterFailedPlaybackPreparesTheSelectedItem() {
@@ -118,9 +142,9 @@ class ShufflingPlayerTest {
         assertEquals(listOf("stream", "download"), ids())
     }
 
-    @Test fun previousAfterFailedPlaybackPreparesTheSelectedItem() {
+    @Test fun previousAfterFailureAtAResumePositionPreparesThePreviousItemInOnePress() {
         val player = ShufflingPlayer(exo)
-        player.setMediaItems(arrayListOf(item("download"), item("stream")), 1, 0L)
+        player.setMediaItems(arrayListOf(item("download"), item("stream")), 1, 12_000L)
         failLoad()
 
         player.seekToPrevious()
@@ -128,6 +152,71 @@ class ShufflingPlayerTest {
         assertEquals(0, currentIndex)
         assertEquals(0, preparedIndex)
         assertEquals(listOf("download", "stream"), ids())
+    }
+
+    @Test fun previousFromAFailedPausedItemSelectsThePreviousItemWithRepeatOne() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("before"), item("failed")), 1, 12_000L)
+        repeatMode = Player.REPEAT_MODE_ONE
+        failLoad(playWhenReady = false)
+
+        player.seekToPrevious()
+
+        assertEquals(0, currentIndex)
+        assertNull(preparedIndex)
+        assertFalse(playWhenReady)
+    }
+
+    @Test fun previousFromAFailedItemWrapsInShuffledQueueOrderWithRepeatAll() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("failed"), item("originalLast"), item("shuffledLast")), 0, 12_000L)
+        player.restoreShuffleFlag(true, order = listOf("shuffledLast", "failed", "originalLast"))
+        repeatMode = Player.REPEAT_MODE_ALL
+        failLoad()
+
+        player.seekToPrevious()
+
+        assertEquals("shuffledLast", items[currentIndex].mediaId)
+        assertEquals(2, preparedIndex)
+    }
+
+    @Test fun previousWithoutAnEarlierItemKeepsTheFailedPosition() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("failed"), item("later")), 0, 12_000L)
+        failLoad()
+
+        player.seekToPrevious()
+
+        assertEquals(0, currentIndex)
+        assertEquals(12_000L, positionMs)
+        assertNull(preparedIndex)
+    }
+
+    @Test fun previousWithRepeatAllAndOnlyAFailedItemKeepsTheFailedPosition() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("failed")), 0, 12_000L)
+        repeatMode = Player.REPEAT_MODE_ALL
+        failLoad()
+
+        player.seekToPrevious()
+
+        assertEquals(0, currentIndex)
+        assertEquals(12_000L, positionMs)
+        assertNull(preparedIndex)
+    }
+
+    @Test fun previousPastTheRestartThresholdRestartsAnItemDuringNormalPlayback() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("before"), item("playing")), 1, 12_000L)
+        playbackState = Player.STATE_READY
+        playWhenReady = true
+
+        player.seekToPrevious()
+
+        assertEquals(1, currentIndex)
+        assertEquals(0L, positionMs)
+        assertNull(preparedIndex)
+        assertTrue(playWhenReady)
     }
 
     @Test fun skippingWithinARestoredQueueKeepsItUnprepared() {
@@ -149,6 +238,21 @@ class ShufflingPlayerTest {
         player.seekToNext()
 
         assertEquals(1, currentIndex)
+        assertNull(preparedIndex)
+    }
+
+    @Test fun stoppingBeforeTheLoadErrorArrivesPreventsNextFromRestartingPlayback() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("before"), item("after")))
+        playbackState = Player.STATE_BUFFERING
+        playWhenReady = true
+
+        player.stop()
+        playerError = loadError()
+        player.seekToNext()
+
+        assertEquals(1, currentIndex)
+        assertFalse(playWhenReady)
         assertNull(preparedIndex)
     }
 
@@ -360,5 +464,9 @@ class ShufflingPlayerTest {
         assertEquals(listOf("b", "a", "a", "c", "added", "last", "a"), ids())
         assertSame(playing, items[currentIndex])
         assertEquals(2, currentIndex)
+    }
+
+    private companion object {
+        const val RESTART_THRESHOLD_MS = 3_000L
     }
 }
