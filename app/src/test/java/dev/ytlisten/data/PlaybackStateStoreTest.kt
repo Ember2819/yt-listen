@@ -6,10 +6,12 @@ import androidx.datastore.preferences.core.emptyPreferences
 import dev.ytlisten.core.RepeatMode
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -44,14 +46,53 @@ class PlaybackStateStoreTest {
         assertEquals(items, state.load()!!.restoredTracks(emptyList()).map { it.id })
     }
 
+    @Test fun restoreDuringRemovalWaitsForTheRoomRowToDisappear() = runTest {
+        val state = PlaybackStateStore(MemoryStore())
+        state.save(queue)
+        var rows = queue.queueIds
+        val release = CompletableDeferred<Unit>()
+        val deleting = async(start = CoroutineStart.UNDISPATCHED) {
+            state.forgetStream(removed, through = 2) {
+                release.await()
+                rows = listOf(kept)
+            }
+        }
+        var reads = 0
+        val restore = async(start = CoroutineStart.UNDISPATCHED) {
+            state.loadForRestore { reads++; rows }
+        }
+        assertEquals(0, reads)
+        release.complete(Unit)
+        deleting.await()
+        assertEquals(listOf(kept), restore.await()?.second)
+        assertEquals(1, reads)
+    }
+
+    @Test fun deletionBetweenBatchesInvalidatesAQueueWithOnlySavedTracks() = runTest {
+        val state = PlaybackStateStore(MemoryStore())
+        val ids = listOf(removed) + List(500) { "track-$it" }
+        state.save(queue.copy(queueIds = ids, streams = emptyMap()))
+        var rows = ids
+        var reads = 0
+        val restore = state.loadForRestore {
+            val firstBatch = rows.take(500)
+            if (++reads == 1) state.forgetStream(removed, through = 0) { rows = rows.drop(1) }
+            firstBatch + rows.drop(500)
+        }
+        assertEquals(2, reads)
+        assertEquals(ids.drop(1), restore?.second)
+    }
+
     @Test fun aFailedRemovalWriteIsReportedAndLeavesBothTheSnapshotAndFutureSavesAlone() = runTest {
         val disk = MemoryStore()
         val state = PlaybackStateStore(disk)
         val tokens = longArrayOf(1, 2)
         state.save(queue, tokens)
         disk.failWrites = true
-        val failure = runCatching { state.forgetStream(removed, through = 2) }.exceptionOrNull()
+        var rowDeleted = false
+        val failure = runCatching { state.forgetStream(removed, through = 2) { rowDeleted = true } }.exceptionOrNull()
         assertTrue(failure is IOException)
+        assertFalse(rowDeleted)
         assertEquals(queue, state.load())
         disk.failWrites = false
         state.save(queue, tokens)

@@ -171,7 +171,7 @@ class PlaybackStateStore internal constructor(private val store: DataStore<Prefe
     // Publish the in-memory cutoff only after its matching edit succeeds. Saves must see both together.
     private val writes = Mutex()
     private val removedThrough = mutableMapOf<String, Long>()
-    @Volatile private var removalRevision = 0L
+    private var removalRevision = 0L
 
     private object K {
         val queue = stringPreferencesKey("queue")
@@ -206,18 +206,18 @@ class PlaybackStateStore internal constructor(private val store: DataStore<Prefe
         null
     }
 
-    /** A removal between the snapshot and the Room lookup can make an old fallback look like a fresh stream. */
+    /** Wait for pending deletions and retry if a row disappeared during a multi-batch Room lookup. */
     internal suspend fun <T> loadForRestore(resolve: suspend (PlaybackSnapshot) -> T): Pair<PlaybackSnapshot, T>? {
         while (true) {
-            val revision = removalRevision
+            val revision = writes.withLock { removalRevision }
             val snapshot = load() ?: return null
             val items = resolve(snapshot)
-            if (snapshot.streams.isEmpty() || revision == removalRevision) return snapshot to items
+            if (writes.withLock { revision == removalRevision }) return snapshot to items
         }
     }
 
-    /** Remove the fallback before deleting its library row. A failed write must leave the row in place. */
-    internal suspend fun forgetStream(id: String, through: Long): Unit = writes.withLock {
+    /** Keep the fallback edit and the row deletion on the same side of every restore. */
+    internal suspend fun forgetStream(id: String, through: Long, deleteRow: suspend () -> Unit = {}): Unit = writes.withLock {
         store.edit { p ->
             val encoded = p.safe(K.streams) ?: return@edit
             if (id !in encoded) return@edit
@@ -228,6 +228,7 @@ class PlaybackStateStore internal constructor(private val store: DataStore<Prefe
         }
         if (through > 0) removedThrough[id] = through
         removalRevision++
+        deleteRow()
     }
 
     suspend fun save(snapshot: PlaybackSnapshot, occurrences: LongArray = longArrayOf()): Unit = writes.withLock {
