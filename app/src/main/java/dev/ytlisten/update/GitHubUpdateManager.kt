@@ -301,13 +301,12 @@ class GitHubUpdateManager(
         }
     }
 
-    /** Don't post a stale offer after the user has already chosen Later. */
-    internal fun notifyIfAvailable() {
-        synchronized(work) {
-            val available = _state.value as? UpdateState.Available ?: return
-            UpdateNotifications.notifyAvailable(app, available.update)
-        }
+    internal fun scheduleChecks(enabled: Boolean) {
+        work.setNotificationsEnabled(enabled) { UpdateNotifications.cancelAvailable(app) }
+        UpdateCheckWorker.schedule(app, enabled)
     }
+
+    internal fun notifyIfAvailable() = work.notifyIfAvailable { UpdateNotifications.notifyAvailable(app, it) }
 
     override fun dismiss() {
         val sessionId = synchronized(work) {

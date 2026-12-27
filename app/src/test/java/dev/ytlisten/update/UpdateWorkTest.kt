@@ -1,6 +1,7 @@
 package dev.ytlisten.update
 
 import dev.ytlisten.core.UpdateState
+import dev.ytlisten.ui.preview.PreviewUpdateManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -18,6 +19,27 @@ import org.junit.Test
 
 class UpdateWorkTest {
     private val state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+
+    @Test fun optingOutRemovesTheAlertAndSuppressesLateResultsWithoutDismissingTheOffer() = runTest {
+        val work = UpdateWork(backgroundScope, state)
+        val offer = PreviewUpdateManager.SAMPLE
+        val events = mutableListOf<String>()
+        fun post() = work.notifyIfAvailable { events += it.versionName }
+        state.value = UpdateState.Available(offer)
+        post()
+        work.setNotificationsEnabled(false) { events += "removed" }
+        val next = offer.copy(versionName = "3.0.0")
+        state.value = UpdateState.Available(next)
+        post()
+        assertEquals(listOf(offer.versionName, "removed"), events)
+        assertEquals(UpdateState.Available(next), state.value)
+
+        work.setNotificationsEnabled(true) { error("Unexpected removal") }
+        post()
+        work.dismiss()
+        post()
+        assertEquals(listOf(offer.versionName, "removed", next.versionName), events)
+    }
 
     @Test fun anInstallTapDuringARefreshWaitsForItsResultAndRunsOnlyOnce() = runTest {
         val work = UpdateWork(backgroundScope, state)

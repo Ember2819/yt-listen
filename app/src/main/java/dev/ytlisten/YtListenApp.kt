@@ -6,7 +6,6 @@ import dev.ytlisten.core.AppContainer
 import dev.ytlisten.data.Engine
 import dev.ytlisten.download.DownloadScheduler
 import dev.ytlisten.extract.NewPipeInit
-import dev.ytlisten.update.UpdateCheckWorker
 import dev.ytlisten.update.UpdateNotifications
 import dev.ytlisten.widget.ListenWidgets
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +53,7 @@ class YtListenApp : Application() {
             engine.settings.settings
                 .map { it.autoCheckUpdates && (it.updateRepo?.let(engine.updates::parseRepo) ?: BuildConfig.DEFAULT_UPDATE_REPO.takeIf(String::isNotBlank)) != null }
                 .distinctUntilChanged()
-                .collect { enabled -> runCatching { UpdateCheckWorker.schedule(this@YtListenApp, enabled) } }
+                .collect { enabled -> runCatching { engine.updates.scheduleChecks(enabled) } }
         }
 
         // Apply a changed Wi-Fi-only setting to downloads that haven't started yet.

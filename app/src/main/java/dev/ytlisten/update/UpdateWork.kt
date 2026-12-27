@@ -1,5 +1,6 @@
 package dev.ytlisten.update
 
+import dev.ytlisten.core.AppUpdate
 import dev.ytlisten.core.UpdateState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -18,6 +19,7 @@ internal class UpdateWork(
 ) {
     private var checking: Job? = null
     private var installing: Job? = null
+    private var notificationsEnabled = true
     private val files = Mutex()
 
     /** Duplicate taps share one install. A check in progress must finish before the install rechecks its offer. */
@@ -48,6 +50,21 @@ internal class UpdateWork(
 
     /** Startup cleanup must not unlink the partial file from a new download. */
     suspend fun cleanUp(block: () -> Unit) = files.withLock { block() }
+
+    /** An opt-out retires the alert without cancelling a manual check or an install. */
+    @Synchronized
+    fun setNotificationsEnabled(enabled: Boolean, cancel: () -> Unit) {
+        notificationsEnabled = enabled
+        if (!enabled) cancel()
+    }
+
+    /** A finishing worker cannot post after an opt-out or dismissal. */
+    @Synchronized
+    fun notifyIfAvailable(post: (AppUpdate) -> Unit) {
+        if (!notificationsEnabled) return
+        val available = state.value as? UpdateState.Available ?: return
+        post(available.update)
+    }
 
     @Synchronized
     fun dismiss() {
