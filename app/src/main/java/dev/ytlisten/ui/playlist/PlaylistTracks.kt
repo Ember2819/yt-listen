@@ -1,6 +1,8 @@
 package dev.ytlisten.ui.playlist
 
 import dev.ytlisten.core.Track
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal enum class PlaylistSort(val label: String) {
     ORIGINAL("Playlist order"),
@@ -41,16 +43,41 @@ internal fun List<PlaylistTrackMetadata>.sortedForPlaylist(sort: PlaylistSort): 
 
 private val querySeparator = Regex("[\\s\\p{Z}]+")
 
-internal fun List<PlaylistTrackMetadata>.findInPlaylist(query: String): List<PlaylistTrackMetadata> {
+internal suspend fun List<PlaylistTrackMetadata>.findInPlaylist(query: String): List<PlaylistTrackMetadata> {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) return this
     val terms = trimmed.split(querySeparator)
+    val context = currentCoroutineContext()
     return filter { track ->
+        context.ensureActive()
         terms.all { track.title.contains(it, ignoreCase = true) || track.channelName.contains(it, ignoreCase = true) }
     }
 }
 
-internal fun List<PlaylistTrackMetadata>.tracksFrom(tracks: List<Track>): List<Track> = map { tracks[it.index] }
+internal fun List<PlaylistTrackMetadata>.tracksFrom(tracks: List<Track>): List<Track> =
+    object : AbstractList<Track>(), RandomAccess {
+        override val size: Int get() = this@tracksFrom.size
+        override fun get(index: Int): Track = tracks[this@tracksFrom[index].index]
+    }
+
+internal class PlaylistTrackMatches(
+    private val metadata: List<PlaylistTrackMetadata>,
+    private val sort: PlaylistSort,
+    private val query: String,
+    private val matches: List<PlaylistTrackMetadata>,
+) {
+    // Positions can be reused for new progress, but only with the metadata they came from.
+    fun tracksFor(
+        currentMetadata: List<PlaylistTrackMetadata>,
+        tracks: List<Track>,
+        currentSort: PlaylistSort,
+        currentQuery: String,
+    ): List<Track>? = if (sort == currentSort && query == currentQuery && metadata == currentMetadata) {
+        matches.tracksFrom(tracks)
+    } else {
+        null
+    }
+}
 
 /** Restores the track beside its nearest surviving neighbours in the saved order. */
 internal fun playlistRestoreIndex(originalIds: List<String>, removedIndex: Int, currentIds: List<String>): Int {

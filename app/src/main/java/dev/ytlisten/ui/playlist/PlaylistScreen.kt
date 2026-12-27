@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -111,6 +112,8 @@ import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.library.PlaylistArt
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun PlaylistScreen(playlistId: Long) {
@@ -140,11 +143,25 @@ fun PlaylistScreen(playlistId: Long) {
     val playlist = state?.playlist
     val tracks = state?.tracks.orEmpty()
     val metadata = state?.trackMetadata.orEmpty()
-    val sorted = remember(metadata, sort) { metadata.sortedForPlaylist(sort) }
-    val matches = remember(sorted, query) { sorted.findInPlaylist(query) }
-    val visible = remember(tracks, matches) { if (matches === metadata) tracks else matches.tracksFrom(tracks) }
+    val needle = query.trim()
+    val requestedSort = sort
+    val sorted = remember(metadata, requestedSort) { lazy { metadata.sortedForPlaylist(requestedSort) } }
+    val matches by produceState<PlaylistTrackMatches?>(null, sorted, needle) {
+        value = if (requestedSort == PlaylistSort.ORIGINAL && needle.isEmpty()) null else withContext(Dispatchers.Default) {
+            PlaylistTrackMatches(metadata, requestedSort, needle, sorted.value.findInPlaylist(needle))
+        }
+    }
+
+    fun visibleTracks(current: PlaylistState?): List<Track>? {
+        current ?: return null
+        val currentQuery = query.trim()
+        if (sort == PlaylistSort.ORIGINAL && currentQuery.isEmpty()) return current.tracks
+        return matches?.tracksFor(current.trackMetadata, current.tracks, sort, currentQuery)
+    }
+
+    val visible = visibleTracks(state)
     val downloads = state?.takeIf { it.downloadRefreshVersion == refreshVersion }?.downloads
-    val filtering = query.isNotBlank()
+    val filtering = needle.isNotEmpty()
     val gone = state != null && playlist == null
     LaunchedEffect(gone) { if (gone) nav.back() }
 
@@ -153,6 +170,12 @@ fun PlaylistScreen(playlistId: Long) {
             focus.clearFocus()
             keyboard?.hide()
         }
+    }
+
+    fun playVisible(trackId: String? = null, shuffle: Boolean = false) {
+        val current = visibleTracks(model.state.value) ?: return
+        finishTyping()
+        app.playAvailable(current, trackId, shuffle)
     }
 
     fun closeSearch() {
@@ -226,25 +249,19 @@ fun PlaylistScreen(playlistId: Long) {
                 ) {
                     PillButton(
                         "Play",
-                        {
-                            finishTyping()
-                            app.playAll(visible)
-                        },
+                        { playVisible() },
                         Modifier.weight(1f),
                         icon = Icons.Rounded.PlayArrow,
-                        enabled = visible.isNotEmpty(),
+                        enabled = !visible.isNullOrEmpty(),
                         compact = searching,
                     )
                     PillButton(
                         "Shuffle",
-                        {
-                            finishTyping()
-                            app.playAll(visible, shuffle = true)
-                        },
+                        { playVisible(shuffle = true) },
                         Modifier.weight(1f),
                         PillStyle.Secondary,
                         Icons.Rounded.Shuffle,
-                        enabled = visible.isNotEmpty(),
+                        enabled = !visible.isNullOrEmpty(),
                         compact = searching,
                     )
                     CircleIconButton(Icons.Rounded.Add, "Add tracks", {
@@ -274,18 +291,22 @@ fun PlaylistScreen(playlistId: Long) {
                 }
             }
             if (tracks.isNotEmpty()) item(key = "download") {
-                PlaylistDownloadRow(downloads, queueing) {
-                    if (downloads != null && refreshVersion == model.downloadRefreshVersion.value) {
-                        finishTyping()
-                        downloadRequest = PlaylistDownloadRequest(downloads, filtering && visible.size < tracks.size)
+                PlaylistDownloadRow(downloads, queueing, enabled = !filtering || visible != null) {
+                    if (downloads == null || refreshVersion != model.downloadRefreshVersion.value) return@PlaylistDownloadRow
+                    val current = model.state.value ?: return@PlaylistDownloadRow
+                    val includesHiddenResults = if (query.isBlank()) false else {
+                        val currentVisible = visibleTracks(current) ?: return@PlaylistDownloadRow
+                        currentVisible.size < current.tracks.size
                     }
+                    finishTyping()
+                    downloadRequest = PlaylistDownloadRequest(downloads, includesHiddenResults)
                 }
             }
             item(key = "section") {
                 SectionHeader(
                     if (filtering) "Results" else "Tracks",
                     Modifier.padding(top = if (searching) 0.dp else 6.dp),
-                    count = if (filtering) "${visible.size} of ${tracks.size}" else tracks.size.toString(),
+                    count = if (filtering) visible?.let { "${it.size} of ${tracks.size}" } else tracks.size.toString(),
                 )
             }
             if (tracks.isEmpty()) {
@@ -298,7 +319,7 @@ fun PlaylistScreen(playlistId: Long) {
                         onAction = { adding = true },
                     )
                 }
-            } else if (visible.isEmpty()) {
+            } else if (visible?.isEmpty() == true) {
                 item(key = "noMatches") {
                     Text(
                         "No tracks match your search.",
@@ -308,14 +329,11 @@ fun PlaylistScreen(playlistId: Long) {
                     )
                 }
             }
-            items(visible, key = { it.id }, contentType = { "track" }) { track ->
+            items(visible.orEmpty(), key = { it.id }, contentType = { "track" }) { track ->
                 SwipeToRemove(onRemove = { model.removeWithUndo(track.id) }, modifier = Modifier.animateItem().appear(appearance, track.id)) {
                     TrackRow(
                         track,
-                        onClick = {
-                            finishTyping()
-                            app.playAvailable(visible, track.id, shuffle = false)
-                        },
+                        onClick = { playVisible(track.id) },
                         onLongClick = { openTrackMenu(track) },
                         onMore = { openTrackMenu(track) },
                         isCurrent = playing.id == track.id,
@@ -368,7 +386,7 @@ private data class PlaylistDownloadRequest(
 )
 
 @Composable
-private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary?, queueing: Boolean, onClick: () -> Unit) {
+private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary?, queueing: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val complete = summary != null && summary.offline == summary.total
     val title = when {
         queueing -> "Queueing downloads…"
@@ -387,7 +405,7 @@ private fun PlaylistDownloadRow(summary: PlaylistDownloadSummary?, queueing: Boo
                     haptics.tick()
                     onClick()
                 },
-                enabled = !queueing && summary != null && summary.missing > 0,
+                enabled = enabled && !queueing && summary != null && summary.missing > 0,
                 role = Role.Button,
             )
             .heightIn(min = 48.dp)
