@@ -527,10 +527,10 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     // ---- listening stats ----
 
-    override fun listeningStats(): Flow<ListeningStats> = db.listening().observeAll().map { rows ->
+    override fun listeningStats(today: LocalDate): Flow<ListeningStats> = db.listening().observeAll().map { rows ->
         ListeningStats.from(
             rows.map { ListenRecord(it.day, it.trackId, it.title, it.channelName, it.listenedMs, it.plays) },
-            LocalDate.now().toEpochDay(),
+            today.toEpochDay(),
         )
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 

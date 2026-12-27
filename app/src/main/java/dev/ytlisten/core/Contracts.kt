@@ -3,6 +3,7 @@ package dev.ytlisten.core
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -105,8 +106,8 @@ interface LibraryRepository {
     /** Only associate old server IDs with the account shown when the listener confirmed the import. */
     suspend fun importLibrary(input: InputStream, legacyServer: NavidromeServer? = null): LibraryImportResult
 
-    /** Listening time and plays, recorded by the player from the day this was installed. */
-    fun listeningStats(): Flow<ListeningStats>
+    /** Listening time and plays since installation, with daily ranges ending on [today]. */
+    fun listeningStats(today: LocalDate): Flow<ListeningStats>
     suspend fun clearListeningStats()
 }
 

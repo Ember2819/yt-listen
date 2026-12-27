@@ -4,6 +4,7 @@ import dev.ytlisten.core.ListenRecord
 import dev.ytlisten.core.ListeningStats
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -32,9 +33,9 @@ class StatsDateRefreshTest {
         val today = date.toEpochDay()
         val rows = MutableStateFlow(listOf(record(today), record(today - 6), record(today - 29)))
         var reads = 0
-        val observed = observeDatedStats(localDates(now)) {
+        val observed = observeDatedStats(localDates(now = now)) { rangeEnd ->
             reads++
-            rows.map { ListeningStats.from(it, now().toLocalDate().toEpochDay()) }
+            rows.map { ListeningStats.from(it, rangeEnd.toEpochDay()) }
         }
         val snapshots = mutableListOf<DatedListeningStats>()
         backgroundScope.launch { observed.toList(snapshots) }
@@ -71,9 +72,9 @@ class StatsDateRefreshTest {
         var now = date.atTime(23, 59).atZone(zone)
         val rows = listOf(record(date.toEpochDay()))
         var reads = 0
-        val observed = observeDatedStats(localDates { now }) {
+        val observed = observeDatedStats(localDates { now }) { rangeEnd ->
             reads++
-            MutableStateFlow(ListeningStats.from(rows, now.toLocalDate().toEpochDay()))
+            MutableStateFlow(ListeningStats.from(rows, rangeEnd.toEpochDay()))
         }
         val snapshots = mutableListOf<DatedListeningStats>()
         val collection = backgroundScope.launch { observed.toList(snapshots) }
@@ -90,6 +91,61 @@ class StatsDateRefreshTest {
         assertEquals(date.plusDays(1), resumed.date)
         assertEquals(0L, resumed.stats.todayMs)
         assertEquals(2, reads)
+    }
+
+    @Test fun switchingTimeZonesWhileVisibleRefreshesUnchangedHistory() = runTest {
+        val instant = date.atTime(20, 0).atZone(zone).toInstant()
+        var currentZone = zone
+        val now = { instant.plusMillis(currentTime).atZone(currentZone) }
+        val today = date.toEpochDay()
+        val rows = listOf(record(today), record(today - 6), record(today - 29))
+        val clockChanges = MutableSharedFlow<Unit>(replay = 1)
+        clockChanges.emit(Unit)
+        val snapshots = mutableListOf<DatedListeningStats>()
+        backgroundScope.launch {
+            observeDatedStats(localDates(clockChanges, now)) { rangeEnd ->
+                MutableStateFlow(ListeningStats.from(rows, rangeEnd.toEpochDay()))
+            }.toList(snapshots)
+        }
+        runCurrent()
+        assertEquals(date, snapshots.single().date)
+        assertEquals(minute, snapshots.single().stats.todayMs)
+
+        currentZone = ZoneId.of("Europe/London")
+        clockChanges.emit(Unit)
+        runCurrent()
+
+        assertEquals(2, snapshots.size)
+        val after = snapshots.last()
+        assertEquals(date.plusDays(1), after.date)
+        assertEquals(0L, after.stats.todayMs)
+        assertEquals(minute, after.stats.weekMs)
+        assertEquals(2 * minute, after.stats.monthMs)
+        assertEquals(listOf(minute, 0L), after.stats.lastDays.takeLast(2))
+        assertEquals(3 * minute, after.stats.totalMs)
+        assertEquals(3, after.stats.plays)
+    }
+
+    @Test fun correctingTheClockOnTheSameDateReschedulesMidnight() = runTest {
+        val start = date.atTime(23, 0).atZone(zone)
+        var correctionMs = 0L
+        val clockChanges = MutableSharedFlow<Unit>(replay = 1)
+        clockChanges.emit(Unit)
+        val dates = mutableListOf<LocalDate>()
+        backgroundScope.launch {
+            localDates(clockChanges) { start.plus(Duration.ofMillis(currentTime + correctionMs)) }.toList(dates)
+        }
+        runCurrent()
+        assertEquals(listOf(date), dates)
+
+        correctionMs = 45 * minute
+        clockChanges.emit(Unit)
+        runCurrent()
+        assertEquals(listOf(date), dates)
+
+        advanceTimeBy(15 * minute)
+        runCurrent()
+        assertEquals(listOf(date, date.plusDays(1)), dates)
     }
 
     @Test fun springTransitionReachesNextDateIn23Hours() = assertDayLength(LocalDate.of(2026, 3, 8), 23)

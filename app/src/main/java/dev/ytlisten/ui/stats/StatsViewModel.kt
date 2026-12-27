@@ -14,10 +14,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
 
-class StatsViewModel(private val deps: UiDeps, private val app: AppViewModel) : ViewModel() {
+class StatsViewModel(private val deps: UiDeps, private val app: AppViewModel, clockChanges: Flow<Unit>) : ViewModel() {
     // End the observation as soon as the screen stops collecting so resume samples the date again.
-    internal val stats: StateFlow<DatedListeningStats?> = observeDatedStats(localDates(), deps.library::listeningStats)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
+    internal val stats: StateFlow<DatedListeningStats?> =
+        observeDatedStats(localDates(clockChanges), deps.library::listeningStats)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
 
     fun reset() = app.perform("Couldn't reset your stats") {
         deps.library.clearListeningStats()
@@ -31,7 +32,7 @@ internal data class DatedListeningStats(val date: LocalDate, val stats: Listenin
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun observeDatedStats(
     dates: Flow<LocalDate>,
-    readStats: () -> Flow<ListeningStats>,
+    readStats: (LocalDate) -> Flow<ListeningStats>,
 ): Flow<DatedListeningStats> = dates.flatMapLatest { date ->
-    readStats().map { DatedListeningStats(date, it) }
+    readStats(date).map { DatedListeningStats(date, it) }
 }

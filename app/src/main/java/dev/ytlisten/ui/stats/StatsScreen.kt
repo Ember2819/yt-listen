@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,7 +73,8 @@ import java.util.Locale
 
 @Composable
 fun StatsScreen() {
-    val model = depsViewModel { deps, app -> StatsViewModel(deps, app) }
+    val context = LocalContext.current.applicationContext
+    val model = depsViewModel { deps, app -> StatsViewModel(deps, app, systemClockChanges(context)) }
     val datedStats = model.stats.collectAsStateWithLifecycle().value
     val nav = LocalNav.current
     val bottom = LocalBottomInset.current

@@ -43,6 +43,7 @@ import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.common.findYouTubeLink
 import java.io.File
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -320,7 +321,7 @@ class FakeLibraryRepository(
 
     private val listenState = MutableStateFlow(
         if (tracks.isEmpty()) emptyList() else {
-            val today = java.time.LocalDate.now().toEpochDay()
+            val today = LocalDate.now().toEpochDay()
             val random = java.util.Random(7)
             (0L until 40L).filter { it < 9 || random.nextInt(3) > 0 }.flatMap { ago ->
                 tracks.shuffled(random).take(1 + random.nextInt(4)).map { t ->
@@ -330,8 +331,8 @@ class FakeLibraryRepository(
         },
     )
 
-    override fun listeningStats(): Flow<ListeningStats> =
-        listenState.map { ListeningStats.from(it, java.time.LocalDate.now().toEpochDay()) }
+    override fun listeningStats(today: LocalDate): Flow<ListeningStats> =
+        listenState.map { ListeningStats.from(it, today.toEpochDay()) }
 
     override suspend fun clearListeningStats() = listenState.update { emptyList() }
 }
