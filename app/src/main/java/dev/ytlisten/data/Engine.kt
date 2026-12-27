@@ -16,6 +16,7 @@ import dev.ytlisten.extract.PipedBackend
 import dev.ytlisten.extract.StreamResolver
 import dev.ytlisten.extract.YtDlpBackend
 import dev.ytlisten.playback.MediaControllerPlayer
+import dev.ytlisten.playback.PlaybackSaveSequence
 import dev.ytlisten.update.GitHubUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ import java.io.File
 class Engine private constructor(context: Context) {
     val app: Context = context.applicationContext
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val playbackSaves = PlaybackSaveSequence(scope)
 
     val db: AppDatabase by lazy { AppDatabase.build(app) }
     val settings: DataStoreSettingsRepository by lazy { DataStoreSettingsRepository(app) }

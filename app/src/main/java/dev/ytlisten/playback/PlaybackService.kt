@@ -102,10 +102,11 @@ class PlaybackService : MediaLibraryService() {
     /** The volume to return to while the sleep timer is fading out. */
     private var fadingFrom: Float? = null
     private val bookmarks by lazy {
+        val appEngine = engine
         PlaybackBookmarks(
-            scope, engine.scope,
-            readPosition = { id -> engine.library.getEntity(id)?.let(::resumePositionFor) ?: 0L },
-            writePosition = { id, position -> engine.library.savePosition(id, position) },
+            scope, appEngine.playbackSaves,
+            readPosition = { id -> appEngine.library.getEntity(id)?.let(::resumePositionFor) ?: 0L },
+            writePosition = { id, position -> appEngine.library.savePosition(id, position) },
         )
     }
     /** elapsedRealtime when playback last started, or 0 while it isn't running. */
@@ -305,11 +306,12 @@ class PlaybackService : MediaLibraryService() {
         val pos = exo.currentPosition
         val dur = exo.duration
         val settled = !bookmarks.isResuming
-        // An earlier save must never finish after a newer seek or a cleared queue.
-        bookmarks.enqueueSave {
-            engine.playbackState.save(snap, occurrences)
+        // The queued write only needs captured playback data and the process-wide engine.
+        val appEngine = engine
+        appEngine.playbackSaves.enqueue {
+            appEngine.playbackState.save(snap, occurrences)
             if (settled && id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
-                engine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
+                appEngine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
             }
         }
     }
@@ -329,8 +331,11 @@ class PlaybackService : MediaLibraryService() {
     private fun restoreIfEmpty() {
         if (exo.mediaItemCount > 0) return
         val revision = queueRevision
+        val previousSave = engine.playbackSaves.lastSave
         restoring = scope.launch {
             try {
+                // The previous service may still be persisting its final snapshot.
+                previousSave?.join()
                 val (snap, items) = engine.playbackState.loadForRestore { snapshot ->
                     withContext(Dispatchers.IO) { buildItems(snapshot) }
                 } ?: return@launch

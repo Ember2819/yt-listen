@@ -6,16 +6,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-/** Called on the player thread. Writes use the application scope so they survive service teardown. */
+/** Per-player bookmark and seek state. Called on the player thread. */
 internal class PlaybackBookmarks(
     private val playerScope: CoroutineScope,
-    private val writeScope: CoroutineScope,
+    private val saves: PlaybackSaveSequence,
     private val readPosition: suspend (String) -> Long,
     private val writePosition: suspend (String, Long) -> Unit,
 ) {
     data class Item(val id: String, val occurrence: Long)
 
-    private var lastSave: Job? = null
     private var resumeLookup: Job? = null
     private var resumeItem: Item? = null
     private var autoTransitionFrom: String? = null
@@ -23,15 +22,7 @@ internal class PlaybackBookmarks(
 
     val isResuming: Boolean get() = resumeLookup?.isActive == true
 
-    fun enqueueSave(save: suspend () -> Unit) {
-        val previous = lastSave
-        lastSave = writeScope.launch {
-            previous?.join()
-            save()
-        }
-    }
-
-    suspend fun resumePosition(id: String): Long = readAfterSave(id, lastSave)
+    suspend fun resumePosition(id: String): Long = readAfterSave(id, saves.lastSave)
 
     private suspend fun readAfterSave(id: String, previous: Job?): Long {
         previous?.join()
@@ -59,7 +50,7 @@ internal class PlaybackBookmarks(
         finishEventBatch()
         if (item == null || !shouldResume) return
         resumeItem = item
-        val previous = lastSave
+        val previous = saves.lastSave
         resumeLookup = playerScope.launch {
             val position = readAfterSave(item.id, previous)
             ensureActive()
@@ -78,7 +69,11 @@ internal class PlaybackBookmarks(
         if (id != null && duration > 0 && position >= duration) clear(id)
     }
 
-    private fun clear(id: String) = enqueueSave { writePosition(id, 0) }
+    private fun clear(id: String) {
+        // Capture the writer alone so the application job drops all references to the player state.
+        val write = writePosition
+        saves.enqueue { write(id, 0) }
+    }
 
     private fun cancelResume() {
         resumeLookup?.cancel()
