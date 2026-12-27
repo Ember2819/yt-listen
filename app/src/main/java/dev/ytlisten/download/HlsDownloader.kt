@@ -110,7 +110,7 @@ internal class HlsDownloader(
         val files = HlsPlaylist.parse(url, playlist)
         RandomAccessFile(out, "rw").use { sink ->
             sink.setLength(0)
-            val copyBuffer = ByteArray(64 * 1024)
+            val writer = SegmentWriter(sink)
             var done = 0
             for (batch in files.chunked(parallel)) {
                 coroutineScope {
@@ -118,7 +118,7 @@ internal class HlsDownloader(
                     for (segment in batch) {
                         val previous = tail
                         tail = async(start = CoroutineStart.UNDISPATCHED) {
-                            downloadSegment(segment, stream.headers, previous, sink, copyBuffer)
+                            writer.downloadSegment(segment, stream.headers, previous)
                         }
                     }
                 }
@@ -128,28 +128,55 @@ internal class HlsDownloader(
         }
     }
 
-    private suspend fun downloadSegment(
-        url: String,
-        headers: Map<String, String>,
-        previous: Deferred<Unit>?,
-        sink: RandomAccessFile,
-        copyBuffer: ByteArray,
-    ) {
-        val appended = fetch(url, headers) { _, body ->
-            // Parallel requests can buffer small segments in full. Only one writer at a time
-            // drains larger responses into the file, so no second copy needs to fit on disk.
-            if (previous != null && !previous.isCompleted && body.source().request(PREFETCH_BYTES + 1)) {
-                // A server serving one request at a time can block the earlier segment behind
-                // this unread body. Close it and fetch it in turn if the writer doesn't catch up.
-                if (withTimeoutOrNull(PREFETCH_WAIT_MS) { previous.await() } == null) return@fetch false
+    private inner class SegmentWriter(private val sink: RandomAccessFile) {
+        private val buffer = ByteArray(64 * 1024)
+        @Volatile private var writing = false
+
+        suspend fun downloadSegment(url: String, headers: Map<String, String>, previous: Deferred<Unit>?) {
+            val appended = fetch(url, headers) { _, body ->
+                // Start requests in parallel, but let only the next writer read its body. A slow
+                // writer can take as long as it needs without discarding the responses behind it.
+                if (previous != null) {
+                    while (withTimeoutOrNull(ORDER_WAIT_MS) { previous.await() } == null) {
+                        // On a serial server this response can hold up the earlier request. Close
+                        // it only if there is no active writer and retry in turn.
+                        if (!writing && !previous.isCompleted) return@fetch false
+                    }
+                }
+                appendSegment(body)
+                true
             }
-            previous?.await()
-            appendSegment(sink, body, copyBuffer)
-            true
+            if (!appended) {
+                previous?.await()
+                fetch(url, headers) { _, body -> appendSegment(body) }
+            }
         }
-        if (!appended) {
-            previous?.await()
-            fetch(url, headers) { _, body -> appendSegment(sink, body, copyBuffer) }
+
+        private suspend fun appendSegment(body: ResponseBody) {
+            val start = writeFile { sink.filePointer }
+            writing = true
+            try {
+                val input = body.byteStream()
+                var size = 0L
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    coroutineContext.ensureActive()
+                    writeFile { sink.write(buffer, 0, count) }
+                    size += count
+                }
+                checkBodySize(body, size)
+            } catch (e: Throwable) {
+                // A retry must begin after the last complete segment.
+                writeFile {
+                    sink.setLength(start)
+                    sink.seek(start)
+                }
+                throw e
+            } finally {
+                writing = false
+            }
         }
     }
 
@@ -160,30 +187,6 @@ internal class HlsDownloader(
     } catch (e: IOException) {
         // A full disk can't be fixed by requesting the same audio from the server again.
         throw PermanentFailure(e.message ?: "Couldn't write the download", e)
-    }
-
-    private suspend fun appendSegment(sink: RandomAccessFile, body: ResponseBody, buffer: ByteArray) {
-        val start = writeFile { sink.filePointer }
-        try {
-            val input = body.byteStream()
-            var size = 0L
-            while (true) {
-                coroutineContext.ensureActive()
-                val count = input.read(buffer)
-                if (count == -1) break
-                coroutineContext.ensureActive()
-                writeFile { sink.write(buffer, 0, count) }
-                size += count
-            }
-            checkBodySize(body, size)
-        } catch (e: Throwable) {
-            // Discard just this attempt. A retry must begin after the last complete segment.
-            writeFile {
-                sink.setLength(start)
-                sink.seek(start)
-            }
-            throw e
-        }
     }
 
     private fun checkBodySize(body: ResponseBody, size: Long) {
@@ -256,8 +259,7 @@ internal class HlsDownloader(
 
     private companion object {
         const val ATTEMPTS = 4
-        const val PREFETCH_BYTES = 1024L * 1024
-        const val PREFETCH_WAIT_MS = 1_000L
+        const val ORDER_WAIT_MS = 1_000L
         const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
         val REJECTED = setOf(401, 403, 404, 410)
     }

@@ -3,6 +3,8 @@ package dev.ytlisten.download
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.ResolvedStream
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -13,6 +15,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
 import okhttp3.EventListener
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -162,7 +167,8 @@ class HlsDownloaderTest {
                 else -> "404 Not Found" to byteArrayOf()
             }
         }
-        HlsDownloader().join(stream, target) {}
+        // Deliver the short response to the active writer, never to a speculative request.
+        HlsDownloader(parallel = 1).join(stream, target) {}
         assertEquals(2, tries.get())
         assertArrayEquals("ABC".toByteArray(), target.readBytes())
     }
@@ -198,6 +204,44 @@ class HlsDownloaderTest {
                 assertArrayEquals(chunk, buffer)
             }
         }
+    }
+
+    @Test fun aSlowWriterDoesNotCauseTheNextResponseToBeDownloadedTwice() = runBlocking {
+        val release = CountDownLatch(1)
+        val requests = AtomicInteger()
+        val second = ByteArray(1024 * 1024 + 1) { 2 }
+        val secondSent = CompletableDeferred<Unit>()
+        val client = Http.downloadClient.newBuilder().addInterceptor { chain ->
+            if (chain.request().url.encodedPath != "/second") return@addInterceptor chain.proceed(chain.request())
+            requests.incrementAndGet()
+            secondSent.complete(Unit)
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(second.toResponseBody()).build()
+        }.build()
+        server.serveRaw { lines, output ->
+            output.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".toByteArray())
+            if (lines.first().contains("/start ")) {
+                output.write("#EXTM3U\n#EXTINF:1,\nfirst\n#EXTINF:1,\nsecond\n#EXT-X-ENDLIST".toByteArray())
+            } else {
+                output.write(1)
+                output.flush()
+                release.await(10, TimeUnit.SECONDS)
+                output.write(1)
+            }
+        }
+        val job = async(Dispatchers.IO) { HlsDownloader(client = client).join(stream, target) {} }
+        try {
+            withTimeout(5_000) {
+                secondSent.await()
+                while (target.length() == 0L) delay(10)
+            }
+            delay(1_500)
+        } finally {
+            release.countDown()
+        }
+        job.await()
+        assertEquals(1, requests.get())
+        assertArrayEquals(byteArrayOf(1, 1) + second, target.readBytes())
     }
 
     @Test fun rejectsAnOversizedManifestWithADeclaredLength() = runTest {

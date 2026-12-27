@@ -60,10 +60,12 @@ when a server ignores a range request. HLS and progressive transfers keep incomp
 HTTP 416 counts as EOF only if the server reports the exact number of bytes already received and any known total
 agrees. Startup and the Downloads tab check that completed files are present, nonempty and match any recorded size.
 
-HLS downloads expect a complete playlist and whole segments. Parallel requests prefetch about 1 MiB per segment.
-Each response streams into the same file in playlist order. A large response that arrives out of order can be
+HLS downloads expect a complete playlist and whole segments. Segment requests start in parallel.
+Each response streams into the same file in playlist order. A response that arrives out of order can be
 closed and fetched again in turn so it cannot block an earlier request on the server. An interruption or partial
 response rolls back only the unfinished segment. Local storage errors stop the transfer without network retries.
+MP3 segments form the finished file directly. AAC needs additional space while the joined fragments are remuxed
+into a seekable MP4.
 
 Each download worker keeps its notification ID across progress updates. The Cancel broadcast includes the track
 ID in the intent data because Android ignores extras when matching pending intents.
