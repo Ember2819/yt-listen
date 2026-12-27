@@ -32,15 +32,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -69,6 +73,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -225,8 +231,8 @@ fun LibraryScreen() {
                 holder.SaveableStateProvider(shown) {
                     when (shown) {
                         0 -> TracksTab(model, bottom, selecting) { menu = it }
-                        1 -> ChannelsTab(model, bottom)
-                        2 -> PlaylistsTab(model, bottom)
+                        1 -> ChannelsTab(model, bottom, active = shown == tab)
+                        2 -> PlaylistsTab(model, bottom, active = shown == tab)
                         else -> DownloadsTab(model, storage, bottom) { menu = it }
                     }
                 }
@@ -279,8 +285,11 @@ fun LibraryScreen() {
 }
 
 @Composable
-private fun TabList(bottom: Dp, content: LazyListScope.() -> Unit) {
-    val state = rememberLazyListState()
+private fun TabList(
+    bottom: Dp,
+    state: LazyListState = rememberLazyListState(),
+    content: LazyListScope.() -> Unit,
+) {
     val docked = LocalApp.current.dockedBars > 0
     OnReselect(2) { state.animateScrollToItem(0) }
     LazyColumn(
@@ -289,6 +298,71 @@ private fun TabList(bottom: Dp, content: LazyListScope.() -> Unit) {
         PaddingValues(bottom = bottom + if (docked) 76.dp else 8.dp),
         content = content,
     )
+}
+
+@Composable
+private fun <T> SearchableTabList(
+    rows: List<T>?,
+    name: (T) -> String,
+    searchLabel: String,
+    active: Boolean,
+    bottom: Dp,
+    content: LazyListScope.(visible: List<T>, finishTyping: () -> Unit) -> Unit,
+) {
+    val all = rows.orEmpty()
+    var query by rememberSaveable { mutableStateOf("") }
+    // Filter edits scroll the results without moving the unfiltered list.
+    val browseList = rememberLazyListState()
+    val searchList = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val filtering = all.isNotEmpty() && query.isNotBlank()
+    val visible = remember(all, query) { all.filterLibraryNames(query, name) }
+
+    fun finishTyping() {
+        focus.clearFocus()
+        keyboard?.hide()
+    }
+
+    BackHandler(active && all.isNotEmpty() && query.isNotEmpty()) {
+        finishTyping()
+        query = ""
+    }
+    // Drop any saved query when the last row is removed. A loading list can still return.
+    if (rows?.isEmpty() == true) LaunchedEffect(Unit) { query = "" }
+
+    val ime = if (active && all.isNotEmpty()) WindowInsets.ime.asPaddingValues().calculateBottomPadding() else 0.dp
+    Column(Modifier.fillMaxSize()) {
+        if (all.isNotEmpty()) {
+            SlateTextField(
+                query,
+                {
+                    query = it
+                    searchList.requestScrollToItem(0)
+                },
+                searchLabel,
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+                leading = Icons.Rounded.Search,
+                imeAction = ImeAction.Search,
+                onSubmit = ::finishTyping,
+                height = 44.dp,
+                autoCorrect = false,
+            )
+        }
+        TabList(maxOf(bottom, ime), if (filtering) searchList else browseList) {
+            content(visible, ::finishTyping)
+            if (filtering && visible.isEmpty()) {
+                item(key = "noMatches") {
+                    Text(
+                        "Nothing matches your search.",
+                        Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        style = Slate.type.body,
+                        color = Slate.colors.textSecondary,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -437,12 +511,12 @@ private fun SortButton(selected: SortOrder, onSelect: (SortOrder) -> Unit) {
 }
 
 @Composable
-private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
+private fun ChannelsTab(model: LibraryViewModel, bottom: Dp, active: Boolean) {
     val channels by model.channels.collectAsStateWithLifecycle()
     val nav = LocalNav.current
     var menu by remember { mutableStateOf<SavedChannel?>(null) }
-    TabList(bottom) {
-        val list = channels
+    val list = channels
+    SearchableTabList(list, SavedChannel::name, "Search saved channels", active, bottom) { visible, finishTyping ->
         if (list == null) {
             item { SkeletonRows(SkeletonKind.Channel, 6, Modifier.padding(top = 12.dp)) }
         } else if (list.isEmpty()) {
@@ -461,7 +535,10 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
                 Column(Modifier.padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp)) {
                     PillButton(
                         if (model.refreshing) "Checking…" else "Check for new uploads",
-                        model::refreshChannels,
+                        {
+                            finishTyping()
+                            model.refreshChannels()
+                        },
                         Modifier.fillMaxWidth(),
                         PillStyle.Secondary,
                         Icons.Rounded.Refresh,
@@ -472,16 +549,23 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
                     }
                 }
             }
-            items(list, key = { it.id }) { channel ->
+            items(visible, key = { it.id }) { channel ->
+                val openMenu = {
+                    finishTyping()
+                    menu = channel
+                }
                 ChannelRow(
                     channel.name,
                     channel.avatarUrl,
                     if (channel.autoDownload) "Auto-adds new uploads" else "Saved",
-                    onClick = { nav.openChannel(channel.id) },
+                    onClick = {
+                        finishTyping()
+                        nav.openChannel(channel.id)
+                    },
                     modifier = Modifier.animateItem(),
-                    onLongClick = { menu = channel },
+                    onLongClick = openMenu,
                 ) {
-                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${channel.name}", { menu = channel }, tint = Slate.colors.textTertiary)
+                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${channel.name}", openMenu, tint = Slate.colors.textTertiary)
                 }
             }
         }
@@ -503,7 +587,7 @@ private fun ChannelsTab(model: LibraryViewModel, bottom: Dp) {
 }
 
 @Composable
-private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
+private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp, active: Boolean) {
     val playlists by model.playlistRows.collectAsStateWithLifecycle()
     val app = LocalApp.current
     val nav = LocalNav.current
@@ -515,15 +599,21 @@ private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
     var renaming by remember { mutableStateOf<Playlist?>(null) }
     var deleting by remember { mutableStateOf<Playlist?>(null) }
 
-    TabList(bottom) {
-        val list = playlists
+    val list = playlists
+    SearchableTabList(list, { it.playlist.name }, "Search saved playlists", active, bottom) { visible, finishTyping ->
         item(key = "new") {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PillButton("New playlist", { creating = true }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Add)
-                PillButton("Import link", { importing = true }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Link)
+                PillButton("New playlist", {
+                    finishTyping()
+                    creating = true
+                }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Add)
+                PillButton("Import link", {
+                    finishTyping()
+                    importing = true
+                }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.Link)
             }
         }
         if (list == null) {
@@ -538,13 +628,20 @@ private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
                 )
             }
         } else {
-            items(list, key = { it.playlist.id }) { entry ->
+            items(visible, key = { it.playlist.id }) { entry ->
                 val playlist = entry.playlist
+                val openMenu = {
+                    finishTyping()
+                    menuId = playlist.id
+                }
                 Row(
                     Modifier
                         .animateItem()
                         .fillMaxWidth()
-                        .tappable({ nav.openPlaylist(playlist.id) }, { menuId = playlist.id }, scale = 0.98f)
+                        .tappable({
+                            finishTyping()
+                            nav.openPlaylist(playlist.id)
+                        }, openMenu, scale = 0.98f)
                         .padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -566,7 +663,7 @@ private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
                             )
                         }
                     }
-                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${playlist.name}", { menuId = playlist.id }, tint = Slate.colors.textTertiary)
+                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${playlist.name}", openMenu, tint = Slate.colors.textTertiary)
                 }
             }
         }

@@ -2,6 +2,7 @@ package dev.ytlisten.ui.library
 
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.Playlist
+import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.ui.preview.SampleData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +23,33 @@ class LibraryContentTest {
         assertEquals(listOf(channelMatch, titleMatch), filterLibraryTracks(tracks, "station", false).visible)
         assertEquals(listOf(titleMatch), filterLibraryTracks(tracks, "station", true).visible)
         assertEquals(listOf(other, titleMatch), filterLibraryTracks(tracks, "", true).visible)
+    }
+
+    @Test fun playlistSearchKeepsDuplicateNamesAndPinnedOrder() {
+        val playlists = listOf(
+            Playlist(40, "Night Mix", emptyList(), 40),
+            Playlist(30, "Morning Mix", emptyList(), 30),
+            Playlist(20, "Night Mix", emptyList(), 20),
+            Playlist(10, "Night Drive Mix", emptyList(), 10),
+        )
+        val rows = orderLibraryPlaylists(summarizePlaylists(emptyList(), playlists), listOf(30L, 10L, 20L))
+        val matches = rows.filterLibraryNames("  mIX\tnig ", { it.playlist.name })
+
+        assertEquals(listOf(10L, 20L, 40L), matches.map { it.playlist.id })
+        assertEquals(listOf(true, true, false), matches.map { it.pinned })
+        assertSame(rows, rows.filterLibraryNames("", { it.playlist.name }))
+    }
+
+    @Test fun channelSearchMatchesNameTermsAcrossWhitespace() {
+        val first = SavedChannel("one", "  Harbour\t Radio\u00a0", null, 1, false)
+        val second = first.copy(id = "two", autoDownload = true)
+        val other = first.copy(id = "harbour-radio", name = "Weather")
+        val channels = listOf(first, other, second)
+
+        assertEquals(listOf(first, second), channels.filterLibraryNames("\u00a0hARBOUR\u2003radio  ", SavedChannel::name))
+        assertSame(channels, channels.filterLibraryNames(" \t\u00a0", SavedChannel::name))
+        assertTrue(channels.filterLibraryNames("harbour weather", SavedChannel::name).isEmpty())
+        assertTrue(channels.filterLibraryNames("harbour-radio", SavedChannel::name).isEmpty())
     }
 
     @Test fun downloadsKeepStatusPriorityAndLibraryOrder() {

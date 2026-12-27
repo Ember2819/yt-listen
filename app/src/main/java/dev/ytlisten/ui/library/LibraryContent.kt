@@ -18,6 +18,18 @@ internal fun filterLibraryTracks(all: List<Track>, needle: String, favourites: B
     return TrackList(all, visible)
 }
 
+private val nameQuerySeparator = Regex("[\\s\\p{Z}]+")
+
+internal fun <T> List<T>.filterLibraryNames(query: String, name: (T) -> String): List<T> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return this
+    val terms = trimmed.split(nameQuerySeparator)
+    return filter { row ->
+        val label = name(row)
+        terms.all { label.contains(it, ignoreCase = true) }
+    }
+}
+
 internal data class LibraryOverview(val trackCount: Int, val downloadBadgeCount: Int)
 
 internal data class LibraryDownloads(
