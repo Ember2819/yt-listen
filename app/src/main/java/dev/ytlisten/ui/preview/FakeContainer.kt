@@ -235,7 +235,7 @@ class FakeLibraryRepository(
 
     override suspend fun addVideo(video: VideoItem) {
         if (trackState.value.any { it.id == video.id }) return
-        trackState.update { it + video.asStreamTrack() }
+        trackState.update { it + video.asStreamTrack().copy(addedAt = System.currentTimeMillis(), downloadState = DownloadState.QUEUED) }
         if (simulate) download(video.id)
     }
 
@@ -279,7 +279,8 @@ class FakeLibraryRepository(
     override suspend fun savePlaylist(name: String, videos: List<VideoItem>, download: Boolean): Long {
         val ids = videos.map { it.id }.distinct()
         if (download) addVideos(videos) else trackState.update { existing ->
-            (existing + videos.map { it.asStreamTrack().copy(downloadState = DownloadState.STREAMING) }).distinctBy { it.id }
+            val now = System.currentTimeMillis()
+            (existing + videos.map { it.asStreamTrack().copy(addedAt = now) }).distinctBy { it.id }
         }
         playlistState.value.firstOrNull { it.name == name && it.trackIds == ids }?.let { return it.id }
         val id = createPlaylist(name)

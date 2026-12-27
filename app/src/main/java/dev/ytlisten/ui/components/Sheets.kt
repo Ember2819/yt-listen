@@ -77,6 +77,7 @@ import dev.ytlisten.ui.common.ClipboardMemory
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
+import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.common.asVideo
 import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.formatDuration
@@ -205,9 +206,12 @@ fun TrackActionsSheet(
     val library = LocalDeps.current.library
     val context = LocalContext.current
     val haptics = rememberHaptics()
-    val saved = rememberInLibrary(track.id)
     val live by remember(track.id) { library.track(track.id) }.collectAsStateWithLifecycle(track)
-    val current = live ?: track
+    val saved = rememberInLibrary(track.id) && live != null
+    val current = remember(track, live, saved) {
+        // An entry can outlive its library row. Keep its identity without the old file and download status.
+        live?.takeIf { saved } ?: track.asVideo().asStreamTrack()
+    }
     var picking by rememberSaveable { mutableStateOf(false) }
     var details by rememberSaveable { mutableStateOf(false) }
     var renaming by rememberSaveable { mutableStateOf(false) }

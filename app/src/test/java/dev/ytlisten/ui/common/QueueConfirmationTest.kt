@@ -62,6 +62,20 @@ class QueueConfirmationTest {
         app = AppViewModel(UiDeps(base.settings, base.search, library, player, hasNetwork = hasNetwork), offlineDispatcher)
     }
 
+    @Test fun unsavedStreamsHaveNoDownloadOrLibraryMetadata() {
+        val video = VideoItem("abc", "Song", "Artist", "channel", 250, "https://example.com/cover")
+        val stream = video.asStreamTrack()
+        assertEquals(video, stream.asVideo())
+        assertEquals(DownloadState.STREAMING, stream.downloadState)
+        assertEquals(0L, stream.addedAt)
+
+        val removed = stream.copy(
+            downloadState = DownloadState.DONE, progress = 1f, localPath = "/old",
+            fileSizeBytes = 500L, addedAt = 30L, favorite = true, sourceUsed = "old",
+        )
+        assertEquals(stream, removed.asVideo().asStreamTrack())
+    }
+
     @Test fun bothConfirmationsOpenTheQueueWithoutChangingPlayback() = runTest {
         val player = FakePlayerController(tracks.take(2), simulate = false)
         startApp(player)
