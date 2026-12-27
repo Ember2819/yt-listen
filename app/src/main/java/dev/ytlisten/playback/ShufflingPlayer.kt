@@ -32,6 +32,22 @@ class ShufflingPlayer(
         exo.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
     }
 
+    override fun seekToNext() = skip(exo::seekToNext)
+
+    override fun seekToPrevious() = skip(exo::seekToPrevious)
+
+    private inline fun skip(seek: () -> Unit) {
+        val previousIndex = exo.currentMediaItemIndex
+        seek()
+        // An idle seek changes the selection without loading it. Honor the existing play intent
+        // when a manual skip leaves a failed item.
+        if (exo.currentMediaItemIndex != previousIndex && exo.playbackState == Player.STATE_IDLE &&
+            exo.playWhenReady && exo.playerError != null
+        ) {
+            exo.prepare()
+        }
+    }
+
     override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
         // Already on: the queue is shuffled, and doing it again would lose the original order.
         if (shuffleModeEnabled == exo.shuffleModeEnabled) return
