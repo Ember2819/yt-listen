@@ -47,4 +47,11 @@ class AudioShareTest {
         assertNull(copyForSharing(audio, shared))
         assertFalse(shared.exists())
     }
+
+    @Test fun aTruncatedDownloadIsRejectedBeforeCopying() {
+        audio.writeBytes(byteArrayOf(1, 2))
+        assertNull(copyForSharing(audio, shared, recordedBytes = 3L))
+        assertFalse(shared.exists())
+        assertArrayEquals(audio.readBytes(), checkNotNull(copyForSharing(audio, shared, recordedBytes = 2L)).readBytes())
+    }
 }

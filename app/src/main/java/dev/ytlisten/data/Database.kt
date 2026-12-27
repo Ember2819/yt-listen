@@ -147,7 +147,7 @@ interface ListenDao {
 
 data class SearchableTrack(val id: String, val title: String, val channelName: String)
 data class RetryableDownload(val id: String, val downloadState: String)
-data class CompletedDownload(val id: String, val localPath: String?)
+data class CompletedDownload(val id: String, val localPath: String?, val fileSizeBytes: Long)
 
 @Dao
 interface TrackDao {
@@ -212,7 +212,7 @@ interface TrackDao {
     @Query("SELECT COALESCE(SUM(fileSizeBytes), 0) FROM tracks WHERE downloadState = 'DONE'")
     fun storageUsed(): Flow<Long>
 
-    @Query("SELECT id, localPath FROM tracks WHERE downloadState = 'DONE'")
+    @Query("SELECT id, localPath, fileSizeBytes FROM tracks WHERE downloadState = 'DONE'")
     suspend fun completedDownloads(): List<CompletedDownload>
 
     @Query("SELECT id FROM tracks WHERE downloadState IN ('QUEUED','RESOLVING','DOWNLOADING')")
@@ -260,10 +260,10 @@ interface TrackDao {
 
     @Query(
         """UPDATE tracks SET downloadState = 'STREAMING', progress = 0, localPath = NULL,
-           fileSizeBytes = 0, errorMessage = NULL, mimeType = NULL
-           WHERE id = :id AND downloadState = 'DONE' AND localPath IS :path""",
+           fileSizeBytes = 0, errorMessage = NULL, mimeType = NULL, sourceUsed = NULL
+           WHERE id = :id AND downloadState = 'DONE' AND localPath IS :path AND fileSizeBytes = :bytes""",
     )
-    suspend fun invalidateCompletedDownload(id: String, path: String?)
+    suspend fun invalidateCompletedDownload(id: String, path: String?, bytes: Long)
 
     @Query("UPDATE tracks SET downloadState = :state, progress = :progress, errorMessage = :error WHERE id = :id")
     suspend fun setState(id: String, state: String, progress: Float, error: String?)

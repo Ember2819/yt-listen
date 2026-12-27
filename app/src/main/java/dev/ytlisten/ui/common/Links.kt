@@ -130,7 +130,7 @@ suspend fun shareAudioFile(context: Context, track: Track): Boolean {
     val source = track.localPath?.let(::File) ?: return false
     val ext = source.extension.ifEmpty { "m4a" }
     val shared = withContext(Dispatchers.IO) {
-        copyForSharing(source, File(context.cacheDir, SHARED_DIR))
+        copyForSharing(source, File(context.cacheDir, SHARED_DIR), track.fileSizeBytes)
     } ?: return false
     val safe = track.title.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex("\\s+"), " ").trim().take(80)
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", shared, "${safe.ifEmpty { track.id }}.$ext")
@@ -148,10 +148,10 @@ suspend fun shareAudioFile(context: Context, track: Track): Boolean {
 private const val SHARED_DIR = "shared"
 
 /** A receiver may still be opening the previous URI when the listener shares another track. */
-internal fun copyForSharing(source: File, dir: File): File? {
+internal fun copyForSharing(source: File, dir: File, recordedBytes: Long = 0): File? {
     if (!source.isFile) return null
     val expected = source.length()
-    if (expected <= 0) return null
+    if (expected <= 0 || (recordedBytes > 0 && expected != recordedBytes)) return null
     dir.mkdirs()
     val staleBefore = System.currentTimeMillis() - 60 * 60_000L
     dir.listFiles()?.filter { it.lastModified() < staleBefore }?.forEach { it.delete() }

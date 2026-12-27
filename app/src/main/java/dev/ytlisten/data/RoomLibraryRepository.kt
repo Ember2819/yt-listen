@@ -122,7 +122,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                 val context = currentCoroutineContext()
                 val invalid = tracks.completedDownloads().filterNot { download ->
                     context.ensureActive()
-                    hasLocalAudioFile(download.localPath)
+                    hasLocalAudioFile(download.localPath, download.fileSizeBytes)
                 }
                 if (invalid.isEmpty()) return@withContext
 
@@ -130,9 +130,9 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                     // The worker publishes DONE and moves the file in one Room transaction.
                     // Recheck inside a transaction so a worker can't replace the file during repair.
                     db.withTransaction {
-                        for ((id, path) in invalid) {
+                        for ((id, path, bytes) in invalid) {
                             context.ensureActive()
-                            if (!hasLocalAudioFile(path)) tracks.invalidateCompletedDownload(id, path)
+                            if (!hasLocalAudioFile(path, bytes)) tracks.invalidateCompletedDownload(id, path, bytes)
                         }
                     }
                 }

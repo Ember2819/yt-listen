@@ -55,7 +55,7 @@ interface LibraryRepository {
     fun recentSearches(): Flow<List<String>>
     /** Total bytes used by downloaded audio. */
     fun storageUsed(): Flow<Long>
-    /** Whether this completed download has a nonempty local audio file. Call off the main thread. */
+    /** Whether local audio matches the size recorded at completion. Call off the main thread. */
     fun hasOfflineAudio(track: Track): Boolean = track.hasLocalAudioFile()
     /** Refresh saved download records against local storage. */
     suspend fun reconcileCompletedDownloads() = Unit
@@ -103,11 +103,14 @@ interface LibraryRepository {
 }
 
 internal fun Track.hasLocalAudioFile(): Boolean =
-    downloadState == DownloadState.DONE && hasLocalAudioFile(localPath)
+    downloadState == DownloadState.DONE && hasLocalAudioFile(localPath, fileSizeBytes)
 
-internal fun hasLocalAudioFile(path: String?): Boolean {
+internal fun hasLocalAudioFile(path: String?, expectedBytes: Long): Boolean {
     val file = path?.let(::File) ?: return false
-    return file.isFile && file.length() > 0
+    if (!file.isFile) return false
+    val actual = file.length()
+    // Older rows without a recorded size still require a nonempty file.
+    return actual > 0 && (expectedBytes <= 0 || actual == expectedBytes)
 }
 
 internal enum class OfflineDownloadStatus { AVAILABLE, IN_PROGRESS, MISSING }

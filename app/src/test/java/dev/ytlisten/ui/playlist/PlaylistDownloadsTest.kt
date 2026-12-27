@@ -15,6 +15,15 @@ import java.io.File
 class PlaylistDownloadsTest {
     @get:Rule val files = TemporaryFolder()
 
+    @Test fun aNewCompletionSizeForTheSamePathInvalidatesTheCachedFileCheck() {
+        val audio = files.newFile("replaced.m4a").apply { writeBytes(byteArrayOf(1, 2)) }
+        val row = track("changed", DownloadState.DONE, audio.path).copy(fileSizeBytes = 3L)
+        val cache = PlaylistDownloadCache(Track::hasLocalAudioFile)
+        assertEquals(setOf(row.id), cache.summarize(listOf(row), 0).missingTrackIds)
+        assertEquals(1, cache.summarize(listOf(row.copy(fileSizeBytes = 2L)), 0).offline)
+        assertEquals(1, cache.summarize(listOf(row), 0).missing)
+    }
+
     @Test fun countsOnlyUsableFilesAsOfflineAndTreatsMissingFilesAsDownloadable() {
         val good = files.newFile("audio.m4a").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val missing = File(files.root, "missing.m4a")

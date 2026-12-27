@@ -11,7 +11,7 @@ internal data class PlaylistDownloadSummary(val total: Int, val offline: Int, va
 
 /** Owned by the playlist collector. File checks run on its IO dispatcher. */
 internal class PlaylistDownloadCache(private val hasOfflineAudio: (Track) -> Boolean) {
-    private data class CheckedAudio(val path: String?, val available: Boolean)
+    private data class CheckedAudio(val path: String?, val bytes: Long, val available: Boolean)
 
     private var completed = emptyMap<String, CheckedAudio>()
     private var previousTracks = emptyList<Track>()
@@ -24,7 +24,7 @@ internal class PlaylistDownloadCache(private val hasOfflineAudio: (Track) -> Boo
             val current = tracks[index]
             val previous = previousTracks[index]
             current.id == previous.id && current.downloadState == previous.downloadState &&
-                current.localPath == previous.localPath
+                current.localPath == previous.localPath && current.fileSizeBytes == previous.fileSizeBytes
         }
         if (unchanged) return summary
 
@@ -34,8 +34,8 @@ internal class PlaylistDownloadCache(private val hasOfflineAudio: (Track) -> Boo
         var offline = 0
         for (track in tracks) {
             val status = track.offlineDownloadStatus {
-                val audio = reusable[track.id]?.takeIf { it.path == track.localPath }
-                    ?: CheckedAudio(track.localPath, hasOfflineAudio(track))
+                val audio = reusable[track.id]?.takeIf { it.path == track.localPath && it.bytes == track.fileSizeBytes }
+                    ?: CheckedAudio(track.localPath, track.fileSizeBytes, hasOfflineAudio(track))
                 checked[track.id] = audio
                 audio.available
             }

@@ -32,6 +32,15 @@ class DownloadedAudioTest {
         assertNull(track.downloadedAudioPath())
     }
 
+    @Test fun detectsPartialAndOversizedFilesWithoutRequiringASizeOnLegacyRows() {
+        val audio = files.newFile("changed.m4a").apply { writeBytes(byteArrayOf(1, 2)) }
+        val track = completedDownload(audio.path)
+        assertNull(track.copy(fileSizeBytes = 3).downloadedAudioPath())
+        assertNull(track.copy(fileSizeBytes = 1).downloadedAudioPath())
+        assertEquals(audio.path, track.copy(fileSizeBytes = 2).downloadedAudioPath())
+        assertEquals(audio.path, track.copy(fileSizeBytes = 0).downloadedAudioPath())
+    }
+
     @Test fun rejectsCompletedDownloadsWithDirectoriesOrNoPath() {
         assertNull(completedDownload(files.newFolder("audio").path).downloadedAudioPath())
         assertNull(completedDownload(null).downloadedAudioPath())
