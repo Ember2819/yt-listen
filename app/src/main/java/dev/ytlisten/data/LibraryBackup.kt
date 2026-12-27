@@ -28,9 +28,10 @@ import java.util.zip.GZIPOutputStream
  * (empty ones too) and saved channels.
  *
  * Deliberately left out: audio and thumbnails on the device (paths and files), download state, recent searches,
- * daily listening stats, settings and Navidrome sign-in details. Server tracks retain their song IDs. Navidrome cover links are signed
- * with the account's token (sometimes its password), so no Navidrome thumbnail is ever written; YouTube thumbnails
- * are rebuilt from the video id, and only SoundCloud's public CDN artwork links are kept.
+ * daily listening stats, settings and Navidrome sign-in details. Legacy Navidrome song IDs include their account
+ * namespace when known. Navidrome cover links are signed with the account's token (sometimes its password), so no
+ * Navidrome thumbnail is ever written. YouTube thumbnails are rebuilt from the video id, and only SoundCloud's
+ * public CDN artwork links are kept.
  *
  * Importing never deletes or overwrites what is already there: see [LibraryImportPlanner].
  */
@@ -155,8 +156,9 @@ internal object LibraryBackup {
     // ---- export ----
 
     /** The backup of [library]: what's written, without anything device- or server-specific. */
-    fun fromLibrary(library: LibrarySnapshot, exportedAt: Long): BackupFile {
+    fun fromLibrary(library: LibrarySnapshot, exportedAt: Long, legacySongOwner: String? = null): BackupFile {
         val refsByPlaylist = library.refs.groupBy { it.playlistId }
+        val scopedIds = legacySongIds(library, legacySongOwner)
         return BackupFile(
             format = FORMAT,
             version = VERSION,
@@ -175,9 +177,10 @@ internal object LibraryBackup {
                     lastPlayedAt = t.lastPlayedAt,
                     lastPositionMs = t.lastPositionMs,
                 )
-            },
+            }.remapTracks(scopedIds),
             playlists = library.playlists.sortedWith(compareBy<PlaylistEntity> { it.createdAt }.thenBy { it.id }).map { p ->
                 BackupPlaylist(p.name, p.createdAt, refsByPlaylist[p.id].orEmpty().sortedBy { it.position }.map { it.trackId })
+                    .remapTracks(scopedIds)
             },
             channels = library.channels.sortedWith(compareBy<ChannelEntity> { it.addedAt }.thenBy { it.id }).map { c ->
                 BackupChannel(c.id, c.name, publicImage(c.avatarUrl), c.addedAt, c.autoDownload)
@@ -342,6 +345,45 @@ internal data class LibrarySnapshot(
     val channels: List<ChannelEntity>,
 )
 
+/** Maps legacy rows to their scoped IDs using the local library's account binding. */
+private fun legacySongIds(library: LibrarySnapshot, owner: String?): Map<String, String> {
+    if (owner == null) return emptyMap()
+    return buildMap {
+        for (track in library.tracks) {
+            val song = NavidromeId.songId(track.id) ?: continue
+            if (NavidromeId.origin(track.id) != null) continue
+            val scoped = NavidromeId.of(song, owner) ?: continue
+            put(track.id, scoped)
+        }
+    }
+}
+
+private fun List<BackupTrack>.remapTracks(ids: Map<String, String>): List<BackupTrack> {
+    if (ids.isEmpty()) return this
+    val byId = LinkedHashMap<String, BackupTrack>()
+    for (track in this) {
+        val id = ids[track.id] ?: track.id
+        val first = byId[id]
+        byId[id] = if (first == null) {
+            if (id == track.id) track else track.copy(id = id)
+        } else {
+            val newer = track.playedAfter(first.lastPlayedAt)
+            first.copy(
+                favorite = first.favorite || track.favorite,
+                playCount = maxOf(first.playCount, track.playCount),
+                lastPlayedAt = if (newer) track.lastPlayedAt else first.lastPlayedAt,
+                lastPositionMs = if (newer) track.lastPositionMs else first.lastPositionMs,
+            )
+        }
+    }
+    return byId.values.toList()
+}
+
+private fun BackupTrack.playedAfter(time: Long?) = lastPlayedAt != null && (time == null || lastPlayedAt > time)
+
+private fun BackupPlaylist.remapTracks(ids: Map<String, String>): BackupPlaylist =
+    if (ids.isEmpty()) this else copy(trackIds = trackIds.map { ids[it] ?: it }.distinct())
+
 /** Plays, last played time, resume position and favourite merged into a track already in the library. */
 internal data class TrackMerge(val id: String, val favorite: Boolean, val playCount: Int, val lastPlayedAt: Long?, val lastPositionMs: Long)
 
@@ -361,10 +403,10 @@ internal data class ImportPlan(
 /**
  * Works out what an import adds, keeping everything already in the library. Importing the same backup again adds
  * nothing:
- *  - Tracks are matched by id. New ones are added *not downloaded* (STREAMING, to download by hand) with their
- *    title, added time, plays, position and favourite. Existing ones keep their title, added time and download; they
- *    gain the favourite if the backup has it, the higher play count, the later last-played time and the resume
- *    position that goes with it.
+ *  - Tracks are matched by id, reusing legacy Navidrome rows with the same owner. New ones are added *not downloaded*
+ *    (STREAMING, to download by hand) with their title, added time, plays, position and favourite. Existing ones
+ *    keep their title, added time and download. They gain the favourite if the backup has it, the higher play count,
+ *    the later last-played time and the resume position that goes with it.
  *  - Playlists are matched by name and creation time, so two different playlists with the same name stay apart and
  *    one already imported is found again. If both fields coincide, prefer identical track memberships, then
  *    local playlists that contain all the backed-up tracks. Use these matches when they cover the smaller
@@ -377,12 +419,23 @@ internal data class ImportPlan(
 internal object LibraryImportPlanner {
     data class Result(val plan: ImportPlan, val summary: LibraryImportResult)
 
-    fun plan(existing: LibrarySnapshot, backup: ValidBackup): Result {
+    fun plan(existing: LibrarySnapshot, backup: ValidBackup, legacySongOwner: String? = null): Result {
         val have = existing.tracks.associateBy { it.id }
+        val scopedIds = legacySongIds(existing, legacySongOwner)
+        val legacyIds = if (scopedIds.isEmpty()) emptyMap() else buildMap {
+            val incoming = backup.tracks.mapTo(HashSet()) { it.id }
+            for ((legacy, scoped) in scopedIds) {
+                if (scoped !in incoming) continue
+                // A mixed older backup can have an unowned song alongside a scoped song from another account.
+                // If both IDs already exist, match both exactly so that restoring this file is idempotent.
+                if (legacy in incoming && scoped in have) continue
+                put(scoped, legacy)
+            }
+        }
         val newTracks = ArrayList<TrackEntity>()
         val merges = ArrayList<TrackMerge>()
         var favoritesAdded = 0
-        for (b in backup.tracks) {
+        for (b in backup.tracks.remapTracks(legacyIds)) {
             val e = have[b.id]
             if (e == null) {
                 newTracks += importedTrack(b)
@@ -391,7 +444,7 @@ internal object LibraryImportPlanner {
             }
             val favorite = e.favorite || b.favorite
             val playCount = maxOf(e.playCount, b.playCount)
-            val backupNewer = b.lastPlayedAt != null && (e.lastPlayedAt == null || b.lastPlayedAt > e.lastPlayedAt)
+            val backupNewer = b.playedAfter(e.lastPlayedAt)
             val lastPlayedAt = if (backupNewer) b.lastPlayedAt else e.lastPlayedAt
             val position = if (backupNewer) b.lastPositionMs else e.lastPositionMs
             if (favorite != e.favorite || playCount != e.playCount || lastPlayedAt != e.lastPlayedAt || position != e.lastPositionMs) {
@@ -400,11 +453,14 @@ internal object LibraryImportPlanner {
             if (favorite && !e.favorite) favoritesAdded++
         }
 
-        val refsByPlaylist = existing.refs.groupBy { it.playlistId }
-        val matches = matchPlaylists(existing.playlists, backup.playlists, refsByPlaylist)
+        val refsByPlaylist = existing.refs.groupBy({ it.playlistId }) { ref ->
+            legacyIds[ref.trackId]?.let { ref.copy(trackId = it) } ?: ref
+        }
+        val incomingPlaylists = backup.playlists.map { it.remapTracks(legacyIds) }
+        val matches = matchPlaylists(existing.playlists, incomingPlaylists, refsByPlaylist)
         val newPlaylists = ArrayList<NewPlaylist>()
         val appends = ArrayList<PlaylistAppend>()
-        for ((index, p) in backup.playlists.withIndex()) {
+        for ((index, p) in incomingPlaylists.withIndex()) {
             val match = matches[index]
             if (match == null) {
                 newPlaylists += NewPlaylist(p.name, p.createdAt, p.trackIds)

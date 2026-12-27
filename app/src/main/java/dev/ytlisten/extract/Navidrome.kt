@@ -304,6 +304,11 @@ class NavidromeStore(
 
     suspend fun current(): NavidromeAccount? = account.first()
 
+    internal suspend fun legacySongOwner(): String? {
+        val prefs = store.data.catch { if (it is IOException) emit(emptyPreferences()) else throw it }.first()
+        return prefs.safe(K.legacyOwner) ?: read(prefs)?.origin
+    }
+
     /** Consult old IDs once per browse request, never on each song or stream resolution. */
     internal suspend fun forBrowsing(): NavidromeAccount? {
         val current = current() ?: return null

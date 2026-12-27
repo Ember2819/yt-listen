@@ -23,6 +23,10 @@ class LibraryBackupTest {
     private val yt2 = "abcdefghijk"
     private val sc = "sc.artist.some-track"
     private val nd = "nd.song123"
+    private val owner = "a".repeat(32)
+    private val otherOwner = "b".repeat(32)
+    private val scoped = "nd.$owner~song123"
+    private val otherScoped = "nd.$otherOwner~song123"
     private val channelId = "UC" + "a".repeat(22)
 
     private fun track(
@@ -65,8 +69,13 @@ class LibraryBackupTest {
         channels = listOf(channel()),
     )
 
-    private fun export(library: LibrarySnapshot = sampleLibrary, limits: LibraryBackupLimits = LibraryBackupLimits()): ByteArray =
-        ByteArrayOutputStream().also { LibraryBackup.write(LibraryBackup.fromLibrary(library, 42), it, limits) }.toByteArray()
+    private fun export(
+        library: LibrarySnapshot = sampleLibrary,
+        limits: LibraryBackupLimits = LibraryBackupLimits(),
+        legacySongOwner: String? = null,
+    ): ByteArray = ByteArrayOutputStream().also {
+        LibraryBackup.write(LibraryBackup.fromLibrary(library, 42, legacySongOwner), it, limits)
+    }.toByteArray()
 
     private fun gzip(text: String): ByteArray =
         ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(text.toByteArray()) } }.toByteArray()
@@ -104,8 +113,8 @@ class LibraryBackupTest {
         return LibrarySnapshot(tracks, playlists, refs, channels + plan.newChannels)
     }
 
-    private fun LibrarySnapshot.import(backup: ValidBackup): Pair<LibrarySnapshot, LibraryImportResult> {
-        val (plan, summary) = LibraryImportPlanner.plan(this, backup)
+    private fun LibrarySnapshot.import(backup: ValidBackup, legacySongOwner: String? = null): Pair<LibrarySnapshot, LibraryImportResult> {
+        val (plan, summary) = LibraryImportPlanner.plan(this, backup, legacySongOwner)
         return apply(plan) to summary
     }
 
@@ -173,6 +182,99 @@ class LibraryBackupTest {
         assertNull(LibraryBackup.publicImage("https://my.server/rest/getCoverArt"))
         assertNull(LibraryBackup.publicImage("not a url"))
         assertNull(LibraryBackup.exportedThumbnail(nd, "https://i1.sndcdn.com/a.jpg"))
+    }
+
+    @Test fun exportScopesKnownLegacySongsAndCoalescesSameOwnerAliases() {
+        val legacy = track(nd, addedAt = 3, favorite = true, playCount = 9, lastPlayedAt = 20, lastPositionMs = 400,
+            thumbnailUrl = "https://private.example/rest/getCoverArt?u=private-user&t=private-token&s=private-salt")
+        val source = empty.copy(
+            tracks = listOf(legacy, track(scoped, addedAt = 2, playCount = 2, lastPlayedAt = 30, lastPositionMs = 600),
+                track(otherScoped, addedAt = 1)),
+            playlists = listOf(PlaylistEntity(1, "Mixed", 100), PlaylistEntity(2, "Legacy", 200)),
+            refs = listOf(
+                PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(1, otherScoped, 1), PlaylistTrackRef(1, scoped, 2),
+                PlaylistTrackRef(2, nd, 0),
+            ),
+        )
+
+        val bytes = export(source, legacySongOwner = owner)
+        val text = gunzip(bytes)
+        assertTrue(text.startsWith("{\"format\":\"dev.ytlisten.library\",\"version\":1,"))
+        for (secret in listOf("private.example", "private-user", "private-token", "private-salt", "getCoverArt")) {
+            assertFalse("Backup contains $secret", text.contains(secret))
+        }
+        val backup = read(bytes)
+        assertEquals(listOf(scoped, otherScoped), backup.tracks.map { it.id })
+        assertEquals(listOf(listOf(scoped, otherScoped), listOf(scoped)), backup.playlists.map { it.trackIds })
+        val song = backup.tracks.first()
+        assertTrue(song.favorite)
+        assertEquals(9, song.playCount)
+        assertEquals(30L, song.lastPlayedAt)
+        assertEquals(600L, song.lastPositionMs)
+        assertNull(song.thumbnailUrl)
+    }
+
+    @Test fun sameOwnerReimportKeepsLegacyDownloadAndExistingPlaylistRefs() {
+        val legacy = track(nd, title = "Local title", playCount = 3, lastPlayedAt = 30, lastPositionMs = 600)
+        val local = empty.copy(
+            tracks = listOf(legacy, track(scoped)),
+            playlists = listOf(PlaylistEntity(1, "Legacy", 100), PlaylistEntity(2, "Scoped", 200)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(2, scoped, 0)),
+        )
+        val source = local.copy(
+            tracks = listOf(track(nd, favorite = true, playCount = 7, lastPlayedAt = 20, lastPositionMs = 400)),
+            playlists = local.playlists + PlaylistEntity(3, "New", 300),
+            refs = (1L..3L).map { PlaylistTrackRef(it, nd, 0) },
+        )
+        val backup = read(export(source, legacySongOwner = owner))
+
+        val (merged, summary) = local.import(backup, owner)
+        assertEquals(LibraryImportResult(0, 1, 0, 1, tracksUpdated = 1), summary)
+        assertEquals(listOf(legacy.copy(favorite = true, playCount = 7), local.tracks[1]), merged.tracks)
+        assertEquals(local.refs + PlaylistTrackRef(3, nd, 0), merged.refs)
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup, owner).second)
+    }
+
+    @Test fun scopedBackupKeepsLegacyRowsWithDifferentOrUnknownOwnersSeparate() {
+        val backup = read(export(legacySongOwner = owner))
+        for (localOwner in listOf(otherOwner, null)) {
+            val (merged, summary) = sampleLibrary.import(backup, localOwner)
+            assertEquals(LibraryImportResult(1, 0, 0, 0, playlistsUpdated = 1, serverTracksAdded = 1), summary)
+            assertEquals(setOf(yt, sc, nd, scoped), merged.tracks.map { it.id }.toSet())
+            assertEquals(listOf(nd, yt, scoped), merged.trackIdsOf(1))
+            assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup, localOwner).second)
+        }
+    }
+
+    @Test fun mixedOlderBackupMatchesExistingLegacyRowOnceAndMergesBothAliases() {
+        val source = empty.copy(
+            tracks = listOf(track(nd, favorite = true, playCount = 8), track(scoped, lastPlayedAt = 50, lastPositionMs = 500)),
+            playlists = listOf(PlaylistEntity(1, "Mixed", 100)),
+            refs = listOf(PlaylistTrackRef(1, scoped, 0), PlaylistTrackRef(1, nd, 1)),
+        )
+        val local = empty.copy(tracks = listOf(track(nd)))
+        val backup = read(export(source))
+
+        val (merged, summary) = local.import(backup, owner)
+        assertEquals(LibraryImportResult(0, 1, 0, 1, tracksUpdated = 1), summary)
+        assertEquals(track(nd, favorite = true, playCount = 8, lastPlayedAt = 50, lastPositionMs = 500), merged.tracks.single())
+        assertEquals(listOf(nd), merged.trackIdsOf(1))
+        assertEquals(LibraryImportResult(0, 0, 0, 0), merged.import(backup, owner).second)
+    }
+
+    @Test fun mixedOlderBackupKeepsUnownedSongAndScopedSongOnRepeatedImport() {
+        val source = empty.copy(
+            tracks = listOf(track(nd), track(scoped)),
+            playlists = listOf(PlaylistEntity(1, "Mixed", 100)),
+            refs = listOf(PlaylistTrackRef(1, nd, 0), PlaylistTrackRef(1, scoped, 1)),
+        )
+        val backup = read(export(source))
+
+        val (restored, summary) = empty.import(backup, owner)
+        assertEquals(LibraryImportResult(2, 1, 0, 0, serverTracksAdded = 2), summary)
+        assertEquals(setOf(nd, scoped), restored.tracks.map { it.id }.toSet())
+        assertEquals(listOf(nd, scoped), restored.trackIdsOf(1))
+        assertEquals(LibraryImportResult(0, 0, 0, 0), restored.import(backup, owner).second)
     }
 
     @Test fun streamsAreLeftOpen() {

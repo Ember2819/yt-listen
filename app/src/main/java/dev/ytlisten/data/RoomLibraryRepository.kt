@@ -404,8 +404,8 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
      * [LibraryBackupException] (TOO_LARGE) or the stream's own IOException; part of a file may then be written.
      */
     override suspend fun exportLibrary(output: OutputStream) {
-        val snapshot = db.withTransaction { snapshot() }
-        val backup = withContext(Dispatchers.Default) { LibraryBackup.fromLibrary(snapshot, System.currentTimeMillis()) }
+        val (snapshot, owner) = db.withTransaction { snapshot() to engine.navidromeStore.legacySongOwner() }
+        val backup = withContext(Dispatchers.Default) { LibraryBackup.fromLibrary(snapshot, System.currentTimeMillis(), owner) }
         withContext(Dispatchers.IO) { LibraryBackup.write(backup, output) }
     }
 
@@ -417,7 +417,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     override suspend fun importLibrary(input: InputStream): LibraryImportResult {
         val backup = withContext(Dispatchers.IO) { LibraryBackup.read(input) }
         return db.withTransaction {
-            val (plan, summary) = LibraryImportPlanner.plan(snapshot(), backup)
+            val (plan, summary) = LibraryImportPlanner.plan(snapshot(), backup, engine.navidromeStore.legacySongOwner())
             if (plan.newTracks.isNotEmpty()) tracks.insertAllIgnore(plan.newTracks)
             for (m in plan.trackMerges) tracks.mergeImported(m.id, m.favorite, m.playCount, m.lastPlayedAt, m.lastPositionMs)
             for (p in plan.newPlaylists) {
