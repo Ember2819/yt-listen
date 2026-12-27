@@ -7,6 +7,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
+import java.io.InterruptedIOException
 import java.util.concurrent.atomic.AtomicInteger
 
 class HlsDownloaderTest {
@@ -36,6 +37,35 @@ class HlsDownloaderTest {
         }
         HlsDownloader().join(stream, target) {}
         assertArrayEquals("initAB".toByteArray(), target.readBytes())
+    }
+
+    @Test fun interruptedHlsCannotBeResumedAsAProgressiveDownload() = runBlocking {
+        val meta = File(target.path + ".json")
+        val progressive = stream.copy(url = "${server.url}/full", contentLength = 4L, isHls = false)
+        server.serve { lines ->
+            val data = when (lines.first().split(' ')[1]) {
+                "/full" -> "ABCD"
+                "/start" -> "#EXTM3U\n#EXTINF:1,\nfirst\n#EXTINF:1,\nsecond\n#EXT-X-ENDLIST"
+                "/first" -> "XY"
+                else -> return@serve "404 Not Found" to byteArrayOf()
+            }
+            "200 OK" to data.toByteArray()
+        }
+        try {
+            // Both downloaders use the same partial file. A retry can switch back to the first stream.
+            meta.writeText("""{"source":"fixture","ext":"mp3","contentLength":4}""")
+            target.writeText("A")
+            val interrupted = InterruptedIOException()
+            val error = runCatching {
+                HlsDownloader(parallel = 1).download(stream, target, meta) { throw interrupted }
+            }.exceptionOrNull()
+            assertEquals(interrupted, error)
+            assertEquals("XY", target.readText())
+            ChunkedDownloader().download(progressive, target, meta) {}
+            assertEquals("ABCD", target.readText())
+        } finally {
+            meta.delete()
+        }
     }
 
     @Test fun emptySegmentsAreRetriedInsteadOfLeavingGaps() = runBlocking {

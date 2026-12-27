@@ -165,7 +165,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 foreground(title, p, indeterminate = false)
             }
         }
-        val size = if (stream.isHls) HlsDownloader().download(stream, part, onProgress)
+        val size = if (stream.isHls) HlsDownloader().download(stream, part, meta, onProgress)
         else ChunkedDownloader().download(stream, part, meta, onProgress)
         if (size <= 0) throw IOException("Downloaded file is empty")
         if (!finishDownload(id, part, stream.ext, stream.source, stream.mimeType)) return

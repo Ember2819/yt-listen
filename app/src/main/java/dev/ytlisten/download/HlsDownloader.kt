@@ -60,8 +60,10 @@ internal object HlsPlaylist {
 internal class HlsDownloader(private val parallel: Int = 4) {
 
     /** Downloads into [part] from the start, reporting progress 0..1. Returns the number of bytes in it. */
-    suspend fun download(stream: ResolvedStream, part: File, onProgress: suspend (Float) -> Unit): Long = withContext(Dispatchers.IO) {
+    suspend fun download(stream: ResolvedStream, part: File, meta: File, onProgress: suspend (Float) -> Unit): Long = withContext(Dispatchers.IO) {
         part.parentFile?.mkdirs()
+        // The same .part can have a progressive download's resume metadata from an earlier attempt.
+        if (meta.exists() && !meta.delete()) throw IOException("Couldn't clear partial download metadata")
         join(stream, part, onProgress)
         if (stream.ext == "m4a") {
             val remuxed = File(part.path + ".m4a")
