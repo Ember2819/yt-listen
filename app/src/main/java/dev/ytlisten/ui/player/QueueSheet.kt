@@ -43,13 +43,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.formatDuration
 import dev.ytlisten.ui.common.formatTotal
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.Artwork
+import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.Equalizer
+import dev.ytlisten.ui.components.PillButton
+import dev.ytlisten.ui.components.PillStyle
 import dev.ytlisten.ui.components.SlateSheet
 import dev.ytlisten.ui.components.SwipeToRemove
 import dev.ytlisten.ui.components.tappable
@@ -79,6 +83,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     var entries by remember { mutableStateOf(entriesOf(state.queue)) }
     var dragged by remember { mutableStateOf<String?>(null) }
     var dragFrom by remember { mutableIntStateOf(-1) }
+    var confirmingClear by remember(state.queue, state.currentIndex) { mutableStateOf(false) }
     LaunchedEffect(state.queue, dragged) { if (dragged == null) entries = entriesOf(state.queue) }
 
     val listState = rememberLazyListState((state.currentIndex - 1).coerceAtLeast(0))
@@ -87,13 +92,24 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
         haptics.tick()
     }
     val currentKey = remember(state.queue, state.currentIndex) { entriesOf(state.queue).getOrNull(state.currentIndex)?.key }
+    val upcoming = upNextIndices(state.queue.size, state.currentIndex)
+    val ahead = remember(state.queue, upcoming) {
+        upcoming.sumOf { state.queue[it].durationSec.coerceAtLeast(0) }
+    }
 
     SlateSheet(onDismiss) { _ ->
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f)) {
-            val ahead = remember(state.queue, state.currentIndex) {
-                state.queue.drop(state.currentIndex.coerceAtLeast(0)).sumOf { it.durationSec.coerceAtLeast(0) }
+            PlayerSheetHeader("Queue", plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} up next" else "") {
+                if (!upcoming.isEmpty()) {
+                    PillButton(
+                        "Clear up next",
+                        { confirmingClear = true },
+                        style = PillStyle.Ghost,
+                        enabled = dragged == null,
+                        compact = true,
+                    )
+                }
             }
-            PlayerSheetHeader("Queue", plural(state.queue.size, "track") + if (ahead > 0) " · ${formatTotal(ahead)} ahead" else "")
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().ditherScrollEdges(listState, top = 28.dp, bottom = 28.dp, color = colors.surface),
                 listState,
@@ -202,6 +218,17 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
             }
             Box(Modifier.navigationBarsPadding())
         }
+    }
+    if (confirmingClear && !upcoming.isEmpty()) {
+        val count = state.queue.size - upcoming.first
+        ConfirmDialog(
+            title = "Clear up next?",
+            body = "Remove ${plural(count, "track")} after the current track?",
+            confirmLabel = "Clear",
+            onConfirm = { player.clearUpNext(state.queue, state.currentIndex) },
+            onDismiss = { confirmingClear = false },
+            danger = true,
+        )
     }
 }
 

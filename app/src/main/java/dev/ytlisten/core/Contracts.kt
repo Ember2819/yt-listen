@@ -130,6 +130,8 @@ interface PlayerController {
     fun playNext(track: Track)
     fun addToQueue(track: Track)
     fun removeFromQueue(index: Int)
+    /** Removes the suffix after the current occurrence if the confirmed queue and index still match. */
+    fun clearUpNext(expectedQueue: List<Track>, expectedCurrentIndex: Int)
     fun moveInQueue(from: Int, to: Int)
     fun setShuffle(enabled: Boolean)
     fun setRepeat(mode: RepeatMode)

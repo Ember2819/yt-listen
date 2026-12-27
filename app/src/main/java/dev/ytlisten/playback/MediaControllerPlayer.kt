@@ -21,6 +21,7 @@ import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.upNextIndices
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -135,16 +136,16 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         }
     }
 
-    /** Runs [block] on the main thread against a connected controller, queueing it until connected. */
-    private fun exec(block: (MediaController) -> Unit) {
+    /** Runs [block] on the main thread, optionally deferring it until the controller connects. */
+    private fun exec(deferUntilConnected: Boolean = true, block: (MediaController) -> Unit) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { exec(block) }
+            main.post { exec(deferUntilConnected, block) }
             return
         }
         val c = controller
         if (c != null && c.isConnected) {
             try { block(c) } catch (e: Throwable) { Log.w(TAG, "Player command failed", e) }
-        } else {
+        } else if (deferUntilConnected) {
             pending += block
             connect()
         }
@@ -314,7 +315,16 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     }
 
     override fun removeFromQueue(index: Int) = exec { c ->
-        if (index in 0 until c.mediaItemCount) c.removeMediaItem(index)
+        if (index in 0 until c.mediaItemCount && index != c.currentMediaItemIndex) c.removeMediaItem(index)
+    }
+
+    override fun clearUpNext(expectedQueue: List<Track>, expectedCurrentIndex: Int) = exec(deferUntilConnected = false) { c ->
+        if (!c.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) return@exec
+        val currentIndex = c.currentMediaItemIndex
+        val count = c.mediaItemCount
+        val upcoming = upNextIndices(count, currentIndex)
+        if (currentIndex != expectedCurrentIndex || upcoming.isEmpty() || queueOf(c) != expectedQueue) return@exec
+        c.removeMediaItems(upcoming.first, count)
     }
 
     override fun moveInQueue(from: Int, to: Int) = exec { c ->
