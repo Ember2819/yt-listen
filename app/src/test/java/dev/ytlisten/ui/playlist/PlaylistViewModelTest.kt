@@ -5,7 +5,8 @@ import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.preview.FakeContainer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -42,8 +43,8 @@ class PlaylistViewModelTest {
             runCurrent()
             assertFalse(app.wantsNotifications.value)
         } finally {
-            model.viewModelScope.cancel()
-            app.viewModelScope.cancel()
+            model.viewModelScope.coroutineContext.job.cancelAndJoin()
+            app.viewModelScope.coroutineContext.job.cancelAndJoin()
             Dispatchers.resetMain()
         }
     }
