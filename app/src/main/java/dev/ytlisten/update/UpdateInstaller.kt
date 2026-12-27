@@ -11,7 +11,12 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.IntentCompat
 import dev.ytlisten.data.Engine
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import kotlin.coroutines.CoroutineContext
 
 /** Hands a verified APK to the system installer through a [PackageInstaller] session. */
 object UpdateInstaller {
@@ -25,10 +30,14 @@ object UpdateInstaller {
         Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    fun install(context: Context, apk: File, versionName: String) {
+    internal suspend fun install(context: Context, apk: File, commit: (Int, () -> Unit) -> Unit) {
+        val jobContext = currentCoroutineContext()
+        jobContext.ensureActive()
         val installer = context.packageManager.packageInstaller
-        // Abandon sessions left over from an earlier attempt.
-        installer.mySessions.forEach { runCatching { installer.abandonSession(it.sessionId) } }
+        // The manager has cancelled any previous attempt. Clean up sessions left by process death.
+        installer.mySessions.filter { it.appPackageName == context.packageName }.forEach {
+            abandon(context, it.sessionId)
+        }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
             setSize(apk.length())
@@ -41,59 +50,106 @@ object UpdateInstaller {
                 setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
             }
         }
+        jobContext.ensureActive()
         val sessionId = installer.createSession(params)
         try {
+            jobContext.ensureActive()
             installer.openSession(sessionId).use { session ->
                 apk.inputStream().use { input ->
                     session.openWrite("base.apk", 0, apk.length()).use { out ->
-                        input.copyTo(out, 64 * 1024)
+                        copyApk(input, out, jobContext)
                         session.fsync(out)
                     }
                 }
-                val intent = Intent(context, InstallResultReceiver::class.java)
-                    .setAction(ACTION_INSTALL_RESULT)
-                    .setPackage(context.packageName)
-                    .putExtra(EXTRA_VERSION, versionName)
-                // Mutable: the installer fills in the status extras.
-                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-                val pending = PendingIntent.getBroadcast(context, sessionId, intent, flags)
-                session.commit(pending.intentSender)
+                commit(sessionId) {
+                    val intent = Intent(context, InstallResultReceiver::class.java)
+                        .setAction(ACTION_INSTALL_RESULT)
+                        .setPackage(context.packageName)
+                        .putExtra(EXTRA_UPDATE_SESSION_ID, sessionId)
+                    // Mutable: the installer fills in the status extras.
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+                    val pending = PendingIntent.getBroadcast(context, sessionId, intent, flags)
+                    session.commit(pending.intentSender)
+                }
             }
         } catch (e: Throwable) {
-            runCatching { installer.abandonSession(sessionId) }
+            abandon(context, sessionId)
             throw e
         }
     }
 
-    internal const val EXTRA_VERSION = "dev.ytlisten.update.VERSION"
+    internal fun abandon(context: Context, sessionId: Int) {
+        runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
+    }
+
+    internal const val EXTRA_UPDATE_SESSION_ID = "dev.ytlisten.update.SESSION_ID"
+}
+
+internal fun copyApk(input: InputStream, output: OutputStream, jobContext: CoroutineContext) {
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+        jobContext.ensureActive()
+        val count = input.read(buffer)
+        jobContext.ensureActive()
+        if (count < 0) return
+        output.write(buffer, 0, count)
+    }
+}
+
+/** Owned under the updater's work lock. Persist the session before asking Android to commit it. */
+internal class ActiveInstallSession(private val read: () -> Int?, private val save: (Int?) -> Boolean) {
+    fun commit(sessionId: Int, owner: CoroutineContext, commit: () -> Unit) {
+        owner.ensureActive()
+        try {
+            check(save(sessionId)) { "Couldn't save the pending install." }
+            owner.ensureActive()
+            commit()
+        } catch (e: Throwable) {
+            clear()
+            throw e
+        }
+    }
+
+    fun clear(): Int? = read()?.also { save(null) }
+
+    /** A confirmation keeps the session active until a terminal result arrives. */
+    fun receive(sessionId: Int, handle: () -> InstallOutcome?): InstallOutcome? {
+        if (sessionId != read()) return null
+        return handle()?.also { clear() }
+    }
 }
 
 /** Receives PackageInstaller status: launches the confirmation UI, or reports the outcome to the updater. */
 class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != UpdateInstaller.ACTION_INSTALL_RESULT) return
+        val sessionId = intent.getIntExtra(UpdateInstaller.EXTRA_UPDATE_SESSION_ID, -1)
+        if (sessionId == -1 || intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId) != sessionId) return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
         val updates = Engine.get(context).updates
-        Log.i(TAG, "Install status=$status message=$message")
-        when (status) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                if (confirm == null) {
-                    updates.onInstallResult(InstallOutcome.Failed("The installer didn't open. Try again."))
-                    return
-                }
-                try {
-                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (e: Exception) {
-                    Log.w(TAG, "Couldn't open installer", e)
-                    updates.onInstallResult(InstallOutcome.Failed("Couldn't open the installer. Open Listen and try again."))
-                }
+        val needsConfirmation = status == PackageInstaller.STATUS_PENDING_USER_ACTION
+        updates.onInstallStatus(sessionId, needsConfirmation) {
+            Log.i(TAG, "Install session=$sessionId status=$status message=$message")
+            when (status) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> launchConfirmation(context, intent)
+                PackageInstaller.STATUS_SUCCESS -> InstallOutcome.Success
+                PackageInstaller.STATUS_FAILURE_ABORTED -> InstallOutcome.Aborted
+                else -> InstallOutcome.Failed(describe(status, message))
             }
-            PackageInstaller.STATUS_SUCCESS -> updates.onInstallResult(InstallOutcome.Success)
-            PackageInstaller.STATUS_FAILURE_ABORTED -> updates.onInstallResult(InstallOutcome.Aborted)
-            else -> updates.onInstallResult(InstallOutcome.Failed(describe(status, message)))
+        }
+    }
+
+    private fun launchConfirmation(context: Context, intent: Intent): InstallOutcome? {
+        val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
+            ?: return InstallOutcome.Failed("The installer didn't open. Try again.")
+        return try {
+            context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't open installer", e)
+            InstallOutcome.Failed("Couldn't open the installer. Open Listen and try again.")
         }
     }
 

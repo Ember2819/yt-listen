@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -49,6 +48,17 @@ class GitHubUpdateManager(
     override val currentVersion: String = BuildConfig.VERSION_NAME
 
     private val work = UpdateWork(scope, _state)
+    private val installSession by lazy {
+        val prefs = app.getSharedPreferences("update-installer", Context.MODE_PRIVATE)
+        ActiveInstallSession(
+            read = { prefs.getInt("session", -1).takeUnless { it == -1 } },
+            save = { id ->
+                val edit = prefs.edit()
+                if (id == null) edit.remove("session") else edit.putInt("session", id)
+                edit.commit().also { if (!it) Log.w(TAG, "Couldn't save installer session $id") }
+            },
+        )
+    }
     private val updatesDir get() = File(app.cacheDir, "updates")
 
     private val client by lazy {
@@ -182,6 +192,12 @@ class GitHubUpdateManager(
 
     private suspend fun runDownloadAndInstall(update: AppUpdate, localApk: File?, publish: (UpdateState) -> Unit) {
         try {
+            val owner = currentCoroutineContext()
+            val previous = synchronized(work) {
+                owner.ensureActive()
+                installSession.clear()
+            }
+            previous?.let { UpdateInstaller.abandon(app, it) }
             val apk = localApk ?: cachedApk(update) ?: download(update, publish)
             when (val verdict = withContext(Dispatchers.IO) { ApkVerifier.verify(app, apk) }) {
                 is ApkVerifier.Result.Rejected -> {
@@ -196,7 +212,13 @@ class GitHubUpdateManager(
                 return
             }
             publish(UpdateState.ReadyToInstall(update, needsPermission = false))
-            withContext(Dispatchers.IO) { UpdateInstaller.install(app, apk, update.versionName) }
+            withContext(Dispatchers.IO) {
+                UpdateInstaller.install(app, apk) { sessionId, commit ->
+                    synchronized(work) {
+                        installSession.commit(sessionId, owner, commit)
+                    }
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: UpdateError) {
@@ -267,19 +289,33 @@ class GitHubUpdateManager(
         }
     }
 
-    override fun dismiss() = work.dismiss()
+    override fun dismiss() {
+        val sessionId = synchronized(work) {
+            work.dismiss()
+            installSession.clear()
+        }
+        sessionId?.let { UpdateInstaller.abandon(app, it) }
+    }
 
-    /** Called by [InstallResultReceiver] with the PackageInstaller outcome. */
-    internal fun onInstallResult(result: InstallOutcome) {
-        when (result) {
-            InstallOutcome.Success -> {
-                _state.value = UpdateState.UpToDate(System.currentTimeMillis())
-                runCatching { updatesDir.listFiles()?.forEach { it.delete() } }
+    /** Process the active session's confirmation or terminal outcome alongside dismissal. */
+    internal fun onInstallStatus(sessionId: Int, needsConfirmation: Boolean, handle: () -> InstallOutcome?) {
+        synchronized(work) {
+            val result = installSession.receive(sessionId, handle) ?: return
+            // A missing or unlaunchable confirmation leaves the system session waiting for input.
+            if (needsConfirmation) UpdateInstaller.abandon(app, sessionId)
+            val current = _state.value
+            // After recreation, a check may already have published a newer offer.
+            if (current != UpdateState.Idle && current !is UpdateState.ReadyToInstall) return
+            when (result) {
+                InstallOutcome.Success -> {
+                    _state.value = UpdateState.UpToDate(System.currentTimeMillis())
+                    runCatching { updatesDir.listFiles()?.forEach { it.delete() } }
+                }
+                InstallOutcome.Aborted -> if (current is UpdateState.ReadyToInstall) {
+                    _state.value = UpdateState.Available(current.update)
+                }
+                is InstallOutcome.Failed -> _state.value = UpdateState.Failed(result.message)
             }
-            InstallOutcome.Aborted -> _state.update { s ->
-                if (s is UpdateState.ReadyToInstall) UpdateState.Available(s.update) else s
-            }
-            is InstallOutcome.Failed -> _state.value = UpdateState.Failed(result.message)
         }
     }
 
