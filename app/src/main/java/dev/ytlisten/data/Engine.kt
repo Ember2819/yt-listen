@@ -85,8 +85,15 @@ class Storage internal constructor(filesDir: File) {
     internal fun cachedArtworkFile(id: String): File? {
         val square = squareThumbFile(id)
         if (square.isFile && square.length() > 0L) return square
-        return if (isSoundCloudOrNavidrome(id)) thumbFile(id).takeIf { it.isFile && it.length() > 0L }
-        else null
+        if (!isSoundCloudOrNavidrome(id)) return null
+        val wide = thumbFile(id)
+        if (!wide.isFile || wide.length() == 0L) return null
+        // A lone song_sq.jpg may be the old square for song. Only fall back to it for song_sq
+        // when the old cache also contains the matching second half of that track's pair.
+        if (id.endsWith("_sq") && isSoundCloudOrNavidrome(id.dropLast(3)) &&
+            !File(thumbDir, "${id}_sq.jpg").isFile
+        ) return null
+        return wide
     }
 
     private fun isSoundCloudOrNavidrome(id: String) = SoundCloudId.isTrack(id) || NavidromeId.isSong(id)

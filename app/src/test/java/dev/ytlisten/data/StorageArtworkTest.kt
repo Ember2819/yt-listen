@@ -76,6 +76,18 @@ class StorageArtworkTest {
         }
     }
 
+    @Test fun aLegacySquareAloneIsNotTheCoverOfASimilarlyNamedSong() {
+        for (id in pairedIds) {
+            val otherId = "${id}_sq"
+            val originalSquare = File(storage.thumbDir, "$otherId.jpg").apply { writeText("old square") }
+            assertNull(storage.cachedArtworkFile(otherId))
+
+            originalSquare.writeText("other wide")
+            File(storage.thumbDir, "${otherId}_sq.jpg").writeText("other square")
+            assertEquals("other wide", storage.cachedArtworkFile(otherId)?.readText())
+        }
+    }
+
     @Test fun longestSoundCloudTrackCanStillStoreItsSquareCover() {
         val id = requireNotNull(SoundCloudId.of("artist", "a".repeat(190)))
         val square = storage.squareThumbFile(id).apply { writeText("square") }
