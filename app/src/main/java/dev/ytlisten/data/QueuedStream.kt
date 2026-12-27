@@ -35,3 +35,34 @@ internal fun PlaybackSnapshot.restoredTracks(rows: List<TrackEntity>): List<Trac
     val saved = rows.associateBy { it.id }
     return queueIds.mapNotNull { id -> saved[id] ?: streams[id]?.asTrack(id) }
 }
+
+/**
+ * A queued stream can subsequently be saved and deleted. Keep it in the live player, but exclude
+ * those occurrences from recovery, even if a later queue addition uses the very same media ID.
+ */
+internal fun PlaybackSnapshot.withoutRemovedStreams(
+    occurrences: LongArray,
+    removedThrough: Map<String, Long>,
+): PlaybackSnapshot {
+    if (removedThrough.isEmpty() || streams.keys.none(removedThrough::containsKey)) return this
+    val kept = ArrayList<String>(queueIds.size)
+    val remap = IntArray(queueIds.size) { -1 }
+    var before = 0
+    for ((i, id) in queueIds.withIndex()) {
+        val cutoff = removedThrough[id]
+        if (cutoff != null && id in streams && (occurrences.getOrNull(i) ?: 0L) <= cutoff) continue
+        if (i < index) before++
+        remap[i] = kept.size
+        kept.add(id)
+    }
+    if (kept.size == queueIds.size) return this
+    val keptIds = kept.toHashSet()
+    return copy(
+        queueIds = kept,
+        streams = streams.filterKeys(keptIds::contains),
+        index = before.coerceAtMost(kept.lastIndex.coerceAtLeast(0)),
+        positionMs = if (index in remap.indices && remap[index] >= 0) positionMs else 0,
+        originalOrder = originalOrder?.filter(keptIds::contains),
+        originalOrderIndices = originalOrderIndices?.mapNotNull { i -> remap.getOrNull(i)?.takeIf { it >= 0 } },
+    )
+}

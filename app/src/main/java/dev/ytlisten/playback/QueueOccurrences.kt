@@ -11,6 +11,9 @@ private const val EXTRA_STREAM = "dev.ytlisten.QUEUE_STREAM"
 private const val EXTRA_PLAY_NEXT = "dev.ytlisten.PLAY_NEXT"
 private val nextOccurrence = AtomicLong()
 
+/** The last token issued in this process. Later additions of the same track get a fresh token. */
+internal fun latestQueueOccurrence(): Long = nextOccurrence.get()
+
 /** The first item carries the app's intent through Media3's normal batch transport. */
 internal fun MediaItem.withQueueRequest(playNext: Boolean): MediaItem = buildUpon()
     .setRequestMetadata(

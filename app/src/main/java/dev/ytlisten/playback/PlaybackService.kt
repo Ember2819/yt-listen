@@ -252,15 +252,21 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- state persistence ----
 
-    private data class StoredQueue(val ids: List<String>, val streams: Map<String, QueuedStream>)
+    private class StoredQueue(
+        val ids: List<String>,
+        val streams: Map<String, QueuedStream>,
+        val occurrences: LongArray,
+    )
     private var storedQueue: StoredQueue? = null
 
     /** Capture the queue once per structural change, not on every seek and ten-second position save. */
     private fun queueForSave(): StoredQueue {
         storedQueue?.let { return it }
         val streams = mutableMapOf<String, QueuedStream>()
+        val occurrences = LongArray(exo.mediaItemCount)
         val ids = List(exo.mediaItemCount) { index ->
             val item = exo.getMediaItemAt(index)
+            occurrences[index] = item.queueOccurrence
             if (item.isQueuedStream) {
                 val metadata = item.mediaMetadata
                 streams[item.mediaId] = QueuedStream(
@@ -271,7 +277,7 @@ class PlaybackService : MediaLibraryService() {
             }
             item.mediaId
         }
-        return StoredQueue(ids, streams).also { storedQueue = it }
+        return StoredQueue(ids, streams, occurrences).also { storedQueue = it }
     }
 
     private fun snapshot(): PlaybackSnapshot {
@@ -294,13 +300,14 @@ class PlaybackService : MediaLibraryService() {
         if (!::exo.isInitialized || restoring?.isActive == true) return
         if (!allowEmpty && exo.mediaItemCount == 0) return
         val snap = snapshot()
+        val occurrences = queueForSave().occurrences
         val id = exo.currentMediaItem?.mediaId
         val pos = exo.currentPosition
         val dur = exo.duration
         val settled = !bookmarks.isResuming
         // An earlier save must never finish after a newer seek or a cleared queue.
         bookmarks.enqueueSave {
-            engine.playbackState.save(snap)
+            engine.playbackState.save(snap, occurrences)
             if (settled && id != null && dur != C.TIME_UNSET && dur > LONG_TRACK_MS) {
                 engine.library.savePosition(id, if (dur - pos < 15_000) 0 else pos)
             }

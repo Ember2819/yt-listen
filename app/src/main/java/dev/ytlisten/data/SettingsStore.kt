@@ -165,6 +165,8 @@ data class PlaybackSnapshot(
 
 class PlaybackStateStore(context: Context) {
     private val store = context.applicationContext.playbackStore
+    // Accessed only in serialized DataStore edits. Process-local tokens also cover delayed service saves.
+    private val removedThrough = mutableMapOf<String, Long>()
 
     private object K {
         val queue = stringPreferencesKey("queue")
@@ -199,9 +201,26 @@ class PlaybackStateStore(context: Context) {
         null
     }
 
-    suspend fun save(s: PlaybackSnapshot) {
+    /** Also invalidate the fallback on disk when the playback service is stopped or paused. */
+    internal suspend fun forgetStream(id: String, through: Long) {
         try {
             store.edit { p ->
+                if (through > 0) removedThrough[id] = through
+                val encoded = p.safe(K.streams) ?: return@edit
+                if (id !in encoded) return@edit
+                val streams = decodeStreams(encoded)
+                if (id !in streams) return@edit
+                if (streams.size == 1) p.remove(K.streams)
+                else p[K.streams] = encodeStreams(streams - id)
+            }
+        } catch (_: IOException) {
+        }
+    }
+
+    suspend fun save(snapshot: PlaybackSnapshot, occurrences: LongArray = longArrayOf()) {
+        try {
+            store.edit { p ->
+                val s = snapshot.withoutRemovedStreams(occurrences, removedThrough)
                 p[K.queue] = s.queueIds.joinToString(",")
                 if (s.streams.isNotEmpty()) p[K.streams] = encodeStreams(s.streams)
                 else p.remove(K.streams)
