@@ -146,6 +146,7 @@ interface ListenDao {
 }
 
 data class SearchableTrack(val id: String, val title: String, val channelName: String)
+data class RetryableDownload(val id: String, val downloadState: String)
 
 @Dao
 interface TrackDao {
@@ -206,6 +207,15 @@ interface TrackDao {
 
     @Query("SELECT id FROM tracks WHERE downloadState IN ('QUEUED','RESOLVING','DOWNLOADING')")
     suspend fun pendingIds(): List<String>
+
+    @Query("SELECT id, downloadState FROM tracks WHERE id IN (:ids) AND downloadState IN ('STREAMING','PAUSED','FAILED')")
+    suspend fun retryableDownloads(ids: List<String>): List<RetryableDownload>
+
+    @Query("UPDATE tracks SET downloadState = 'QUEUED', errorMessage = NULL WHERE id IN (:ids) AND downloadState IN ('STREAMING','PAUSED','FAILED')")
+    suspend fun queueDownloads(ids: List<String>)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM tracks WHERE id = :id AND downloadState = 'QUEUED' AND errorMessage IS NULL)")
+    suspend fun awaitingSubmission(id: String): Boolean
 
     @Query("SELECT id FROM tracks")
     suspend fun allIds(): List<String>

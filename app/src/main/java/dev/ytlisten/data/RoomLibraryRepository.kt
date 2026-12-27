@@ -122,13 +122,13 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
             for (claim in claims) {
                 downloadEdits.withLock {
                     if (!storedDownloadClaims.remove(claim.id, claim)) return@withLock
-                    val current = tracks.get(claim.id) ?: return@withLock
-                    if (current.downloadState != DownloadState.QUEUED.name || current.errorMessage != null) return@withLock
                     try {
+                        if (!tracks.awaitingSubmission(claim.id)) return@withLock
                         engine.downloads.enqueue(claim.id, replace = claim.replace)
                     } catch (e: Exception) {
                         Log.w(TAG, "Couldn't schedule download for ${claim.id}", e)
-                        tracks.failQueuedSubmission(claim.id, "Couldn't start download. Tap to retry.")
+                        runCatching { tracks.failQueuedSubmission(claim.id, "Couldn't start download. Tap to retry.") }
+                            .onFailure { Log.w(TAG, "Couldn't release download for ${claim.id}", it) }
                     }
                 }
             }
@@ -183,15 +183,16 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                     playlists.insertRefs(ids.mapIndexed { i, trackId -> PlaylistTrackRef(newId, trackId, i) })
                 }
             }
-            val claims = if (download) items.mapIndexedNotNull { i, video ->
-                val trackId = video.id
-                if (inserted[i] != -1L) return@mapIndexedNotNull StoredDownload(trackId, replace = false)
-                val state = tracks.get(trackId)?.downloadState ?: return@mapIndexedNotNull null
-                val replace = shouldReplaceDownload(state)
-                if (!replace && state != DownloadState.STREAMING.name) return@mapIndexedNotNull null
-                tracks.transition(trackId, listOf(state), DownloadState.QUEUED.name, null)
-                StoredDownload(trackId, replace)
-            } else emptyList()
+            if (!download) return@withTransaction id to emptyList<StoredDownload>()
+            // Re-saving a playlist can touch thousands of existing rows. Read and reclaim only
+            // eligible states in bounded batches, then submit jobs in the listener's original order.
+            val existing = items.mapIndexedNotNull { i, video -> video.id.takeIf { inserted[i] == -1L } }
+            val retryable = existing.chunked(500).flatMap { tracks.retryableDownloads(it) }.associateBy { it.id }
+            retryable.keys.chunked(500).forEach { tracks.queueDownloads(it) }
+            val claims = items.mapIndexedNotNull { i, video ->
+                if (inserted[i] != -1L) StoredDownload(video.id, replace = false)
+                else retryable[video.id]?.let { StoredDownload(video.id, shouldReplaceDownload(it.downloadState)) }
+            }
             id to claims
         }
     }
@@ -251,17 +252,14 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         for (id in tracks.pendingIds()) {
             try {
                 downloadEdits.withLock {
-                    if (engine.downloads.isActive(id)) return@withLock
+                    if (id in storedDownloadClaims || engine.downloads.isActive(id)) return@withLock
                     // The listener may have paused or removed it during the startup scan.
                     if (tracks.transition(id, pending, DownloadState.QUEUED.name, null) == 0) return@withLock
                     try {
                         engine.downloads.enqueue(id)
                     } catch (e: Exception) {
                         currentCoroutineContext().ensureActive()
-                        tracks.transition(
-                            id, listOf(DownloadState.QUEUED.name), DownloadState.FAILED.name,
-                            "Couldn't restart download. Tap to retry.",
-                        )
+                        tracks.failQueuedSubmission(id, "Couldn't restart download. Tap to retry.")
                         throw e
                     }
                 }
