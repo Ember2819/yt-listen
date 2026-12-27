@@ -1,8 +1,6 @@
 package dev.ytlisten.ui.settings
 
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
@@ -37,6 +35,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import dev.ytlisten.core.AppUpdate
 import dev.ytlisten.core.UpdateState
 import dev.ytlisten.ui.common.formatBytes
@@ -46,6 +45,7 @@ import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.DitherProgressBar
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.update.UpdateInstaller
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
@@ -157,7 +157,7 @@ internal fun UpdateStatusCard(
             Text(
                 "View release on GitHub",
                 Modifier
-                    .tappable({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.htmlUrl))) } }, role = Role.Button)
+                    .tappable({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, update.htmlUrl.toUri())) } }, role = Role.Button)
                     .padding(vertical = 8.dp),
                 style = Slate.type.small,
                 color = colors.accent,
@@ -171,7 +171,7 @@ private fun InstallPermission(update: AppUpdate, onInstall: (AppUpdate) -> Unit,
     val context = LocalContext.current
     var unavailable by remember(update) { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (context.packageManager.canRequestPackageInstalls()) onInstall(update)
+        if (UpdateInstaller.canInstall(context)) onInstall(update)
     }
     Text(
         if (unavailable) "Couldn't open Android settings. Search for “Install unknown apps” in Settings and allow Listen."
@@ -184,11 +184,10 @@ private fun InstallPermission(update: AppUpdate, onInstall: (AppUpdate) -> Unit,
         PillButton(
             "Allow installs",
             {
-                if (context.packageManager.canRequestPackageInstalls()) {
+                if (UpdateInstaller.canInstall(context)) {
                     onInstall(update)
                 } else {
-                    val intent = Intent(AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                    unavailable = runCatching { permission.launch(intent) }.isFailure
+                    unavailable = runCatching { permission.launch(UpdateInstaller.permissionSettingsIntent(context)) }.isFailure
                 }
             },
             compact = true,

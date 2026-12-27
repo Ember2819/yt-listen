@@ -1,5 +1,6 @@
 package dev.ytlisten.update
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -50,6 +51,8 @@ class GitHubUpdateManager(
     override val currentVersion: String = BuildConfig.VERSION_NAME
 
     private val work = UpdateWork(scope, _state)
+    // The KTX edit block discards commit()'s result. Don't start an install if persistence failed.
+    @SuppressLint("UseKtx")
     private val installSession by lazy {
         val prefs = app.getSharedPreferences("update-installer", Context.MODE_PRIVATE)
         ActiveInstallSession<Intent>(

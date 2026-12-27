@@ -1,7 +1,9 @@
 package dev.ytlisten.playback
 
 import android.os.Bundle
+import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import dev.ytlisten.core.NavidromeId
 import java.nio.ByteBuffer
 import java.security.MessageDigest
@@ -46,6 +48,7 @@ internal val MediaItem.queueOccurrence: Long
 internal val MediaItem.isQueuedStream: Boolean
     get() = mediaMetadata.extras?.getBoolean(EXTRA_STREAM) == true
 
+@OptIn(UnstableApi::class)
 internal fun MediaItem.asNewOccurrence(stream: Boolean = false, occurrence: Long = nextOccurrence.incrementAndGet()): MediaItem {
     val extras = mediaMetadata.extras?.let(::Bundle) ?: Bundle()
     extras.putLong(EXTRA_OCCURRENCE, occurrence)
@@ -56,12 +59,14 @@ internal fun MediaItem.asNewOccurrence(stream: Boolean = false, occurrence: Long
         .build()
 }
 
+@get:OptIn(UnstableApi::class)
 internal val MediaItem.serverSourceKey: String?
     get() = localConfiguration?.customCacheKey?.takeIf { NavidromeId.isSong(mediaId) }
 
 // Media3 forwards this key to each load and creates a fresh progressive source when the key changes.
 private fun newServerSourceKey(): String = "navidrome:${nextServerSource.incrementAndGet()}"
 
+@OptIn(UnstableApi::class)
 internal fun MediaItem.withFreshServerSource(): MediaItem = buildUpon().setCustomCacheKey(newServerSourceKey()).build()
 
 /**

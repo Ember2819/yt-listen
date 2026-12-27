@@ -211,7 +211,7 @@ private fun Figures(items: List<Figure>) {
 private fun FigureCell(figure: Figure, modifier: Modifier) {
     Column(modifier.padding(top = 14.dp, bottom = 14.dp, end = 12.dp).semantics(mergeDescendants = true) {}) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(figure.value, style = FigureStyle(), maxLines = 1)
+            Text(figure.value, style = figureStyle(), maxLines = 1)
             if (figure.unit != null) {
                 Text(
                     figure.unit,
@@ -226,7 +226,7 @@ private fun FigureCell(figure: Figure, modifier: Modifier) {
 }
 
 @Composable
-private fun FigureStyle() = Slate.type.monoLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.03f).em)
+private fun figureStyle() = Slate.type.monoLarge.copy(fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.03f).em)
 
 /** The current streak sits in a scalloped seal: a small award for showing up day after day. */
 @Composable
@@ -247,7 +247,7 @@ private fun Streak(current: Int, longest: Int) {
         ) {
             Text(
                 current.toString(),
-                style = FigureStyle().copy(fontSize = 24.sp, lineHeight = 28.sp),
+                style = figureStyle().copy(fontSize = 24.sp, lineHeight = 28.sp),
                 color = if (lit) colors.onAccent else colors.accent,
             )
         }
