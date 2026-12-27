@@ -14,16 +14,21 @@ import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.attempt
 import dev.ytlisten.ui.common.plural
+import dev.ytlisten.ui.library.prioritizePinnedPlaylists
 import java.util.PriorityQueue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 
-data class HomePlaylist(val playlist: Playlist, val covers: List<Track>, val count: Int)
+data class HomePlaylist(val playlist: Playlist, val covers: List<Track>, val count: Int, val pinned: Boolean = false)
+
+internal data class HomePlaylists(val all: List<HomePlaylist>, val shortcuts: List<HomePlaylist>)
 
 data class HomeState(
     val shortcuts: List<Track>,
@@ -66,16 +71,20 @@ internal class HomePlaylistCache {
     private var previousTrackIds: List<String> = emptyList()
     private var previousPlaylists: List<Playlist> = emptyList()
     private var memberships: List<Membership> = emptyList()
+    private var previousPinnedIds: List<Long> = emptyList()
+    private var pinnedIds: Set<Long> = emptySet()
+    private var shortcutIndices: List<Int> = emptyList()
 
-    fun resolve(tracks: List<Track>, playlists: List<Playlist>): List<HomePlaylist> {
+    fun resolve(tracks: List<Track>, playlists: List<Playlist>, pinnedPlaylistIds: List<Long> = emptyList()): HomePlaylists {
         if (playlists.isEmpty()) {
             previousTrackIds = emptyList()
             previousPlaylists = emptyList()
             memberships = emptyList()
-            return emptyList()
+            return HomePlaylists(emptyList(), emptyList())
         }
         // Reuse the member positions while progress updates leave the ordered track IDs intact.
-        if (playlists != previousPlaylists || !sameTrackIds(tracks)) {
+        val membershipChanged = playlists != previousPlaylists || !sameTrackIds(tracks)
+        if (membershipChanged) {
             val indexById = HashMap<String, Int>()
             tracks.forEachIndexed { index, track -> indexById[track.id] = index }
             memberships = playlists.map { playlist ->
@@ -91,9 +100,23 @@ internal class HomePlaylistCache {
             previousTrackIds = tracks.map { it.id }
             previousPlaylists = playlists
         }
-        return memberships.map { membership ->
-            HomePlaylist(membership.playlist, membership.coverIndices.map(tracks::get), membership.count)
+        // Pin edits can move shortcuts without walking playlist track references again.
+        if (membershipChanged || pinnedPlaylistIds != previousPinnedIds) {
+            previousPinnedIds = pinnedPlaylistIds
+            pinnedIds = pinnedPlaylistIds.toHashSet()
+            val nonempty = memberships.indices.filter { memberships[it].count > 0 }
+            shortcutIndices = nonempty.prioritizePinnedPlaylists(pinnedPlaylistIds) { memberships[it].playlist.id }
+                .take(2).ifEmpty { memberships.indices.take(2) }
         }
+        val entries = memberships.map { membership ->
+            HomePlaylist(
+                membership.playlist,
+                membership.coverIndices.map(tracks::get),
+                membership.count,
+                pinned = membership.playlist.id in pinnedIds,
+            )
+        }
+        return HomePlaylists(entries, shortcutIndices.map(entries::get))
     }
 
     private fun sameTrackIds(tracks: List<Track>): Boolean {
@@ -110,11 +133,10 @@ internal fun homeState(
     playlists: List<Playlist>,
     hidden: Set<String>,
     playlistCache: HomePlaylistCache = HomePlaylistCache(),
+    pinnedPlaylistIds: List<Long> = emptyList(),
 ): HomeState {
     val tracks = if (hidden.isEmpty()) all else all.filterNot { it.id in hidden }
-    val collections = playlistCache.resolve(tracks, playlists)
-    val playlistShortcuts = collections.asSequence().filter { it.count > 0 }.take(2).toList()
-        .ifEmpty { collections.take(2) }
+    val (collections, playlistShortcuts) = playlistCache.resolve(tracks, playlists, pinnedPlaylistIds)
     val slots = 6 - playlistShortcuts.size
     val resume = tracks.lastHeard(10) { it.isResumable() }
     val offline = mutableListOf<Track>()
@@ -154,8 +176,9 @@ class HomeViewModel(private val deps: UiDeps, private val app: AppViewModel) : V
         deps.library.channels(),
         deps.library.playlists(),
         app.hidden,
-    ) { tracks, channels, playlists, hidden ->
-        homeState(tracks, channels, playlists, hidden, playlistCache)
+        deps.settings.settings.map { it.pinnedPlaylistIds }.distinctUntilChanged(),
+    ) { tracks, channels, playlists, hidden, pinnedPlaylistIds ->
+        homeState(tracks, channels, playlists, hidden, playlistCache, pinnedPlaylistIds)
     }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(5000), null)
 
     var refreshing by mutableStateOf(false)

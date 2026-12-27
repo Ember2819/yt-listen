@@ -87,6 +87,7 @@ import dev.ytlisten.ui.dither.Illustration
 import dev.ytlisten.ui.dither.ditherScrollEdges
 import dev.ytlisten.ui.dither.ditherShelfEdges
 import dev.ytlisten.ui.library.PlaylistArt
+import dev.ytlisten.ui.library.PlaylistPin
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
 import java.util.Calendar
@@ -176,7 +177,13 @@ fun HomeScreen() {
                                     PlaylistArt(entry.covers, Modifier.size(60.dp))
                                     Column(Modifier.padding(start = 14.dp)) {
                                         Text(entry.playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(plural(entry.count, "track"), style = Slate.type.small, color = Slate.colors.textSecondary)
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            if (entry.pinned) PlaylistPin()
+                                            Text(plural(entry.count, "track"), style = Slate.type.small, color = Slate.colors.textSecondary)
+                                        }
                                     }
                                 }
                             }
@@ -325,6 +332,8 @@ private fun Shortcuts(tracks: List<Track>, playlists: List<HomePlaylist>, playin
     val nav = LocalNav.current
     val app = LocalApp.current
     val total = tracks.size + playlists.size
+    // The shortcut projection puts pinned playable playlists at the front of its playlist list.
+    val pinnedCount = playlists.count { it.pinned && it.count > 0 }
     val colors = Slate.colors
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         val columns = when {
@@ -342,8 +351,13 @@ private fun Shortcuts(tracks: List<Track>, playlists: List<HomePlaylist>, playin
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     repeat(columns) { offset ->
                         val index = start + offset
-                        val track = tracks.getOrNull(index)
-                        val entry = playlists.getOrNull(index - tracks.size)
+                        val trackIndex = index - pinnedCount
+                        val track = tracks.getOrNull(trackIndex)
+                        val entry = when {
+                            index < pinnedCount -> playlists[index]
+                            track == null -> playlists.getOrNull(index - tracks.size)
+                            else -> null
+                        }
                         if (track == null && entry == null) {
                             Spacer(Modifier.weight(1f))
                             return@repeat
@@ -357,7 +371,7 @@ private fun Shortcuts(tracks: List<Track>, playlists: List<HomePlaylist>, playin
                                         when {
                                             entry != null -> nav.openPlaylist(entry.playlist.id)
                                             track != null && track.isResumable() -> app.resume(track)
-                                            else -> app.play(tracks, index)
+                                            else -> app.play(tracks, trackIndex)
                                         }
                                     },
                                     onLongClick = track?.let { { onMenu(it) } },
@@ -374,9 +388,15 @@ private fun Shortcuts(tracks: List<Track>, playlists: List<HomePlaylist>, playin
                                     color = if (current) colors.accent else colors.text,
                                     maxLines = if (entry != null) 1 else 2, overflow = TextOverflow.Ellipsis)
                                 if (entry != null) {
-                                    Text("Playlist", Modifier.padding(top = 1.dp),
-                                        style = Slate.type.small.copy(fontSize = 12.sp, lineHeight = 15.sp),
-                                        color = colors.textSecondary, maxLines = 1)
+                                    Row(
+                                        Modifier.padding(top = 1.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (entry.pinned) PlaylistPin()
+                                        Text("Playlist", style = Slate.type.small.copy(fontSize = 12.sp, lineHeight = 15.sp),
+                                            color = colors.textSecondary, maxLines = 1)
+                                    }
                                 }
                             }
                             if (current) Equalizer(playing.playing, Modifier.padding(end = 7.dp), size = 14.dp)

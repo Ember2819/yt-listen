@@ -56,7 +56,25 @@ internal data class LibraryPlaylist(
     val covers: List<String?>,
     val count: Int,
     val durationSec: Long,
+    val pinned: Boolean = false,
 )
+
+internal fun <T : Any> List<T>.prioritizePinnedPlaylists(pinnedIds: List<Long>, id: (T) -> Long): List<T> {
+    if (pinnedIds.isEmpty() || isEmpty()) return this
+    val remaining = associateByTo(LinkedHashMap(), id)
+    return buildList(size) {
+        pinnedIds.mapNotNullTo(this, remaining::remove)
+        addAll(remaining.values)
+    }
+}
+
+internal fun orderLibraryPlaylists(rows: List<LibraryPlaylist>, pinnedIds: List<Long>): List<LibraryPlaylist> {
+    if (pinnedIds.isEmpty()) return rows
+    val pinned = pinnedIds.toHashSet()
+    return rows.prioritizePinnedPlaylists(pinnedIds) { it.playlist.id }.map { row ->
+        if (row.playlist.id in pinned) row.copy(pinned = true) else row
+    }
+}
 
 // A change to progress or listening history cannot change the playlist rows.
 internal fun samePlaylistMetadata(previous: List<Track>, current: List<Track>): Boolean =

@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,6 +24,11 @@ import dev.ytlisten.core.Track
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
+
+@Composable
+internal fun PlaylistPin() {
+    Icon(Icons.Rounded.PushPin, "Pinned", Modifier.size(14.dp), tint = Slate.colors.accent)
+}
 
 /** A 2×2 mosaic once there are four tracks, a single cover before that. */
 @Composable

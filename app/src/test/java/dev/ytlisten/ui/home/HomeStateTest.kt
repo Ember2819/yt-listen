@@ -62,7 +62,7 @@ class HomeStateTest {
             homeState(tracks, emptyList(), listOf(list), hidden, cache).playlists.single()
 
         assertEquals(listOf("5", "4", "3", "2"), entry().covers.map { it.id })
-        val reordered = cache.resolve(tracks.reversed(), listOf(playlist)).single()
+        val reordered = cache.resolve(tracks.reversed(), listOf(playlist)).all.single()
         assertEquals(listOf("5", "4", "3", "2"), reordered.covers.map { it.id })
         val hidden = entry(hidden = setOf("5"))
         assertEquals(5, hidden.count)
@@ -72,6 +72,26 @@ class HomeStateTest {
         assertEquals("Edited", edited.playlist.name)
         assertEquals(2, edited.count)
         assertEquals(listOf("0", "1"), edited.covers.map { it.id })
+    }
+
+    @Test fun shortcutsPreferPinnedPlayableListsAndKeepTheUsualFallbacks() {
+        val track = base.copy(id = "present")
+        val playlists = listOf(
+            Playlist(1, "Mix", listOf(track.id), 0),
+            Playlist(2, "Chill", listOf(track.id), 0),
+            Playlist(3, "Empty", emptyList(), 0),
+            Playlist(4, "Mix", listOf(track.id), 0),
+            Playlist(5, "Missing", listOf("missing"), 0),
+        )
+        val cache = HomePlaylistCache()
+        fun shortcuts(pins: List<Long>, hidden: Set<String> = emptySet()) =
+            homeState(listOf(track), emptyList(), playlists, hidden, cache, pins).playlistShortcuts.map { it.playlist.id }
+
+        assertEquals(listOf(1L, 2L), shortcuts(emptyList()))
+        assertEquals(listOf(4L, 2L), shortcuts(listOf(3L, 99L, 5L, 4L, 2L)))
+        assertEquals(listOf(4L, 1L), shortcuts(listOf(3L, 4L)))
+        assertEquals(listOf(1L, 2L), shortcuts(listOf(3L, 4L), hidden = setOf(track.id)))
+        assertEquals(listOf(4L, 1L), shortcuts(listOf(4L)))
     }
 
     @Test fun progressUpdatesDoNotWalkLargePlaylistReferencesAgain() {
@@ -89,13 +109,18 @@ class HomeStateTest {
         val cache = HomePlaylistCache()
         cache.resolve(tracks, playlists)
         assertEquals(100_000, reads)
+        val pins = listOf(9L, 4L)
+        val pinned = cache.resolve(tracks, playlists, pins)
+        assertEquals(pins, pinned.shortcuts.map { it.playlist.id })
+        assertTrue(pinned.shortcuts.all { it.pinned })
+        assertEquals(100_000, reads)
 
         repeat(10) { step ->
             val updated = tracks.toMutableList()
             updated[0] = tracks[0].copy(progress = (step + 1) / 10f)
-            val result = cache.resolve(updated, playlists)
-            assertEquals(updated[0], result.first().covers.first())
-            assertEquals(tracks.size, result.last().count)
+            val result = cache.resolve(updated, playlists, pins)
+            assertEquals(updated[0], result.shortcuts.first().covers.first())
+            assertEquals(tracks.size, result.all.last().count)
         }
         assertEquals(100_000, reads)
     }

@@ -63,4 +63,27 @@ class LibraryContentTest {
         assertFalse(samePlaylistMetadata(tracks, listOf(track.copy(id = "replacement"))))
         assertFalse(samePlaylistMetadata(tracks, emptyList()))
     }
+
+    @Test fun pinsKeepTheirOrderAndFollowIdsThroughRenameAndDeletion() {
+        val playlists = listOf(
+            Playlist(40, "Mix", emptyList(), 40),
+            Playlist(30, "Other", emptyList(), 30),
+            Playlist(20, "Mix", emptyList(), 20),
+            Playlist(10, "Early", emptyList(), 10),
+        )
+        val pins = listOf(10L, 99L, 20L)
+        val rows = summarizePlaylists(emptyList(), playlists)
+        val ordered = orderLibraryPlaylists(rows, pins)
+
+        assertSame(rows, orderLibraryPlaylists(rows, emptyList()))
+        assertEquals(listOf(10L, 20L, 40L, 30L), ordered.map { it.playlist.id })
+        assertEquals(listOf(true, true, false, false), ordered.map { it.pinned })
+        assertEquals(listOf(20L, 40L, 30L, 10L), orderLibraryPlaylists(rows, listOf(20L)).map { it.playlist.id })
+
+        val edited = playlists.filterNot { it.id == 10L }.map { if (it.id == 20L) it.copy(name = "Renamed") else it }
+        val afterEdit = orderLibraryPlaylists(summarizePlaylists(emptyList(), edited), pins)
+        assertEquals(listOf(20L, 40L, 30L), afterEdit.map { it.playlist.id })
+        assertEquals("Renamed", afterEdit.first().playlist.name)
+        assertEquals(listOf(20L), afterEdit.filter { it.pinned }.map { it.playlist.id })
+    }
 }

@@ -68,10 +68,16 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
         .map<List<Playlist>, List<Playlist>?> { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    internal val playlistRows: StateFlow<List<LibraryPlaylist>?> = combine(
+    private val playlistSummaries = combine(
         present.filterNotNull().distinctUntilChanged(::samePlaylistMetadata),
         playlists.filterNotNull(),
         ::summarizePlaylists,
+    )
+
+    internal val playlistRows: StateFlow<List<LibraryPlaylist>?> = combine(
+        playlistSummaries,
+        deps.settings.settings.map { it.pinnedPlaylistIds }.distinctUntilChanged(),
+        ::orderLibraryPlaylists,
     ).stateIn(projectionScope, SharingStarted.WhileSubscribed(), null)
 
     val storage: StateFlow<Long> = deps.library.storageUsed()
@@ -160,9 +166,28 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
         deps.library.renamePlaylist(id, name)
     }
 
+    fun setPlaylistPinned(id: Long, pinned: Boolean) = app.perform(
+        if (pinned) "Couldn't pin the playlist" else "Couldn't unpin the playlist",
+    ) {
+        updatePlaylistPin(id, pinned)
+    }
+
     fun deletePlaylist(id: Long) = app.perform("Couldn't delete the playlist") {
         deps.library.deletePlaylist(id)
+        // Deletion succeeded even if removing the now-unused preference fails.
+        attempt { updatePlaylistPin(id, false) }
         app.message("Playlist deleted")
+    }
+
+    private suspend fun updatePlaylistPin(id: Long, pinned: Boolean) {
+        deps.settings.update { settings ->
+            val ids = settings.pinnedPlaylistIds
+            when {
+                pinned == (id in ids) -> settings
+                pinned -> settings.copy(pinnedPlaylistIds = listOf(id) + ids)
+                else -> settings.copy(pinnedPlaylistIds = ids - id)
+            }
+        }
     }
 
     fun isReady(track: Track) = track.downloadState == DownloadState.DONE

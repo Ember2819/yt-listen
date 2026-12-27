@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -510,7 +511,7 @@ private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
     val scope = rememberCoroutineScope()
     var creating by rememberSaveable { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
-    var menu by remember { mutableStateOf<Playlist?>(null) }
+    var menuId by remember { mutableStateOf<Long?>(null) }
     var renaming by remember { mutableStateOf<Playlist?>(null) }
     var deleting by remember { mutableStateOf<Playlist?>(null) }
 
@@ -543,7 +544,7 @@ private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
                     Modifier
                         .animateItem()
                         .fillMaxWidth()
-                        .tappable({ nav.openPlaylist(playlist.id) }, { menu = playlist }, scale = 0.98f)
+                        .tappable({ nav.openPlaylist(playlist.id) }, { menuId = playlist.id }, scale = 0.98f)
                         .padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -551,15 +552,21 @@ private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(playlist.name, style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val length = entry.durationSec
-                        Text(
-                            plural(entry.count, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
-                            style = Slate.type.small,
-                            color = Slate.colors.textSecondary,
-                            maxLines = 1,
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (entry.pinned) PlaylistPin()
+                            val length = entry.durationSec
+                            Text(
+                                plural(entry.count, "track") + if (length > 0) " · ${formatTotal(length)}" else "",
+                                style = Slate.type.small,
+                                color = Slate.colors.textSecondary,
+                                maxLines = 1,
+                            )
+                        }
                     }
-                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${playlist.name}", { menu = playlist }, tint = Slate.colors.textTertiary)
+                    CircleIconButton(Icons.Rounded.MoreVert, "More options for ${playlist.name}", { menuId = playlist.id }, tint = Slate.colors.textTertiary)
                 }
             }
         }
@@ -578,10 +585,14 @@ private fun PlaylistsTab(model: LibraryViewModel, bottom: Dp) {
             error = { if (it.isNotBlank() && YouTubeLinks.playlistId(it) == null) "Enter a YouTube playlist link." else null },
         )
     }
-    menu?.let { playlist ->
-        SlateSheet({ menu = null }) { close ->
+    menuId?.let { id -> playlists?.firstOrNull { it.playlist.id == id } }?.let { entry ->
+        val playlist = entry.playlist
+        SlateSheet({ menuId = null }) { close ->
             Column(Modifier.padding(bottom = 10.dp)) {
                 SectionHeader(playlist.name)
+                SheetAction(Icons.Rounded.PushPin, if (entry.pinned) "Unpin playlist" else "Pin playlist", {
+                    close { model.setPlaylistPinned(playlist.id, !entry.pinned) }
+                })
                 SheetAction(Icons.Rounded.Share, "Share playlist", {
                     close {
                         scope.launch { sharePlaylist(context, playlist.name, model.playlistTracks(playlist)) }

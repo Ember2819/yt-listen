@@ -166,6 +166,8 @@ data class Settings(
     val wallpaperStyle: WallpaperStyle = WallpaperStyle.PHOTO,
     /** Opt in to extra player and navigation textures at the existing dither intensity. */
     val ditherAccents: Boolean = false,
+    /** Local playlist IDs, most recently pinned first. */
+    val pinnedPlaylistIds: List<Long> = emptyList(),
 )
 enum class WallpaperStyle(val label: String) {
     NONE("None"), PHOTO("Photo"), ECLIPSE("Eclipse"), DUNES("Dunes"), TIDE("Tide"), PRISM("Prism")

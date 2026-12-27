@@ -54,6 +54,11 @@ internal fun readWallpaperBlur(amount: Float?, previous: String?): Float =
         else -> Settings().wallpaperBlur
     }
 
+internal fun readPinnedPlaylistIds(value: String?): List<Long> = value.orEmpty().splitToSequence(',')
+    .mapNotNull { it.trim().toLongOrNull()?.takeIf { id -> id > 0 } }
+    .distinct()
+    .toList()
+
 class DataStoreSettingsRepository(context: Context) : SettingsRepository {
     private val store = context.applicationContext.settingsStore
 
@@ -81,6 +86,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
         val updateRepo = stringPreferencesKey("update_repo")
         val autoCheckUpdates = booleanPreferencesKey("auto_check_updates")
         val includePrereleases = booleanPreferencesKey("include_prereleases")
+        val playlistPins = stringPreferencesKey("pinned_playlist_ids")
     }
 
     private fun read(p: Preferences): Settings {
@@ -105,6 +111,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             updateRepo = p.safe(K.updateRepo)?.takeIf { it.isNotBlank() },
             autoCheckUpdates = p.safe(K.autoCheckUpdates) ?: d.autoCheckUpdates,
             includePrereleases = p.safe(K.includePrereleases) ?: d.includePrereleases,
+            pinnedPlaylistIds = readPinnedPlaylistIds(p.asMap()[K.playlistPins] as? String),
         )
     }
 
@@ -134,6 +141,7 @@ class DataStoreSettingsRepository(context: Context) : SettingsRepository {
             p.putOrRemove(K.updateRepo, n.updateRepo?.trim())
             p[K.autoCheckUpdates] = n.autoCheckUpdates
             p[K.includePrereleases] = n.includePrereleases
+            p.putOrRemove(K.playlistPins, n.pinnedPlaylistIds.joinToString(","))
         }
     }
 
