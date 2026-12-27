@@ -1,6 +1,5 @@
 package dev.ytlisten.update
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -51,20 +50,13 @@ class GitHubUpdateManager(
     override val currentVersion: String = BuildConfig.VERSION_NAME
 
     private val work = UpdateWork(scope, _state)
-    private val installSession by lazy { loadInstallSession() }
+    private val installStore by lazy { InstallSessionStore(app) }
+    private val installSession by lazy {
+        ActiveInstallSession(installStore::sessionId, installStore::save, installStore::saveRequest)
+    }
 
-    // The KTX edit block discards commit()'s result. Don't start an install if persistence failed.
-    @SuppressLint("UseKtx")
-    private fun loadInstallSession(): ActiveInstallSession<Intent> {
-        val prefs = app.getSharedPreferences("update-installer", Context.MODE_PRIVATE)
-        return ActiveInstallSession(
-            read = { prefs.getInt("session", -1).takeUnless { it == -1 } },
-            save = { id ->
-                val edit = prefs.edit()
-                if (id == null) edit.remove("session") else edit.putInt("session", id)
-                edit.commit().also { if (!it) Log.w(TAG, "Couldn't save installer session $id") }
-            },
-        )
+    internal suspend fun restoreInstallConfirmation() = withContext(Dispatchers.IO) {
+        synchronized(work) { installSession.restore(installStore::readRequest) }
     }
 
     private val updatesDir get() = File(app.cacheDir, "updates")
@@ -309,9 +301,18 @@ class GitHubUpdateManager(
         }
     }
 
+    /** Don't post a stale offer after the user has already chosen Later. */
+    internal fun notifyIfAvailable() {
+        synchronized(work) {
+            val available = _state.value as? UpdateState.Available ?: return
+            UpdateNotifications.notifyAvailable(app, available.update)
+        }
+    }
+
     override fun dismiss() {
         val sessionId = synchronized(work) {
             work.dismiss()
+            UpdateNotifications.cancelAvailable(app)
             installSession.clear()
         }
         sessionId?.let { UpdateInstaller.abandon(app, it) }

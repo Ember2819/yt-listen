@@ -99,7 +99,11 @@ internal fun copyApk(input: InputStream, output: OutputStream, jobContext: Corou
 }
 
 /** Owned under the updater's work lock. Persist the session before asking Android to commit it. */
-internal class ActiveInstallSession<T : Any>(private val read: () -> Int?, private val save: (Int?) -> Boolean) {
+internal class ActiveInstallSession<T : Any>(
+    private val read: () -> Int?,
+    private val save: (Int?) -> Boolean,
+    private val saveRequest: (Int, T?) -> Unit = { _, _ -> },
+) {
     class Confirmation<T>(val sessionId: Int, val request: T)
 
     private val pending = MutableStateFlow<Confirmation<T>?>(null)
@@ -122,15 +126,27 @@ internal class ActiveInstallSession<T : Any>(private val read: () -> Int?, priva
         return read()?.also { save(null) }
     }
 
+    /** Restore once on process startup, without replacing a fresh callback or replaying a consumed one. */
+    fun restore(readRequest: (Int) -> T?) {
+        if (pending.value != null) return
+        val sessionId = read() ?: return
+        val request = readRequest(sessionId) ?: return
+        pending.value = Confirmation(sessionId, request)
+    }
+
     /** Android may send the request while Listen is in the background. Keep it until a visible activity resumes. */
     fun defer(sessionId: Int, request: T) {
-        if (sessionId == read()) pending.value = Confirmation(sessionId, request)
+        if (sessionId != read()) return
+        saveRequest(sessionId, request)
+        pending.value = Confirmation(sessionId, request)
     }
 
     fun take(confirmation: Confirmation<T>): T? {
         if (pending.value !== confirmation) return null
         pending.value = null
-        return confirmation.request.takeIf { confirmation.sessionId == read() }
+        if (confirmation.sessionId != read()) return null
+        saveRequest(confirmation.sessionId, null)
+        return confirmation.request
     }
 
     /** A confirmation keeps the session active until a terminal result arrives. */

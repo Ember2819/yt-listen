@@ -5,10 +5,12 @@
         <exclude domain="file" path="datastore/navidrome.preferences_pb" />
         <exclude domain="file" path="datastore/playback_state.preferences_pb" />
         <exclude domain="sharedpref" path="listen_widget.xml" />
+        <exclude domain="sharedpref" path="update-installer.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/navidrome.preferences_pb" />
         <exclude domain="file" path="datastore/playback_state.preferences_pb" />
         <exclude domain="sharedpref" path="listen_widget.xml" />
+        <exclude domain="sharedpref" path="update-installer.xml" />
     </device-transfer>
 </data-extraction-rules>

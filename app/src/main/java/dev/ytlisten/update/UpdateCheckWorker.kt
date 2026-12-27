@@ -21,7 +21,6 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.AppUpdate
-import dev.ytlisten.core.UpdateState
 import dev.ytlisten.data.Engine
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
@@ -33,8 +32,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
         val settings = engine.settings.settings.first()
         if (!settings.autoCheckUpdates || engine.updates.effectiveRepo() == null) return Result.success()
         engine.updates.check(userInitiated = false)
-        val available = engine.updates.state.value as? UpdateState.Available ?: return Result.success()
-        UpdateNotifications.notifyAvailable(applicationContext, available.update)
+        engine.updates.notifyIfAvailable()
         return Result.success()
     }
 

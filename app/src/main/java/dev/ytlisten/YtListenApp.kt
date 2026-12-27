@@ -48,6 +48,8 @@ class YtListenApp : Application() {
 
         // Daily update check while auto-check is on and a repo is configured (in Settings or the build default).
         engine.scope.launch {
+            runCatching { engine.updates.restoreInstallConfirmation() }
+                .onFailure { Log.w(TAG, "Couldn't restore the installer prompt", it) }
             runCatching { engine.updates.cleanUpOldDownloads() }
             engine.settings.settings
                 .map { it.autoCheckUpdates && (it.updateRepo?.let(engine.updates::parseRepo) ?: BuildConfig.DEFAULT_UPDATE_REPO.takeIf(String::isNotBlank)) != null }
