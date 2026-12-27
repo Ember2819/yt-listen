@@ -406,6 +406,9 @@ interface RecentSearchDao {
     @Query("DELETE FROM recent_searches WHERE `query` NOT IN (SELECT `query` FROM recent_searches ORDER BY at DESC LIMIT 50)")
     suspend fun trim()
 
+    @Query("DELETE FROM recent_searches WHERE `query` = :query")
+    suspend fun delete(query: String)
+
     @Query("DELETE FROM recent_searches")
     suspend fun clear()
 }

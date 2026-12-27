@@ -75,6 +75,41 @@ class SearchViewModelTest {
         Dispatchers.resetMain()
     }
 
+    @Test fun removingARecentOnlyDeletesTheExactStoredQuery() = runTest {
+        library.addRecentSearch("header")
+        library.addRecentSearch("Header")
+        library.addRecentSearch("header mix")
+        backgroundScope.launch { model.recents.collect {} }
+        runCurrent()
+        assertEquals(listOf("header mix", "Header", "header"), model.recents.value)
+
+        val requests = mutableListOf<String>()
+        lookup = { query, _, _ ->
+            requests += query
+            Page(emptyList(), null)
+        }
+        suggest = { query ->
+            requests += query
+            emptyList()
+        }
+
+        model.removeRecent(" header ")
+        runCurrent()
+        assertEquals(listOf("header mix", "Header", "header"), model.recents.value)
+
+        model.removeRecent("header")
+        model.removeRecent("header")
+        advanceTimeBy(221)
+        assertEquals(listOf("header mix", "Header"), model.recents.value)
+        assertEquals("", model.query)
+        assertNull(model.submitted)
+        assertTrue(requests.isEmpty())
+
+        model.clearRecents()
+        runCurrent()
+        assertEquals(emptyList<String>(), model.recents.value)
+    }
+
     @Test fun channelSaveWaitsForMembershipAndSavesOnlyUnsavedResults() = runTest {
         val savedChannel = ChannelItem("saved", "Saved channel", null)
         val newChannel = ChannelItem("new", "New channel", null)
@@ -109,7 +144,7 @@ class SearchViewModelTest {
         suggest = { text ->
             requests += text
             when (text) {
-                "beat" -> listOf("beat tape", "beat tape")
+                "beat" -> listOf("beat tape", "beat tape", "Beat tape")
                 "bea" -> suspendCoroutine { slow = it }
                 else -> listOf("$text mix")
             }
@@ -117,7 +152,7 @@ class SearchViewModelTest {
 
         model.onQueryChange("beat")
         advanceTimeBy(221)
-        assertEquals(listOf("beat tape"), model.suggestions)
+        assertEquals(listOf("beat tape", "Beat tape"), model.suggestions)
 
         model.onQueryChange("bea")
         assertTrue(model.suggestions.isEmpty())

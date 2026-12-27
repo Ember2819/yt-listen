@@ -309,6 +309,7 @@ class FakeLibraryRepository(
         editPlaylist(playlistId) { it.copy(trackIds = it.trackIds - trackId) }
 
     override suspend fun addRecentSearch(query: String) = recentState.update { (listOf(query) + (it - query)).take(12) }
+    override suspend fun removeRecentSearch(query: String) = recentState.update { it - query }
     override suspend fun clearRecentSearches() = recentState.update { emptyList() }
 
     private val listenState = MutableStateFlow(

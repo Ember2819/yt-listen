@@ -476,6 +476,8 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         db.recentSearches().trim()
     }
 
+    override suspend fun removeRecentSearch(query: String) = db.recentSearches().delete(query)
+
     override suspend fun clearRecentSearches() = db.recentSearches().clear()
 
     // ---- engine-internal helpers (used by playback / downloads) ----

@@ -276,20 +276,34 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
             item(key = "header") {
                 SectionHeader("Recent", Modifier.padding(top = 6.dp), actionLabel = "Clear", onAction = { model.clearRecents() })
             }
-            items(list, key = { it }) { text ->
+            items(list, key = { "recent:$it" }) { text ->
                 Row(
                     Modifier
                         .animateItem()
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .tappable({ onPick(text) }, scale = 0.98f)
-                        .padding(start = 20.dp, end = 6.dp),
+                        .padding(end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.History, null, Modifier.size(19.dp), tint = colors.textTertiary)
-                    Spacer(Modifier.width(16.dp))
-                    Text(text, Modifier.weight(1f), style = Slate.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .tappable({ onPick(text) }, scale = 0.98f)
+                            .padding(start = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.History, null, Modifier.size(19.dp), tint = colors.textTertiary)
+                        Spacer(Modifier.width(16.dp))
+                        Text(text, style = Slate.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     CircleIconButton(Icons.Rounded.NorthWest, "Edit this search", { model.onQueryChange("$text ") }, tint = colors.textTertiary, iconSize = 17.dp)
+                    CircleIconButton(
+                        Icons.Rounded.Close,
+                        "Remove “$text” from recent searches",
+                        { model.removeRecent(text) },
+                        tint = colors.textTertiary,
+                        iconSize = 17.dp,
+                    )
                 }
             }
         }

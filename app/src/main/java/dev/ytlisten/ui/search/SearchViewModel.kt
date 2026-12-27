@@ -138,6 +138,10 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
         if (submitted != null) load()
     }
 
+    fun removeRecent(query: String) = app.perform("Couldn't remove that search") {
+        deps.library.removeRecentSearch(query)
+    }
+
     fun clearRecents() = app.perform { deps.library.clearRecentSearches() }
 
     fun saveChannel(channel: ChannelItem) {

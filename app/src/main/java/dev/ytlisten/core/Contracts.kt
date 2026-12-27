@@ -91,6 +91,8 @@ interface LibraryRepository {
     suspend fun removeFromPlaylist(playlistId: Long, trackId: String)
 
     suspend fun addRecentSearch(query: String)
+    /** Removes the exact stored [query] returned by [recentSearches]. */
+    suspend fun removeRecentSearch(query: String)
     suspend fun clearRecentSearches()
 
     /** Portable metadata only. The caller owns both streams. */
