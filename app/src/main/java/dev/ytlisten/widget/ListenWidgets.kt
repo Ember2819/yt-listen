@@ -244,14 +244,19 @@ object ListenWidgets {
         synchronized(placementLock) {
             if (placements.value.activeSession != session) return
             cancelArtLoadExcept(initial.track?.artKey)
+            store.save(initial)
         }
-        store.save(initial)
         val loaded = initial.track?.let { artworkFor(context, it, session, fromBroadcast) }
         val state = shown() ?: return
-        if (state != initial) store.save(state)
+        // While artwork was loading, the last widget may have been removed or replaced. A late
+        // redraw must not persist a track the listener started after removing that widget.
+        val targets = synchronized(placementLock) {
+            val current = placements.value
+            if (current.activeSession != session) return
+            if (state != initial) store.save(state)
+            current
+        }
         val artwork = loaded?.takeIf { it.key == state.track?.artKey }
-        val targets = placements.value
-        if (targets.activeSession != session) return
         val pushed = Triple(targets, state, artwork?.key)
         if (!fromBroadcast && pushed == lastPushed) return
         if (push(context, targets.ids.toIntArray(), state, artwork)) lastPushed = pushed
