@@ -40,9 +40,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * A signed-in Navidrome (Subsonic) account. Requests are signed with `t = md5(password + salt)` and `s = salt`, so the
- * password itself is never kept. Servers that can't check tokens (LDAP or reverse-proxy sign-in) get the password
- * hex-encoded as `p=enc:…` instead, which Subsonic defines for them: then [salt] is empty and [token] is that value.
+ * A signed-in Navidrome (Subsonic) account normally stores `t = md5(password + salt)` and `s = salt`.
+ * For servers that reject tokens (error 41), [salt] is empty and [token] contains the reversible
+ * hex-encoded password sent as `p=enc:…`. Neither credential belongs in sync messages or backups.
  */
 data class NavidromeAccount(
     val url: String,

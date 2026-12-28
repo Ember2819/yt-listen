@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.player
 
+import dev.ytlisten.platform.InputHints
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -309,7 +310,7 @@ private fun ArtSlot(
                 }
                 .clip(shape)
                 .semantics {
-                    contentDescription = "Artwork for ${track.title}. Swipe to change track, double tap a side to seek."
+                    contentDescription = "Artwork for ${track.title}. ${InputHints.artwork}"
                     customActions = listOf(
                         CustomAccessibilityAction("Next track") { player.next(); true },
                         CustomAccessibilityAction("Previous track") { player.previous(); true },
@@ -384,10 +385,10 @@ private fun SeekHint(direction: Int, artSide: Dp, swipe: ArtSwipe, onDoubleTap: 
     // The full sentence doesn't fit beside the small artwork of a short landscape window.
     val roomy = artSide >= 240.dp * LocalDensity.current.fontScale
     val words = when {
-        roomy && direction < 0 -> "Double tap to go back 10 seconds"
-        roomy -> "Double tap to go forward 10 seconds"
-        direction < 0 -> "Double tap −10s"
-        else -> "Double tap +10s"
+        roomy && direction < 0 -> "${InputHints.doubleTap} to go back 10 seconds"
+        roomy -> "${InputHints.doubleTap} to go forward 10 seconds"
+        direction < 0 -> "${InputHints.doubleTap} −10s"
+        else -> "${InputHints.doubleTap} +10s"
     }
     Text(
         words,

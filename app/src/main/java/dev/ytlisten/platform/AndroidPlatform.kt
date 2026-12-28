@@ -4,6 +4,12 @@ import android.os.StatFs
 import android.os.SystemClock
 import androidx.compose.ui.platform.LocalContext
 
+internal object InputHints {
+    const val tap = "Tap"
+    const val doubleTap = "Double tap"
+    const val artwork = "Swipe to change track, double tap a side to seek."
+}
+
 typealias PlatformContext = android.content.Context
 typealias AppLog = android.util.Log
 

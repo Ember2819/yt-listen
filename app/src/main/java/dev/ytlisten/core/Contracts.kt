@@ -136,17 +136,16 @@ internal fun Track.offlineDownloadStatus(
 }
 
 /**
- * The listener's own Navidrome server (any Subsonic-compatible server works), for streaming their music instead of
- * keeping it on the phone. Songs come back as [VideoItem]s with [NavidromeId]s, which the player streams from the
- * server. Saving a mix sends a playlist name and the server’s own song IDs.
+ * The listener's Navidrome or Subsonic-compatible server. Songs come back as [VideoItem]s with [NavidromeId]s.
+ * Saving a mix sends a playlist name and the server’s own song IDs.
  */
 interface NavidromeRepository {
     /** The server signed in to, or null. */
     val server: Flow<NavidromeServer?>
 
     /**
-     * Checks the address and sign-in with the server and keeps them. The password itself is never stored, only the
-     * salted token Subsonic signs requests with. Throws with a message for the listener when it fails.
+     * Checks the address and stores a salted token, or the encoded password if the server rejects tokens.
+     * Throws with a message for the listener when sign-in fails.
      */
     suspend fun connect(url: String, user: String, password: String): NavidromeServer
     suspend fun disconnect()

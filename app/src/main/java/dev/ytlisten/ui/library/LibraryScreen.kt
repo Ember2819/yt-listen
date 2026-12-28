@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.library
 
+import dev.ytlisten.platform.InputHints
 import dev.ytlisten.platform.availableDiskBytes
 import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.appear
@@ -795,7 +796,7 @@ private fun DownloadsTab(model: LibraryViewModel, storage: Long, layout: TabLayo
                 EmptyState(
                     Illustration.Download,
                     "Nothing downloading",
-                    if (trackCount > done.size) "Tap the download arrow beside a track to keep it offline." else if (done.isEmpty()) "Downloads will appear here." else "Everything in your library is on this device.",
+                    if (trackCount > done.size) "${InputHints.tap} the download arrow beside a track to keep it offline." else if (done.isEmpty()) "Downloads will appear here." else "Everything in your library is on this device.",
                 )
             }
         }

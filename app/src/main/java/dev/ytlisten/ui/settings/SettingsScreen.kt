@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.settings
 
+import dev.ytlisten.platform.InputHints
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -357,7 +358,7 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                     when {
                         current.updateRepo != null -> repo ?: current.updateRepo
                         repo != null -> "$repo (default)"
-                        else -> "Not set. Tap to add one."
+                        else -> "Not set. ${InputHints.tap} to add one."
                     },
                     { editingRepo = true },
                 )

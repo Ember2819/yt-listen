@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.search
 
+import dev.ytlisten.platform.InputHints
 import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.appear
 import androidx.compose.animation.animateColorAsState
@@ -268,7 +269,7 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
                 EmptyState(
                     Illustration.Search,
                     "Find something to hear",
-                    "Search YouTube channels and videos, or paste a YouTube, Spotify, SoundCloud or Pandora link. Tap the plus to keep the audio on this device.",
+                    "Search YouTube channels and videos, or paste a YouTube, Spotify, SoundCloud or Pandora link. ${InputHints.tap} the plus to keep the audio on this device.",
                     Modifier.padding(top = 20.dp),
                 )
             }

@@ -2,6 +2,7 @@
 
 package dev.ytlisten.ui.home
 
+import dev.ytlisten.platform.InputHints
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -194,7 +195,7 @@ fun HomeScreen() {
                                 EmptyState(
                                     Illustration.Disc,
                                     if (offline) "No downloads yet" else "No favourites yet",
-                                    if (offline) "Download tracks to play them without a connection." else "Tap the heart on a saved track to keep it here.",
+                                    if (offline) "Download tracks to play them without a connection." else "${InputHints.tap} the heart on a saved track to keep it here.",
                                     actionLabel = "Open Library", onAction = { nav.openLibrary(if (offline) 3 else 0) },
                                 )
                             } else {
