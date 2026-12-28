@@ -53,7 +53,7 @@ install over a debug build.
 Room schemas live in `app/schemas/`. The app has no destructive fallback. Follow the steps in
 `app/src/main/java/dev/ytlisten/data/Migrations.kt` when changing the database.
 `./gradlew :app:testDebugUnitTest` checks for missing migration steps and guards the identity hashes
-of schemas 1 through 3. When releasing a new schema, add its hash to `MigrationsTest`.
+of schemas 1 through 4. When releasing a new schema, add its hash to `MigrationsTest`.
 
 ## Verifying a release build (R8)
 

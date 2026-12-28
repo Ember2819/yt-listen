@@ -56,7 +56,7 @@
 
 ### Linux
 
-Use the [desktop build guide](docs/DESKTOP.md) for a self-contained Linux package or a development run. The archive includes Java, FFmpeg and yt-dlp. Extract it and run `Listen/bin/Listen`. Your library is stored separately in `~/.local/share/listen` by default.
+Download the Linux x86-64 archive or Debian package from the [latest release](https://github.com/Ember2819/yt-listen/releases/latest). Both include Java, FFmpeg and yt-dlp. Extract the archive and run `Listen/bin/Listen`. Run `Listen/menu.sh` to add it to your app launcher. Your library is stored separately in `~/.local/share/listen` by default. See the [desktop guide](docs/DESKTOP.md) for shortcuts, requirements and build instructions.
 
 ### Android
 
