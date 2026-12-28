@@ -1,5 +1,20 @@
 # Releasing
 
+## Linux desktop
+
+The [Desktop workflow](../.github/workflows/desktop.yml) builds Linux on pull requests and can
+also run manually. To prepare a desktop release, run it at the same revision as the Android tag.
+Download the `listen-linux-x64` artifact, unpack it and run `sha256sum -c SHA256SUMS` from that
+directory. Check both packages with the [Linux verification steps](DESKTOP.md#verify-the-linux-build).
+
+Attach `listen-<version>-linux-x64.tar.gz` and `listen-<version>-linux-x64.deb` to the matching
+release if shipping the desktop build. Rename the desktop checksum file to
+`SHA256SUMS-linux-x64` to keep the Android checksums intact. The desktop updater uses the
+platform and architecture in the filenames to select a release and opens its page in the browser.
+The desktop workflow leaves publication to the maintainer.
+
+## Android
+
 Listen updates itself from the GitHub Releases of a **public** repo (unauthenticated API, no key).
 The updater chooses the APK for the device’s ABI and checks its size and GitHub’s SHA-256 digest
 when available. It asks Android to install the APK only if its package name and **signing key**

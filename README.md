@@ -11,6 +11,7 @@
 <p align="center">
   <a href="https://github.com/Ember2819/yt-listen/releases/latest"><img src="https://img.shields.io/github/v/release/Ember2819/yt-listen?style=flat-square&color=333d4b" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-333d4b?style=flat-square" alt="Android 8.0+">
+  <a href="docs/DESKTOP.md"><img src="https://img.shields.io/badge/Desktop-Linux-333d4b?style=flat-square" alt="Linux desktop"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-333d4b?style=flat-square" alt="MIT license"></a>
 </p>
 
@@ -18,6 +19,8 @@
 
 ## Features
 
+- Run the same library, player, search and settings on [Linux desktop](docs/DESKTOP.md). Control playback with your keyboard or the system media controls
+- Pair with **Settings → Device sync** to merge saved tracks, playlists, channels, play history and listening stats over your local network. Show a one-time QR code on one device and scan it with the other
 - Search YouTube videos and channels, and follow channels in your library. Edit a recent search, remove it individually or clear the list
 - Search saved playlists and channels in **Library**. Open a playlist’s menu to pin it to the top or add its tracks to the queue in saved order. Pinned playlists with tracks also come first in Home shortcuts
 - Use **Find in playlist** to match track titles and channels, and sort by title, channel or duration. Play and shuffle use the visible tracks. The saved order stays the same
@@ -51,10 +54,26 @@
 
 ## Install
 
+### Linux
+
+Use the [desktop build guide](docs/DESKTOP.md) for a self-contained Linux package or a development run. The archive includes Java, FFmpeg and yt-dlp. Extract it and run `Listen/bin/Listen`. Your library is stored separately in `~/.local/share/listen` by default.
+
+### Android
+
 Download the APK for your device from the [latest release](https://github.com/Ember2819/yt-listen/releases/latest). Most phones need `arm64-v8a`.
 
 The app checks for updates on its own after that. Go to **Settings → Updates** to check manually.
 If an update finishes downloading in the background, return to Listen to confirm the install. Choose **Later** to dismiss it.
+
+## Sync a phone and a computer
+
+Use builds that include **Device sync** on both devices. Connect them to the same local network. Ethernet and Wi-Fi can be used together if the devices can reach each other.
+
+1. Open **Settings → Device sync → Show QR code** on the computer. You can also press **Ctrl+D** to open Device sync.
+2. On the phone, open **Settings → Device sync → Scan QR code**. Allow camera access when asked. Either device can also read a QR image.
+3. Keep both views open until both show **Sync complete**. The exchange works in both directions. Repeat it whenever you want to sync again.
+
+**Keep the code private.** Anyone on the network with the code can exchange data with you. Removals can delete downloaded copies, and clearing stats applies to both libraries. Export a [library backup](#features) first if you want a separate copy of your saved tracks and playlists. Audio, settings, sign-ins and the current queue stay local. [See all sync rules and troubleshooting](docs/DESKTOP.md#device-sync).
 
 ## Build
 
