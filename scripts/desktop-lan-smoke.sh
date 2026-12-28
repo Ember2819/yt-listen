@@ -36,7 +36,9 @@ exit 1
 CAPTURE
 chmod 700 "$LISTEN_FFMPEG"
 export bus="$PWD/scripts/desktop-test-bus.conf" app
-timeout -k 3 150 unshare --user --map-root-user --net --pid --fork --mount-proc \
+export samples=0
+if [[ ${LISTEN_TEST_LARGE_LIBRARY:-0} == 1 ]]; then samples=5000; fi
+timeout -k 3 230 unshare --user --map-root-user --net --pid --fork --mount-proc \
     xvfb-run -a -s '-screen 0 1360x930x24 -nolisten tcp' \
     dbus-run-session --config-file="$bus" -- bash -s <<'PAIR'
 set -euo pipefail
@@ -86,17 +88,34 @@ xdotool windowmove "$two" 730 40 windowsize "$two" 446 770
 
 # Separate local data lets the assertions distinguish a merge from a one-way copy.
 seed() {
-    python3 - "$1" "$2" <<'PY'
+    python3 - "$1" "$2" "$samples" <<'PY'
 import sqlite3, sys, uuid
-label, i = sys.argv[1], int(sys.argv[2])
+label, i, samples = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 key = f"nd.lan_{i}"
-with sqlite3.connect(label + "/ytlisten.db") as db:
+with sqlite3.connect(f"file:{label}/ytlisten.db?mode=rw", uri=True) as db:
     db.execute("""INSERT INTO tracks (id,title,channelName,durationSec,addedAt,downloadState,
         progress,fileSizeBytes,playCount,lastPositionMs,favorite)
         VALUES(?,?,?,60,?,'STREAMING',0,0,?,0,1)""",(key, key, label, 1700000000000+i, i))
     db.execute("INSERT INTO listening VALUES (20010,?,?,?,1000,?)", (key, key, label, i))
     db.execute("INSERT INTO playlists (name,createdAt,syncId) VALUES (?,?,?)",(key,1700000000000+i,str(uuid.uuid4())))
     db.execute("INSERT INTO playlist_tracks VALUES (last_insert_rowid(),?,0)", (key,))
+    # On the return trip only the single new track above should be added.
+    if samples and i <= 2:
+        offset = (i - 1) * samples
+        numbers = range(offset + 1, offset + samples + 1)
+        db.executemany("""INSERT INTO tracks (id,title,channelName,durationSec,addedAt,downloadState,
+            progress,fileSizeBytes,playCount,lastPositionMs,favorite)
+            VALUES (?,?,?,?,?,'STREAMING',0,0,?,?,?)""", (
+            (f"sample{k:05d}", f"Sample {k:05d}", f"Collection {k%337:03d}", 180 + k%180,
+             1766000000000 + k, k%80, k*11, k%23 == 0) for k in numbers))
+        db.executemany("INSERT INTO listening VALUES (?,?,?,?,?,?)", (
+            (20010 + k%41, f"sample{k:05d}", f"Sample {k:05d}", f"Collection {k%337:03d}", k*47, k%80)
+            for k in numbers))
+        for start in range(offset, offset + samples, 100):
+            playlist = db.execute("INSERT INTO playlists (name,createdAt,syncId) VALUES (?,?,?)",
+                                  (f"List {start//100}", 1766000000000 + start, str(uuid.uuid4()))).lastrowid
+            db.executemany("INSERT INTO playlist_tracks VALUES (?,?,?)", (
+                (playlist, f"sample{start+pos+1:05d}", pos) for pos in range(100)))
 PY
 }
 seed first 1
@@ -125,30 +144,44 @@ pair() {
         sleep .1
     done
     [[ -e camera.started ]] || { echo "The scanner did not open the simulated camera" >&2; exit 1; }
-    python3 - "$3" <<'PY'
+    python3 - "$3" "$samples" <<'PY'
 import sqlite3, sys, time
-n = int(sys.argv[1])
-for _ in range(150):
+n, samples = int(sys.argv[1]), 2 * int(sys.argv[2])
+total = n + samples
+for _ in range(850 if samples else 150):
     counts = []
     for side in ('first','second'):
         with sqlite3.connect(f"file:{side}/ytlisten.db?mode=ro", uri=True) as db:
             counts.append(db.execute("SELECT count(*) FROM tracks").fetchone()[0])
-    if counts == [n,n]: break
+    if counts == [total, total]: break
     time.sleep(.1)
 else:
     from pathlib import Path
     if Path("camera.log").exists(): print(Path("camera.log").read_text()[-400:])
-    raise SystemExit(f"Expected {n} tracks on both devices, got {counts}")
+    raise SystemExit(f"Expected {total} tracks on both devices, got {counts}")
+numbers = range(1, samples + 1)
+plays = n*(n+1)//2 + sum(k%80 for k in numbers)
+expected = [(f"sample{k:05d}", f"List {(k-1)//100}", (k-1)%100, k%80, k*11, k%23 == 0,
+             20010 + k%41, k*47, k%80) for k in numbers]
 for side in ('first','second'):
     with sqlite3.connect(f"file:{side}/ytlisten.db?mode=ro", uri=True) as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ('ok',)
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert db.execute("SELECT count(*),sum(plays),sum(listenedMs) FROM listening").fetchone() == (n,n*(n+1)//2,n*1000)
+        assert db.execute("SELECT count(*),sum(plays),sum(listenedMs) FROM listening").fetchone() == (
+            total, plays, n*1000 + 47*sum(numbers))
+        assert db.execute("SELECT sum(playCount),sum(lastPositionMs),sum(favorite) FROM tracks").fetchone() == (
+            plays, 11*sum(numbers), n + samples//23)
+        assert db.execute("SELECT count(*) FROM playlists").fetchone() == (n + samples//100,)
+        assert db.execute("SELECT count(*) FROM playlist_tracks").fetchone() == (total,)
         assert db.execute("SELECT count(*) FROM playlist_tracks t JOIN playlists p ON p.id=t.playlistId WHERE p.name=t.trackId").fetchone() == (n,)
-        assert db.execute("SELECT count(*) FROM tracks WHERE favorite=1").fetchone() == (n,)
-print(f"Both profiles contain {n} matching tracks, favourites, playlists and listening entries.")
+        actual = db.execute("""SELECT t.id, p.name, r.position, t.playCount, t.lastPositionMs, t.favorite,
+                   h.day, h.listenedMs, h.plays FROM tracks t
+            JOIN playlist_tracks r ON t.id=r.trackId JOIN playlists p ON r.playlistId=p.id
+            JOIN listening h ON t.id=h.trackId WHERE t.id LIKE 'sample%' ORDER BY t.id""").fetchall()
+        assert actual == expected, f"Playlist order or track history changed on {side}"
+print(f"Both profiles contain {total} tracks with matching favourites, playlist order and history.")
 PY
-    sleep .5
+    if (( samples )); then sleep 1.8; else sleep .5; fi
     xdotool windowactivate --sync "$2" key Escape
     xdotool windowactivate --sync "$1" key Escape
     sleep .65
