@@ -14,7 +14,7 @@ import androidx.compose.ui.text.style.TextAlign
 import dev.ytlisten.ui.components.MinTouch
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.theme.Motion
-import androidx.activity.compose.BackHandler
+import dev.ytlisten.platform.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -66,7 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalContext
+import dev.ytlisten.platform.LocalPlatformContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -205,7 +205,7 @@ private fun TopThenFocus(list: LazyListState) {
 
 @Composable
 private fun ClipboardBanner(onOpen: (String) -> Unit) {
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val focused = LocalWindowInfo.current.isWindowFocused
     var link by remember { mutableStateOf<String?>(null) }
     var shown by remember { mutableStateOf("") }

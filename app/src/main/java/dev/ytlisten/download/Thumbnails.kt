@@ -1,12 +1,11 @@
 package dev.ytlisten.download
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Log
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.data.Storage
 import dev.ytlisten.extract.Http
+import dev.ytlisten.extract.useResponse
+import dev.ytlisten.platform.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -25,7 +24,7 @@ internal const val MAX_THUMBNAIL_BYTES = 16L * 1024 * 1024
 // Decoders can need scratch space based on source dimensions even when the bitmap is sampled.
 private const val MAX_SOURCE_EDGE = 8_192
 private const val MAX_SOURCE_PIXELS = 32L * 1024 * 1024
-private const val MAX_THUMBNAIL_EDGE = 1_600
+internal const val MAX_THUMBNAIL_EDGE = 1_600
 
 /**
  * Caches a video's thumbnail locally so the library and the media notification work offline.
@@ -67,6 +66,8 @@ object Thumbnails {
     ): File? = cacheLocks.withTrack(out.absolutePath) {
         session?.checkCurrent()
         if (out.hasThumbnail() && sq.hasThumbnail()) return@withTrack out
+        // Never fetch a stored signed server URL without the session that authorized it.
+        if (NavidromeId.isSong(videoId) && session == null) return@withTrack null
         val youtubeUrls = if (SoundCloudId.isTrack(videoId) || NavidromeId.isSong(videoId)) emptyList() else listOf(
             "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
             "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
@@ -85,7 +86,7 @@ object Thumbnails {
                 throw e
             } catch (e: Throwable) {
                 session?.checkCurrent()
-                Log.d(TAG, "Thumbnail for $videoId failed: ${e.javaClass.simpleName}")
+                AppLog.d(TAG, "Thumbnail for $videoId failed: ${e.javaClass.simpleName}")
             } finally {
                 source.delete()
             }
@@ -95,9 +96,9 @@ object Thumbnails {
 
     private suspend fun fetch(url: String, source: File): Boolean {
         val request = Request.Builder().url(url).header("User-Agent", Http.BROWSER_UA).build()
-        return Http.client.newCall(request).useDownloadResponse { response ->
-            if (!response.isSuccessful) return@useDownloadResponse false
-            val body = response.body ?: return@useDownloadResponse false
+        return Http.client.newCall(request).useResponse { response ->
+            if (!response.isSuccessful) return@useResponse false
+            val body = response.body ?: return@useResponse false
             source.outputStream().use { output ->
                 copyThumbnailBody(body.byteStream(), output, body.contentLength())
             }
@@ -110,41 +111,35 @@ object Thumbnails {
         val context = currentCoroutineContext()
         context.ensureActive()
         session?.checkCurrent()
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(source.path, bounds)
-        val sample = thumbnailSampleSize(bounds.outWidth, bounds.outHeight) ?: return false
-        context.ensureActive()
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        val src = BitmapFactory.decodeFile(source.path, options) ?: return false
+        val src = readThumbnail(source) ?: return false
         try {
-            source.delete()
             if (maxOf(src.width, src.height) > MAX_THUMBNAIL_EDGE) return false
             context.ensureActive()
             // Strip letterbox bars (sddefault/hqdefault are 4:3 with black bars around 16:9 content).
             var cropTop = 0
             var cropH = src.height
-            if (bounds.outWidth * 3 == bounds.outHeight * 4 &&
+            if (src.sourceIsFourByThree &&
                 isDarkBand(src, 0, src.height / 8) && isDarkBand(src, src.height * 7 / 8, src.height)
             ) {
                 cropH = (src.width * 9 / 16).coerceIn(1, src.height)
                 cropTop = (src.height - cropH) / 2
             }
-            writeCrop(src, 0, cropTop, src.width, cropH, stagedWide)
+            src.writeCrop(0, cropTop, src.width, cropH, stagedWide)
             context.ensureActive()
             val side = minOf(src.width, cropH)
-            writeCrop(src, (src.width - side) / 2, cropTop + (cropH - side) / 2, side, side, stagedSquare)
+            src.writeCrop((src.width - side) / 2, cropTop + (cropH - side) / 2, side, side, stagedSquare)
             context.ensureActive()
-            session?.checkCurrent()
-            publishThumbnailPair(stagedWide, out, stagedSquare, sq)
+            val publish = { publishThumbnailPair(stagedWide, out, stagedSquare, sq) }
+            if (session == null) publish() else session.commitIfCurrent { publish() }
             return true
         } finally {
-            src.recycle()
+            src.close()
             stagedWide.delete()
             stagedSquare.delete()
         }
     }
 
-    private fun isDarkBand(b: Bitmap, fromY: Int, toY: Int): Boolean {
+    private fun isDarkBand(b: ThumbnailImage, fromY: Int, toY: Int): Boolean {
         var sum = 0L
         var n = 0
         val stepX = (b.width / 24).coerceAtLeast(1)
@@ -153,7 +148,7 @@ object Thumbnails {
         while (y < toY) {
             var x = 0
             while (x < b.width) {
-                val c = b.getPixel(x, y)
+                val c = b.pixel(x, y)
                 sum += ((c shr 16) and 0xff) + ((c shr 8) and 0xff) + (c and 0xff)
                 n += 3
                 x += stepX
@@ -162,17 +157,15 @@ object Thumbnails {
         }
         return n > 0 && sum / n < 18
     }
+}
 
-    private fun writeCrop(src: Bitmap, x: Int, y: Int, width: Int, height: Int, file: File) {
-        val crop = Bitmap.createBitmap(src, x, y, width, height)
-        try {
-            file.outputStream().use { output ->
-                if (!crop.compress(Bitmap.CompressFormat.JPEG, 90, output)) throw IOException("Couldn't encode thumbnail")
-            }
-        } finally {
-            if (crop !== src) crop.recycle()
-        }
-    }
+internal interface ThumbnailImage : AutoCloseable {
+    val width: Int
+    val height: Int
+    val sourceIsFourByThree: Boolean
+
+    fun pixel(x: Int, y: Int): Int
+    fun writeCrop(x: Int, y: Int, width: Int, height: Int, file: File)
 }
 
 internal fun thumbnailSampleSize(width: Int, height: Int): Int? {

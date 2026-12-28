@@ -1,8 +1,5 @@
 package dev.ytlisten.ui.settings
 
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,14 +25,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import dev.ytlisten.core.AppUpdate
 import dev.ytlisten.core.UpdateState
 import dev.ytlisten.ui.common.formatBytes
@@ -45,7 +41,6 @@ import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.DitherProgressBar
 import dev.ytlisten.ui.theme.Radius
 import dev.ytlisten.ui.theme.Slate
-import dev.ytlisten.update.UpdateInstaller
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
@@ -61,7 +56,7 @@ internal fun UpdateStatusCard(
     onEditRepo: () -> Unit,
 ) {
     val colors = Slate.colors
-    val context = LocalContext.current
+    val links = LocalUriHandler.current
     val shape = RoundedCornerShape(Radius.m)
     // A well set into the settings card (the page colour showing through), not a card on a card.
     Column(
@@ -101,7 +96,7 @@ internal fun UpdateStatusCard(
                 ReleaseHeader(state.update)
                 Spacer(Modifier.height(14.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton("Download & install", { onInstall(state.update) }, compact = true)
+                    PillButton(UPDATE_ACTION, { onInstall(state.update) }, compact = true)
                     PillButton("Later", onDismiss, style = PillStyle.Ghost, compact = true)
                 }
                 ReleaseNotes(state.update)
@@ -152,47 +147,17 @@ internal fun UpdateStatusCard(
             }
         }
         val update = (state as? UpdateState.Available)?.update
-        if (update != null && update.htmlUrl.isNotBlank()) {
+        if (SHOW_RELEASE_LINK && update != null && update.htmlUrl.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(
                 "View release on GitHub",
                 Modifier
-                    .tappable({ runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, update.htmlUrl.toUri())) } }, role = Role.Button)
+                    .tappable({ runCatching { links.openUri(update.htmlUrl) } }, role = Role.Button)
                     .padding(vertical = 8.dp),
                 style = Slate.type.small,
                 color = colors.accent,
             )
         }
-    }
-}
-
-@Composable
-private fun InstallPermission(update: AppUpdate, onInstall: (AppUpdate) -> Unit, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    var unavailable by remember(update) { mutableStateOf(false) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (UpdateInstaller.canInstall(context)) onInstall(update)
-    }
-    Text(
-        if (unavailable) "Couldn't open Android settings. Search for “Install unknown apps” in Settings and allow Listen."
-        else "Downloaded and verified. To install it, allow Listen to install apps.",
-        style = Slate.type.small,
-        color = Slate.colors.textTertiary,
-    )
-    Spacer(Modifier.height(14.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton(
-            "Allow installs",
-            {
-                if (UpdateInstaller.canInstall(context)) {
-                    onInstall(update)
-                } else {
-                    unavailable = runCatching { permission.launch(UpdateInstaller.permissionSettingsIntent(context)) }.isFailure
-                }
-            },
-            compact = true,
-        )
-        PillButton("Later", onDismiss, style = PillStyle.Ghost, compact = true)
     }
 }
 

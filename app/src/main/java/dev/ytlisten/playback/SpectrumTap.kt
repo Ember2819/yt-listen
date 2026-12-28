@@ -7,14 +7,7 @@ import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import dev.ytlisten.core.AudioSpectrum
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.log10
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Listens to decoded PCM on its way to the audio sink (inside a [TeeAudioProcessor], on the
@@ -32,21 +25,8 @@ import kotlin.math.sqrt
  */
 @OptIn(UnstableApi::class)
 class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
-    private val n = 1024
-    private val half = n / 2
-    private val window = FloatArray(n) { (0.5 - 0.5 * cos(2 * PI * it / (n - 1))).toFloat() }
-    private val cosTable = FloatArray(half) { cos(2 * PI * it / n).toFloat() }
-    private val sinTable = FloatArray(half) { sin(2 * PI * it / n).toFloat() }
-    private val reversed = IntArray(n).also { table ->
-        val bits = Integer.numberOfTrailingZeros(n)
-        for (i in 0 until n) table[i] = Integer.reverse(i) ushr (32 - bits)
-    }
-    private val mono = FloatArray(n)
-    private val re = FloatArray(n)
-    private val im = FloatArray(n)
-    private val bands = FloatArray(AudioSpectrum.BANDS)
-    private val peaks = FloatArray(AudioSpectrum.BANDS) { -30f }
-    private var edges = IntArray(AudioSpectrum.BANDS + 1)
+    private val spectrum = PcmSpectrum()
+    private val mono = FloatArray(PcmSpectrum.WINDOW_SIZE)
 
     private var sampleRate = 0
     private var channels = 0
@@ -78,8 +58,7 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
         heardAt = 0L
         lead = 0L
         pending.clear()
-        peaks.fill(-30f)
-        edges = bandEdges(sampleRateHz)
+        spectrum.reset(sampleRateHz)
         AudioSpectrum.clear()
     }
 
@@ -130,7 +109,7 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
             }
             mono[filled++] = sum / channels
             position += frameBytes
-            if (filled == n) {
+            if (filled == mono.size) {
                 filled = 0
                 frame()
             }
@@ -141,7 +120,7 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
         (frames * 1_000_000_000L / sampleRate / speed.coerceIn(0.1f, 8f)).toLong()
 
     private fun frame() = synchronized(lock) {
-        val duration = durationNs(n)
+        val duration = durationNs(mono.size)
         val stamp: Long
         val offset: Long
         if (playing) {
@@ -155,27 +134,7 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
             offset = lead
             lead += duration
         }
-        for (i in 0 until n) {
-            val j = reversed[i]
-            re[j] = mono[i] * window[i]
-            im[j] = 0f
-        }
-        fft()
-
-        // Magnitudes relative to a full-scale sine (0 dB), Hann window gain included.
-        val scale = 4f / n
-        for (b in 0 until AudioSpectrum.BANDS) {
-            val from = edges[b]
-            val to = max(edges[b + 1], from + 1)
-            var power = 0f
-            for (k in from until to) power += re[k] * re[k] + im[k] * im[k]
-            val magnitude = sqrt(power / (to - from)) * scale
-            val db = 20f * log10(magnitude + 1e-7f) + b * 1.2f // tilt: music thins out upwards
-            // Each band keeps its own slowly falling ceiling, so quiet passages still move.
-            peaks[b] = max(db, peaks[b] - 0.04f).coerceAtLeast(-34f)
-            val floor = peaks[b] - 34f
-            bands[b] = if (db < -72f) 0f else ((db - floor) / 34f).coerceIn(0f, 1f).pow(1.6f)
-        }
+        val bands = spectrum.analyze(mono)
 
         if (playing) {
             AudioSpectrum.publish(bands, stamp)
@@ -188,45 +147,6 @@ class SpectrumTap : TeeAudioProcessor.AudioBufferSink {
     private companion object {
         /** About three seconds of frames: more than any sink buffers. */
         const val MAX_HELD = 140
-    }
-
-    private fun bandEdges(rate: Int): IntArray {
-        val top = min(14_000f, rate / 2f * 0.95f)
-        val bottom = 40f
-        // Separate low bins even where two logarithmic boundaries would round to the same bin.
-        var previous = 0
-        return IntArray(AudioSpectrum.BANDS + 1) { i ->
-            val hz = bottom * (top / bottom).pow(i / AudioSpectrum.BANDS.toFloat())
-            previous = (hz * n / rate).toInt().coerceIn(previous + 1, half - AudioSpectrum.BANDS + i)
-            previous
-        }
-    }
-
-    /** In-place iterative radix-2 FFT over [re]/[im], input already in bit-reversed order. */
-    private fun fft() {
-        var size = 2
-        while (size <= n) {
-            val halfSize = size / 2
-            val step = n / size
-            var start = 0
-            while (start < n) {
-                var k = 0
-                for (j in start until start + halfSize) {
-                    val wr = cosTable[k]
-                    val wi = -sinTable[k]
-                    val l = j + halfSize
-                    val tr = wr * re[l] - wi * im[l]
-                    val ti = wr * im[l] + wi * re[l]
-                    re[l] = re[j] - tr
-                    im[l] = im[j] - ti
-                    re[j] += tr
-                    im[j] += ti
-                    k += step
-                }
-                start += size
-            }
-            size *= 2
-        }
     }
 }
 

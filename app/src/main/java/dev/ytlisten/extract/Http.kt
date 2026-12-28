@@ -80,8 +80,7 @@ suspend fun OkHttpClient.getJson(url: String, headers: Map<String, String> = emp
     val req = Request.Builder().url(url).header("User-Agent", Http.BROWSER_UA).header("Accept", "application/json")
         .apply { headers.forEach { (k, v) -> header(k, v) } }
         .build()
-    val resp = newCall(req).await()
-    return resp.use {
+    return newCall(req).useResponse {
         if (!it.isSuccessful) throw HttpStatusException(it.code, url)
         val body = withContext(Dispatchers.IO) { it.body?.string() } ?: throw IOException("Empty response")
         try {

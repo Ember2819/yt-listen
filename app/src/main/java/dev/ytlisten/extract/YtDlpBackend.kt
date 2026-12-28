@@ -1,12 +1,10 @@
 package dev.ytlisten.extract
 
-import android.content.Context
-import android.util.Log
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
-import dev.ytlisten.core.Chapter
-import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.AudioQuality
+import dev.ytlisten.platform.AppLog
+import dev.ytlisten.platform.PlatformContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,8 +14,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -25,12 +21,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * Last-resort backend: bundled yt-dlp (Python) via youtubedl-android. Heavy (first init unpacks Python), so it's
  * initialised lazily off the main thread, and updated at most once a day in the background because yt-dlp goes stale.
  */
-class YtDlpBackend(private val context: Context) : StreamBackend {
+class YtDlpBackend(private val context: PlatformContext) : StreamBackend {
     override val name = "yt-dlp"
 
     private val initMutex = Mutex()
     @Volatile private var ready = false
-    private val prefs = context.getSharedPreferences("ytdlp", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("ytdlp", android.content.Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val seq = AtomicInteger()
 
@@ -66,64 +62,28 @@ class YtDlpBackend(private val context: Context) : StreamBackend {
                 gate.withLock {
                     while (running.get() > 0) kotlinx.coroutines.delay(250)
                     val status = YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
-                    Log.i(TAG, "yt-dlp update: $status (${YoutubeDL.getInstance().versionName(context)})")
+                    AppLog.i(TAG, "yt-dlp update: $status (${YoutubeDL.getInstance().versionName(context)})")
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "yt-dlp update failed", t)
+                AppLog.w(TAG, "yt-dlp update failed: ${t.javaClass.simpleName}")
                 prefs.edit().putLong(KEY_UPDATED_AT, System.currentTimeMillis() - 20 * 3600_000L).apply() // retry in ~4h
             }
         }
     }
 
-    private fun formatSelector(quality: AudioQuality) = when (quality) {
-        AudioQuality.BEST -> "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio"
-        AudioQuality.BALANCED -> "bestaudio[abr<=160][ext=m4a]/bestaudio[abr<=160]/bestaudio"
-        AudioQuality.DATA_SAVER -> "worstaudio[ext=webm]/worstaudio"
-    }
-
     override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
+        val url = ytDlpVideoUrl(videoId)
         ensureInit()
         val processId = "resolve-$videoId-${seq.incrementAndGet()}"
-        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
-            addOption("-f", formatSelector(quality))
+        val request = YoutubeDLRequest(url).apply {
+            addOption("-f", ytDlpFormat(quality))
             addOption("--dump-json")
             addOption("--no-playlist")
             addOption("--no-warnings")
             addOption("--socket-timeout", 15)
         }
         val out = runKillable(processId) { YoutubeDL.getInstance().execute(request, processId).out }
-        val o = Http.json.parseToJsonElement(out.lineSequence().first { it.trimStart().startsWith("{") }).obj()
-            ?: throw java.io.IOException("yt-dlp returned no data")
-        if (o.bool("is_live") == true) throw IllegalStateException("Live streams can't be saved")
-        val url = o.str("url") ?: throw java.io.IOException("yt-dlp returned no URL")
-        val ext = when (val e = o.str("ext")) { "m4a", "mp4" -> "m4a"; "webm" -> "webm"; null -> "m4a"; else -> e }
-        val headers = o.objAt("http_headers")?.let { h ->
-            h.entries.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }.toMap()
-        } ?: emptyMap()
-        return ResolvedStream(
-            url = url,
-            mimeType = if (ext == "webm") "audio/webm" else "audio/mp4",
-            ext = ext,
-            bitrate = ((o.long("abr") ?: o.long("tbr") ?: 0) * 1000).toInt(),
-            contentLength = o.long("filesize") ?: AudioPicker.clenFromUrl(url),
-            headers = headers.filterKeys { it.equals("User-Agent", true) || it.equals("Referer", true) || it.equals("Origin", true) }
-                .ifEmpty { mapOf("User-Agent" to Http.BROWSER_UA) },
-            source = name,
-            backend = name,
-            title = o.str("title"),
-            channelName = o.str("channel") ?: o.str("uploader"),
-            channelId = o.str("channel_id"),
-            durationSec = o.long("duration") ?: -1,
-            thumbnailUrl = o.str("thumbnail"),
-            chapters = Chapters.of(
-                o.arrAt("chapters").orEmpty().mapNotNull { it.obj() }.mapNotNull { c ->
-                    // Seconds, usually as a decimal ("90.0").
-                    c.str("start_time")?.toDoubleOrNull()?.let { Chapter((it * 1000).toLong(), c.str("title").orEmpty()) }
-                },
-                o.str("description"),
-                o.long("duration") ?: -1,
-            ),
-        )
+        return parseYtDlpStream(out, name)
     }
 
     /**
@@ -131,13 +91,14 @@ class YtDlpBackend(private val context: Context) : StreamBackend {
      * Used when every HTTP strategy failed.
      */
     suspend fun download(videoId: String, quality: AudioQuality, dir: File, onProgress: (Float) -> Unit): File {
+        val url = ytDlpVideoUrl(videoId)
         ensureInit()
         dir.mkdirs()
         val processId = "download-$videoId"
         val tmpPrefix = "$videoId.ytdlp"
         dir.listFiles { f -> f.name.startsWith(tmpPrefix) }?.forEach { it.delete() }
-        val request = YoutubeDLRequest("https://www.youtube.com/watch?v=$videoId").apply {
-            addOption("-f", formatSelector(quality))
+        val request = YoutubeDLRequest(url).apply {
+            addOption("-f", ytDlpFormat(quality))
             addOption("-o", File(dir, "$tmpPrefix.%(ext)s").absolutePath)
             addOption("--no-playlist")
             addOption("--no-mtime")

@@ -1,10 +1,5 @@
 package dev.ytlisten.ui.theme
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.util.AtomicFile
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -17,84 +12,52 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import coil3.SingletonImageLoader
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.request.allowHardware
-import coil3.size.Precision
-import coil3.size.Scale
-import coil3.toBitmap
 import dev.ytlisten.core.WallpaperStyle
+import dev.ytlisten.platform.PlatformContext
 import kotlin.math.roundToInt
-import java.io.File
-import java.io.FileNotFoundException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/** The longest side of a stored photo, and the width a preset is drawn at. */
+internal const val WALLPAPER_SIZE = 480
 
 val LocalWallpaper = compositionLocalOf<ImageBitmap?> { null }
 val LocalVisualizerEnabled = compositionLocalOf { true }
 
 /**
  * Owned by the app view model. Keep only an orientation-correct, bounded copy in private storage.
- * The picker grant is needed only during import. Atomic replacement preserves the previous photo
- * if a provider goes away or the device runs out of space.
+ * The picked file is needed only during import. Atomic replacement preserves the previous photo
+ * if its provider goes away or the device runs out of space.
  */
 class Wallpaper {
     var previewBlur by mutableStateOf<Float?>(null)
     private val lock = Mutex()
     private var loaded = false
-    var source by mutableStateOf<Bitmap?>(null)
+    var source by mutableStateOf<WallpaperBitmap?>(null)
         private set
     var busy by mutableStateOf(false)
         private set
 
-    private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "wallpaper.png"))
-
-    suspend fun load(context: Context) = lock.withLock {
+    suspend fun load(context: PlatformContext) = lock.withLock {
         if (loaded) return@withLock
-        source = withContext(Dispatchers.IO) {
-            try {
-                file(context).openRead().use { BitmapFactory.decodeStream(it) }
-            } catch (_: FileNotFoundException) {
-                null
-            }
-        }
+        source = withContext(Dispatchers.IO) { readWallpaper(context) }
         loaded = true
     }
 
-    suspend fun replace(context: Context, uri: Uri?) = lock.withLock {
+    /** Imports [file], or removes the photo when it is null. */
+    suspend fun replace(context: PlatformContext, file: WallpaperFile?) = lock.withLock {
         busy = true
         try {
             source = withContext(Dispatchers.IO) {
-                val file = file(context)
-                if (uri == null) {
-                    file.delete()
-                    check(!file.baseFile.exists())
-                    return@withContext null
+                if (file == null) {
+                    deleteWallpaper(context)
+                    null
+                } else {
+                    importWallpaper(context, file)
                 }
-                val request = ImageRequest.Builder(context).data(uri)
-                    .size(480, 480).scale(Scale.FIT).precision(Precision.EXACT)
-                    .allowHardware(false)
-                    .memoryCachePolicy(CachePolicy.DISABLED)
-                    .diskCachePolicy(CachePolicy.DISABLED)
-                    .build()
-                val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
-                    ?: error("Cannot decode wallpaper")
-                val bitmap = result.image.toBitmap()
-                val output = file.startWrite()
-                try {
-                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
-                    file.finishWrite(output)
-                } catch (e: Exception) {
-                    file.failWrite(output)
-                    throw e
-                }
-                bitmap
             }
             loaded = true
         } finally {
@@ -113,14 +76,15 @@ fun rememberWallpaper(wallpaper: Wallpaper, style: WallpaperStyle, blur: Float):
     val source = when (style) {
         WallpaperStyle.NONE -> null
         WallpaperStyle.PHOTO -> wallpaper.source
-        else -> rememberPreset(style, 480)
+        else -> rememberPreset(style, WALLPAPER_SIZE)
     }
     if (source == null) return null
     val radius = blurRadius(minOf(source.width, source.height), wallpaper.previewBlur ?: blur)
     // Process each distinct radius at most once per drag step. Cancel queued work while scrubbing.
     val image by produceState<ImageBitmap?>(null, source, radius) {
         value = withContext(wallpaperWorker) {
-            (if (radius == 0) source else blurred(source, radius)).asImageBitmap()
+            val sharp = previewBitmap(source)
+            if (radius == 0) sharp else blurred(sharp, radius)
         }
     }
     return image
@@ -135,18 +99,18 @@ fun WallpaperBackground(image: ImageBitmap, modifier: Modifier = Modifier) {
     }
 }
 
-/** Three separable box passes approximate a Gaussian on API 26+ without a full-screen blur layer. */
-internal fun blurred(bitmap: Bitmap, radius: Int): Bitmap {
-    val w = bitmap.width
-    val h = bitmap.height
+/** Three separable box passes approximate a Gaussian on every platform without a full-screen blur layer. */
+internal fun blurred(image: ImageBitmap, radius: Int): ImageBitmap {
+    val w = image.width
+    val h = image.height
     val pixels = IntArray(w * h)
-    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+    image.readPixels(pixels)
     val scratch = IntArray(pixels.size)
     repeat(3) {
         blurRows(pixels, scratch, w, h, radius)
         blurRows(scratch, pixels, h, w, radius)
     }
-    return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    return imageBitmapOf(pixels, w, h)
 }
 
 /** Sliding window with clamped edges. Transpose on output so the second pass blurs columns. */

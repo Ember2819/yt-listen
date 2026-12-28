@@ -3,6 +3,7 @@ package dev.ytlisten.download
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.HttpStatusException
 import dev.ytlisten.extract.ResolvedStream
+import dev.ytlisten.extract.useResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -20,7 +21,21 @@ import kotlin.coroutines.coroutineContext
 class StreamRejectedException(val code: Int, message: String) : IOException(message)
 
 @Serializable
-private data class PartMeta(val ext: String, val contentLength: Long, val source: String, val legacyOrigin: String? = null)
+private data class PartMeta(
+    val ext: String,
+    val contentLength: Long,
+    val source: String,
+    val legacyOrigin: String? = null,
+    val etag: String? = null,
+)
+
+/** Only a strong entity tag can bind a later Range request to the same bytes. */
+private fun String?.strongTag(): String? = this?.takeIf { tag ->
+    tag.length in 2..512 && tag.first() == '"' && tag.last() == '"' &&
+        tag.substring(1, tag.lastIndex).all { it == '!' || it in '#'..'~' }
+}
+
+private class RepresentationChanged : IOException()
 
 /**
  * Downloads [ResolvedStream]s in ranged chunks (YouTube throttles large unranged requests), resuming from a
@@ -47,28 +62,43 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
             val previous = runCatching { Http.json.decodeFromString(PartMeta.serializer(), meta.readText()) }.getOrNull()
             val sameStream = previous != null && previous.source == stream.source && previous.ext == stream.ext &&
                 stream.contentLength > 0 && previous.contentLength == stream.contentLength && previous.legacyOrigin == legacyOrigin
-            if (!sameStream) {
+            val current = PartMeta(stream.ext, stream.contentLength, stream.source, legacyOrigin)
+            // A length match alone can splice two versions of a song together. A complete part
+            // left by a previous process also needs fresh confirmation before it can be published.
+            var tag = previous?.etag.strongTag().takeIf { sameStream && part.length() in 1 until stream.contentLength }
+            fun saveTag(value: String?) {
+                tag = value
+                meta.writeText(Http.json.encodeToString(PartMeta.serializer(), current.copy(etag = value)))
+            }
+            if (tag == null) {
                 if (part.exists() && !part.delete()) throw IOException("Couldn't discard the previous partial download")
-                val current = PartMeta(stream.ext, stream.contentLength, stream.source, legacyOrigin)
-                meta.writeText(Http.json.encodeToString(PartMeta.serializer(), current))
+                saveTag(null)
             }
 
             var total = stream.contentLength
             RandomAccessFile(part, "rw").use { raf ->
                 var offset = raf.length()
-                if (total in 1..offset) {
-                    if (offset > total) { raf.setLength(0); offset = 0 } else return@withContext offset
-                }
+                var restarted = false
                 raf.seek(offset)
                 val googlevideo = runCatching { java.net.URI(stream.url).host }.getOrNull()?.endsWith("googlevideo.com") == true
                 while (total <= 0 || offset < total) {
                     coroutineContext.ensureActive()
                     val end = if (total > 0) minOf(offset + chunkSize, total) - 1 else offset + chunkSize - 1
-                    val (written, learnedTotal, eof) = retrying {
-                        fetchRange(stream, googlevideo && total > 0, offset, end, total, raf, serverSession) { p, serverTotal ->
-                            val size = if (total > 0) total else serverTotal
-                            if (size > 0) onProgress(((offset + p).toFloat() / size).coerceIn(0f, 1f))
+                    val (written, learnedTotal, eof) = try {
+                        retrying {
+                            fetchRange(stream, googlevideo && total > 0, offset, end, total, raf, serverSession, tag, ::saveTag) { p, serverTotal ->
+                                val size = if (total > 0) total else serverTotal
+                                if (size > 0) onProgress(((offset + p).toFloat() / size).coerceIn(0f, 1f))
+                            }
                         }
+                    } catch (_: RepresentationChanged) {
+                        if (restarted) throw StreamRejectedException(206, "The audio changed during download")
+                        restarted = true
+                        offset = 0
+                        total = stream.contentLength
+                        raf.setLength(0)
+                        saveTag(null)
+                        continue
                     }
                     if (learnedTotal > 0 && total <= 0) total = learnedTotal
                     offset += written
@@ -109,13 +139,18 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
         total: Long,
         raf: RandomAccessFile,
         serverSession: ServerDownloadSession?,
+        tag: String?,
+        saveTag: (String?) -> Unit,
         onChunkProgress: suspend (written: Long, totalFromServer: Long) -> Unit,
     ): ChunkResult {
         val url = if (useRangeParam) stream.url + (if ('?' in stream.url) "&" else "?") + "range=$start-$end" else stream.url
         val builder = Request.Builder().url(url)
         stream.headers.forEach { (k, v) -> builder.header(k, v) }
         if (stream.headers.keys.none { it.equals("User-Agent", true) }) builder.header("User-Agent", Http.BROWSER_UA)
-        if (!useRangeParam) builder.header("Range", "bytes=$start-$end")
+        if (!useRangeParam) {
+            builder.header("Range", "bytes=$start-$end")
+            if (start > 0 && tag != null) builder.header("If-Range", tag)
+        }
         val call = Http.downloadClient.newCall(builder.build())
         val readResponse: suspend (Response) -> ChunkResult = read@{ r ->
             when (r.code) {
@@ -133,6 +168,15 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
             // A 202 status message would advance an unknown-length transfer without ever reaching EOF.
             if (r.code != 200 && r.code != 206) throw HttpStatusException(r.code, stream.url)
             val body = r.body ?: throw IOException("Empty response body")
+            if (!useRangeParam) {
+                val receivedTag = r.headers("ETag").singleOrNull().strongTag()
+                if (start > 0 && tag != null && receivedTag != tag) throw RepresentationChanged()
+                if (start == 0L && tag != receivedTag) {
+                    raf.setLength(0)
+                    saveTag(receivedTag)
+                }
+            }
+            if (start == 0L || r.code == 200 && !useRangeParam) rejectErrorDocument(r)
             // A whole-file response must match the saved prefix before we append or accept EOF.
             val whole = !useRangeParam && r.code == 200
             val prefixLength = if (whole) start else 0L
@@ -199,10 +243,30 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
             ChunkResult(written, totalFromServer, whole)
         }
         return if (serverSession != null) {
-            serverSession.whileCurrent(onChange = call::cancel) { call.useDownloadResponse(readResponse) }
+            serverSession.whileCurrent(onChange = call::cancel) { call.useResponse(readResponse) }
         } else {
-            call.useDownloadResponse(readResponse)
+            call.useResponse(readResponse)
         }
+    }
+
+    /** Subsonic can answer a stream request with an HTTP 200 error document. */
+    private fun rejectErrorDocument(response: Response) {
+        val body = response.body ?: return
+        val subtype = body.contentType()?.subtype.orEmpty()
+        if (subtype in setOf("json", "xml", "html") || subtype.endsWith("+json") || subtype.endsWith("+xml")) {
+            throw StreamRejectedException(response.code, "The server didn't return audio")
+        }
+        // Some servers label even an error as binary. Avoid waiting for a preview on normal
+        // audio responses, particularly a live transcode that is still producing its first bytes.
+        val source = body.source()
+        if (!source.request(1)) return
+        val first = source.buffer[0].toInt() and 0xff
+        if (first.toChar() !in "{< \r\n\t" && first != 0xef) return
+        val text = response.peekBody(256).string().trimStart { it.isWhitespace() || it == '\uFEFF' }
+        if (text.startsWith("<?xml", true) || text.startsWith("<subsonic-response", true) ||
+            text.startsWith("<!DOCTYPE html", true) || text.startsWith("<html", true) ||
+            text.startsWith("{") && ("\"subsonic-response\"" in text || "\"error\"" in text)
+        ) throw StreamRejectedException(response.code, "The server didn't return audio")
     }
 
     private companion object {
@@ -217,6 +281,8 @@ internal class ChunkedDownloader(private val chunkSize: Long = 4L * 1024 * 1024)
             try {
                 return block()
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: RepresentationChanged) {
                 throw e
             } catch (e: StreamRejectedException) {
                 throw e // retrying the same URL won't help

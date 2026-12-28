@@ -973,13 +973,6 @@ class PlaybackService : MediaLibraryService() {
     }
 }
 
-private const val LONG_TRACK_MS = 10 * 60_000L
-
-private fun resumePositionFor(e: TrackEntity): Long {
-    val durMs = e.durationSec * 1000
-    return if (durMs > LONG_TRACK_MS && e.lastPositionMs in BOOKMARK_SEEK_WINDOW_MS until (durMs - 15_000)) e.lastPositionMs else 0
-}
-
 private fun RepeatMode.toPlayer() = when (this) {
     RepeatMode.OFF -> Player.REPEAT_MODE_OFF
     RepeatMode.ALL -> Player.REPEAT_MODE_ALL

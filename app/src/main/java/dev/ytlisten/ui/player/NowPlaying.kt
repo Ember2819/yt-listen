@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import dev.ytlisten.ui.common.LocalVolumeButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -253,6 +254,7 @@ private fun TopBar(
                 )
             }
         }
+        LocalVolumeButton.current?.invoke()
         CircleIconButton(Icons.Rounded.MoreVert, "Track options", { onOverlay(PlayerOverlay.Menu) }, style = CircleStyle.Ghost)
     }
 }

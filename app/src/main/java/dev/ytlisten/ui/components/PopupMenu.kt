@@ -1,6 +1,6 @@
 package dev.ytlisten.ui.components
 
-import androidx.activity.compose.BackHandler
+import dev.ytlisten.platform.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween

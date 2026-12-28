@@ -1,7 +1,7 @@
 package dev.ytlisten.ui.components
 
 import androidx.compose.foundation.focusGroup
-import androidx.activity.compose.PredictiveBackHandler
+import dev.ytlisten.platform.PredictiveBackHandler
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.snap
@@ -103,6 +103,7 @@ private class SheetPosition(private val scope: CoroutineScope) {
 
 /** What the touch now on a sheet has done so far. */
 private class ScrollGesture {
+    var pressing = false
     var scrolledContent = false
 }
 
@@ -179,14 +180,14 @@ private fun SheetLayer(
     val nested = remember(position) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || available.y >= 0f || position.hidden <= 0f) return Offset.Zero
+                if (!gesture.pressing || source != NestedScrollSource.UserInput || available.y >= 0f || position.hidden <= 0f) return Offset.Zero
                 val used = max(available.y, -position.hidden * position.height)
                 position.dragBy(used)
                 return Offset(0f, used)
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (!gesture.pressing || source != NestedScrollSource.UserInput) return Offset.Zero
                 if (consumed.y != 0f) gesture.scrolledContent = true
                 if (gesture.scrolledContent || available.y <= 0f) return Offset.Zero
                 position.dragBy(available.y)
@@ -235,6 +236,16 @@ private fun SheetLayer(
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             gesture.scrolledContent = false
+                            // A mouse wheel doesn't release with a fling. It must only scroll the
+                            // content, never interrupt the sheet animation or start a drag.
+                            gesture.pressing = true
+                            try {
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Final)
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                gesture.pressing = false
+                            }
                         }
                     }
                     .nestedScroll(nested)

@@ -1,6 +1,6 @@
 package dev.ytlisten.ui.player
 
-import android.os.SystemClock
+import dev.ytlisten.platform.elapsedRealtime
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -67,11 +67,11 @@ fun rememberPlaybackClock(player: PlayerController): PlaybackClock {
                 clock.durationMs = tick.duration
                 clock.bufferedMs = tick.buffered
                 if (!tick.running) return@collectLatest
-                val anchor = SystemClock.elapsedRealtime()
+                val anchor = elapsedRealtime()
                 while (true) {
                     delay(250)
                     // Never run far ahead of the engine if its updates stall.
-                    val advanced = ((SystemClock.elapsedRealtime() - anchor) * tick.speed).toLong().coerceAtMost(4000)
+                    val advanced = ((elapsedRealtime() - anchor) * tick.speed).toLong().coerceAtMost(4000)
                     val next = tick.position + advanced
                     clock.positionMs = if (tick.duration > 0) next.coerceAtMost(tick.duration) else next
                 }

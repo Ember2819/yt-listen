@@ -23,7 +23,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +68,9 @@ import dev.ytlisten.ui.components.Equalizer
 import dev.ytlisten.ui.components.NameDialog
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
+import dev.ytlisten.ui.components.SheetAction
 import dev.ytlisten.ui.components.SlateSheet
+import dev.ytlisten.ui.components.queueKeys
 import dev.ytlisten.ui.components.SwipeToRemove
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.dither.ditherScrollEdges
@@ -103,6 +110,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
     var confirmingClear by remember(entryKeys, state.currentIndex, state.queueRevision) {
         mutableStateOf<PlayerState?>(null)
     }
+    var actionTarget by remember(entryKeys, state.queueRevision) { mutableStateOf<String?>(null) }
     var savingAsPlaylist by remember { mutableStateOf<QueuePlaylistDraft?>(null) }
 
     val listState = rememberLazyListState((state.currentIndex - 1).coerceAtLeast(0))
@@ -175,7 +183,18 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                             else -> colors.surface
                                         },
                                     )
-                                    .tappable({ player.skipToQueueIndex(index) }, scale = 0.99f, onClickLabel = "Play")
+                                    .queueKeys(
+                                        move = { delta ->
+                                            if (!isDragging && index + delta in entries.indices) {
+                                                player.moveInQueue(index, index + delta, state)
+                                            }
+                                        },
+                                        remove = { if (!isCurrent && !isDragging) player.removeFromQueue(index, state) },
+                                    )
+                                    .tappable(
+                                        { player.skipToQueueIndex(index) }, scale = 0.99f, onClickLabel = "Play",
+                                        onSecondaryClick = { if (!isDragging) actionTarget = entry.key },
+                                    )
                                     .semantics {
                                         if (isCurrent) selected = true
                                         customActions = buildList {
@@ -263,6 +282,33 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                 }
             }
             Box(Modifier.navigationBarsPadding())
+        }
+    }
+    actionTarget?.let { key ->
+        val index = entryKeys.indexOf(key)
+        if (index >= 0) {
+            SlateSheet({ actionTarget = null }) { close ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    Text(published[index].track.title, Modifier.padding(12.dp), style = Slate.type.headline,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val pause = index == state.currentIndex && (state.isPlaying || state.isBuffering)
+                    SheetAction(if (pause) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (pause) "Pause" else "Play", {
+                        close {
+                            actionTarget = null
+                            if (index == state.currentIndex) player.playPause() else player.skipToQueueIndex(index)
+                        }
+                    })
+                    if (index > 0) SheetAction(Icons.Rounded.ArrowUpward, "Move up", {
+                        close { actionTarget = null; player.moveInQueue(index, index - 1, state) }
+                    })
+                    if (index < published.lastIndex) SheetAction(Icons.Rounded.ArrowDownward, "Move down", {
+                        close { actionTarget = null; player.moveInQueue(index, index + 1, state) }
+                    })
+                    if (index != state.currentIndex) SheetAction(Icons.Rounded.RemoveCircleOutline, "Remove from queue", {
+                        close { actionTarget = null; player.removeFromQueue(index, state) }
+                    }, danger = true)
+                }
+            }
         }
     }
     confirmingClear?.let { expected ->

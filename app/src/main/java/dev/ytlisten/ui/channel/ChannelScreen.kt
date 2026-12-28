@@ -9,7 +9,7 @@ import androidx.compose.ui.state.ToggleableState
 import dev.ytlisten.ui.components.Dock
 import dev.ytlisten.ui.components.DockedBar
 import dev.ytlisten.ui.components.CircleStyle
-import androidx.activity.compose.BackHandler
+import dev.ytlisten.platform.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -66,7 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalContext
+import dev.ytlisten.platform.LocalPlatformContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -120,7 +120,7 @@ fun ChannelScreen(channelId: String) {
     val savedChannels by model.savedChannels.collectAsStateWithLifecycle()
     val app = LocalApp.current
     val nav = LocalNav.current
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val haptics = rememberHaptics()
     val colors = Slate.colors
     val state = rememberLazyListState()

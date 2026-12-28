@@ -1,6 +1,6 @@
 package dev.ytlisten.data
 
-import android.util.Log
+import dev.ytlisten.platform.AppLog
 import dev.ytlisten.core.Chapter
 import dev.ytlisten.core.ChaptersRepository
 import dev.ytlisten.core.NavidromeId
@@ -56,7 +56,7 @@ class ChapterStore(
                 val target = file(id)
                 target.parentFile?.mkdirs()
                 target.writeText(Http.json.encodeToString(FORMAT, chapters.map { Stored(it.startMs, it.title) }))
-            }.onFailure { Log.w(TAG, "Couldn't keep chapters: ${it.message}") }
+            }.onFailure { AppLog.w(TAG, "Couldn't keep chapters: ${it.message}") }
         }
         // Last, as whoever was waiting for them may stop listening (and cancel this) once they're there.
         cache(id, chapters)
@@ -76,7 +76,7 @@ class ChapterStore(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.i(TAG, "No chapters for now: ${e.message}")
+            AppLog.i(TAG, "No chapters for now: ${e.message}")
         }
     }
 

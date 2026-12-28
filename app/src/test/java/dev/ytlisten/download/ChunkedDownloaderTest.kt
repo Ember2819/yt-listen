@@ -1,5 +1,7 @@
 package dev.ytlisten.download
 
+import dev.ytlisten.extract.Http
+import dev.ytlisten.extract.getJson
 import dev.ytlisten.extract.ResolvedStream
 import dev.ytlisten.extract.ServerSessions
 import kotlinx.coroutines.CancellationException
@@ -284,10 +286,75 @@ class ChunkedDownloaderTest {
     @Test fun aMatchingPartialFileResumesAtItsExactLength() {
         val partial = data.copyOf(12_345)
         part.writeBytes(partial)
-        File(dir, "a.meta").writeText("""{"source":"test","ext":"mp3","contentLength":${data.size}}""")
-        serve { r -> "206 Partial Content\r\nContent-Range: bytes ${r.first}-${r.last}/${data.size}" to slice(r) }
+        meta.writeText("""{"source":"test","ext":"mp3","contentLength":${data.size},"etag":"\"version-a\""}""")
+        serve { r -> "206 Partial Content\r\nETag: \"version-a\"\r\nContent-Range: bytes ${r.first}-${r.last}/${data.size}" to slice(r) }
         assertArrayEquals(data, download(data.size.toLong()))
         assertEquals("12345-37344", ranges.first())
+    }
+
+    @Test fun sameSizeReplacementCannotKeepBytesFromThePreviousVersion() {
+        part.writeBytes(ByteArray(12_345))
+        meta.writeText("""{"source":"test","ext":"mp3","contentLength":${data.size},"etag":"\"old\""}""")
+        val requests = CopyOnWriteArrayList<List<String>>()
+        server.serve { headers ->
+            requests += headers
+            val (start, end) = headers.first { it.startsWith("Range:", true) }
+                .substringAfter("bytes=").split('-').map { it.toLong() }
+            "206 Partial Content\r\nETag: \"new\"\r\nContent-Range: bytes $start-$end/${data.size}" to slice(start..end)
+        }
+        assertArrayEquals(data, download(data.size.toLong()))
+        assertTrue(requests.first().any { it.equals("If-Range: \"old\"", true) })
+        assertTrue(requests[1].any { it.equals("Range: bytes=0-24999", true) })
+    }
+
+    @Test fun anOldOrUnverifiedCompletePartIsNeverPublishedWithoutARequest() {
+        serve { "200 OK" to data }
+        for (size in listOf(12_345, data.size)) {
+            part.writeBytes(ByteArray(size))
+            meta.writeText("""{"source":"test","ext":"mp3","contentLength":${data.size}}""")
+            assertArrayEquals(data, download(data.size.toLong()))
+            assertEquals("0-24999", ranges.last())
+        }
+        assertEquals(2, ranges.size)
+    }
+
+    @Test fun aSuccessfulHttpStatusCannotSaveAServerErrorAsAudio() {
+        val responses = listOf(
+            "application/json" to """{"error": "private information"}""",
+            "application/octet-stream" to """ {"subsonic-response":{"status":"failed"}}""",
+            "audio/mpeg" to """<subsonic-response status="failed"></subsonic-response>""",
+        ).iterator()
+        serve {
+            val (type, doc) = responses.next()
+            "200 OK\r\nContent-Type: $type" to doc.toByteArray()
+        }
+        repeat(3) {
+            val error = assertThrows(StreamRejectedException::class.java) { transfer(-1) }
+            assertEquals("The server didn't return audio", error.message)
+            assertEquals(0L, part.length())
+        }
+    }
+
+    @Test fun cancellingMetadataClosesAResponseStalledAfterHeaders() = runBlocking {
+        val release = CountDownLatch(1)
+        val sent = CompletableDeferred<Unit>()
+        server.serveRaw { _, output ->
+            output.write("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n{".toByteArray())
+            output.flush()
+            sent.complete(Unit)
+            release.await(12, TimeUnit.SECONDS)
+        }
+        val request = launch { Http.client.getJson(server.url) }
+        try {
+            withTimeout(5_000) {
+                sent.await()
+                delay(100)
+                request.cancelAndJoin()
+            }
+            assertTrue(request.isCancelled)
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test fun aDifferentSourceWithTheSameSizeDoesNotReuseOldBytes() {
@@ -300,7 +367,7 @@ class ChunkedDownloaderTest {
 
     @Test fun interruptedLegacyDownloadResumesForTheSameOrigin() {
         val origin = "a".repeat(32)
-        serve { r -> "206 Partial Content\r\nContent-Range: bytes ${r.first}-${r.last}/${data.size}" to slice(r) }
+        serve { r -> "206 Partial Content\r\nETag: \"a\"\r\nContent-Range: bytes ${r.first}-${r.last}/${data.size}" to slice(r) }
         assertThrows(CancellationException::class.java) {
             transfer(data.size.toLong(), origin) { throw CancellationException("Stopped") }
         }
@@ -339,9 +406,9 @@ class ChunkedDownloaderTest {
         val sessions = ServerSessions()
         val session = ServerDownloadSession(sessions)
         val release = CountDownLatch(1)
-        server.serveWithStalledBody("/a?u=test-user&t=test-token", prefix, release) { lines ->
+        server.serveWithStalledBody("/a?u=test-user&t=test-token", prefix, release, "\r\nETag: \"a\"") { lines ->
             ranges += lines.first { it.startsWith("Range:", true) }.substringAfter("bytes=")
-            "206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 4-4/5" to byteArrayOf(5)
+            "206 Partial Content\r\nETag: \"a\"\r\nContent-Length: 1\r\nContent-Range: bytes 4-4/5" to byteArrayOf(5)
         }
 
         val lock = TrackDownloadLock()

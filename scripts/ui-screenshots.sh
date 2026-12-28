@@ -62,6 +62,8 @@ capture 02-now-playing 10 --es screen player
 sleep 0.35; shot 03-now-playing-spectrum
 capture 04-library 8 --es screen library
 capture 05-settings 8 --es screen settings
+capture 18-sync 8 --es screen sync
+capture 19-sync-code 8 --es screen sync-code --es theme light
 capture 06-stats 8 --es screen stats
 capture 07-channel 9 --es screen channel
 capture 08-playlist 8 --es screen playlist

@@ -1,6 +1,6 @@
 package dev.ytlisten.ui.playlist
 
-import androidx.activity.compose.BackHandler
+import dev.ytlisten.platform.BackHandler
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -55,7 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalContext
+import dev.ytlisten.platform.LocalPlatformContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -124,7 +124,7 @@ fun PlaylistScreen(playlistId: Long) {
     LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshDownloads() }
     val app = LocalApp.current
     val nav = LocalNav.current
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val player = LocalDeps.current.player
     val playing by remember(player) { playbackMarker(player.state) }.collectAsStateWithLifecycle(PlaybackMarker())
     val playlistList = rememberLazyListState()

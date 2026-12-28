@@ -1,8 +1,5 @@
 package dev.ytlisten.ui.player
 
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Shader
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -16,13 +13,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.PaintingStyle
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.AudioSpectrum
@@ -30,6 +28,7 @@ import dev.ytlisten.ui.dither.ArtSample
 import dev.ytlisten.ui.dither.Bayer
 import dev.ytlisten.ui.dither.VisualizerLevels
 import dev.ytlisten.ui.theme.LocalDitherAccents
+import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.LocalWallpaper
 import dev.ytlisten.ui.theme.Slate
 import dev.ytlisten.ui.theme.WallpaperBackground
@@ -52,15 +51,17 @@ internal fun PlayerBackdrop(
     val colors = Slate.colors
     val wallpaper = LocalWallpaper.current
     val tint = remember(sample, colors) { sample?.tone(colors) ?: colors.accent }
-    val wash by animateColorAsState(tint, tween(380), label = "albumTone")
+    // The phone cuts every animation short by itself when motion is reduced; the desktop has to be told.
+    val fade = if (LocalReduceMotion.current) 0 else 380
+    val wash by animateColorAsState(tint, tween(fade), label = "albumTone")
     Box(modifier.fillMaxSize().background(colors.bg)) {
         if (wallpaper != null) {
             WallpaperBackground(wallpaper)
         } else {
-            Crossfade(sample, animationSpec = tween(380), label = "albumColour") { art ->
+            Crossfade(sample, animationSpec = tween(fade), label = "albumColour") { art ->
                 if (art != null) {
                     Image(
-                        remember(art) { art.bitmap.asImageBitmap() }, null, Modifier.fillMaxSize(),
+                        art.bitmap, null, Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop, alpha = if (colors.isDark) 0.46f else 0.3f,
                     )
                 }
@@ -124,27 +125,21 @@ private fun Spectrum(levels: VisualizerLevels, slot: Rect, tint: Color) {
             val presence = (maxOf(levels.bands.max(), levels.peaks.max()) * 4f).coerceAtMost(1f)
             if (presence <= 0.005f) return@onDrawBehind
             grid.layout(levels)
-            bars.alpha = (0.5f * presence * 255).roundToInt()
-            heads.alpha = (0.95f * presence * 255).roundToInt()
-            caps.alpha = (0.62f * presence * 255).roundToInt()
-            drawIntoCanvas { canvas ->
-                val native = canvas.nativeCanvas
-                native.drawPoints(grid.bars, 0, grid.barCount, bars)
-                native.drawPoints(grid.heads, 0, grid.headCount, heads)
-                native.drawPoints(grid.caps, 0, grid.capCount, caps)
-            }
+            bars.alpha = 0.5f * presence
+            heads.alpha = 0.95f * presence
+            caps.alpha = 0.62f * presence
+            drawCells(grid.bars, grid.barCount, bars)
+            drawCells(grid.heads, grid.headCount, heads)
+            drawCells(grid.caps, grid.capCount, caps)
         }
     })
 }
 
 /** Fades a paint out towards [baseline] over the lower part of the spectrum's [height]. */
 private fun Paint.footFade(color: Color, baseline: Float, height: Float): Paint = apply {
-    val solid = color.copy(alpha = 1f).toArgb()
-    val clear = color.copy(alpha = 0f).toArgb()
-    val half = color.copy(alpha = 0.3f).toArgb()
-    shader = LinearGradient(
-        0f, baseline, 0f, baseline - height * 0.66f,
-        intArrayOf(clear, half, solid), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP,
+    shader = LinearGradientShader(
+        Offset(0f, baseline), Offset(0f, baseline - height * 0.66f),
+        listOf(color.copy(alpha = 0f), color.copy(alpha = 0.3f), color.copy(alpha = 1f)), listOf(0f, 0.5f, 1f),
     )
 }
 
@@ -197,10 +192,11 @@ private class SpectrumGrid(
         private set
 
     fun paint(color: Color) = Paint().apply {
-        this.color = color.toArgb()
+        this.color = color
         isAntiAlias = false
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.SQUARE
+        asFrameworkPaint().isDither = false
+        style = PaintingStyle.Stroke
+        strokeCap = StrokeCap.Square
         strokeWidth = cell.toFloat()
     }
 

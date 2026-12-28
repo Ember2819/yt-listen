@@ -1,9 +1,5 @@
 package dev.ytlisten.ui.dither
 
-import android.graphics.RenderEffect
-import android.graphics.RuntimeShader
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,11 +21,11 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -50,10 +46,10 @@ import kotlin.math.roundToInt
 fun Density.fineCellPx(): Int = max(1, (1.5.dp.toPx()).roundToInt())
 
 internal fun tileBrush(
-    bitmap: android.graphics.Bitmap,
+    image: ImageBitmap,
     x: TileMode = TileMode.Repeated,
     y: TileMode = TileMode.Repeated,
-) = ShaderBrush(ImageShader(bitmap.asImageBitmap(), x, y))
+) = ShaderBrush(ImageShader(image, x, y))
 
 /**
  * Dissolves the content into [color] along one edge using a Bayer ramp. Replaces the usual
@@ -258,7 +254,7 @@ fun DitherProgressBar(
     )
 }
 
-private const val REVEAL_SHADER = """
+internal const val REVEAL_SHADER = """
     uniform shader content;
     uniform float progress;
     uniform float cell;
@@ -269,25 +265,19 @@ private const val REVEAL_SHADER = """
     }
 """
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class RevealEffect {
-    private val shader = RuntimeShader(REVEAL_SHADER)
-    fun at(progress: Float, cell: Float): androidx.compose.ui.graphics.RenderEffect {
-        shader.setFloatUniform("progress", progress)
-        shader.setFloatUniform("cell", cell)
-        return RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-    }
+/** [REVEAL_SHADER] applied to a layer's content, where the platform can run it. */
+internal interface RevealEffect {
+    fun at(progress: Float, cell: Float): RenderEffect
 }
 
 /**
- * Develops the content in Bayer order (AGSL render effect, API 33+); a plain fade on older
+ * Develops the content in Bayer order (a runtime shader: desktop, and Android API 33+); a plain fade on older
  * devices or when dithering is off. [progress] is read in the layer block.
  */
 fun Modifier.ditherReveal(progress: () -> Float): Modifier = composed {
-    val dithered = LocalDither.current > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val density = LocalDensity.current
-    if (dithered && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val effect = remember { RevealEffect() }
+    val effect = if (LocalDither.current > 0f) remember { revealEffect() } else null
+    if (effect != null) {
         val cell = with(density) { 2.5.dp.toPx() }.roundToInt().coerceAtLeast(2).toFloat()
         Modifier.graphicsLayer {
             val p = progress()

@@ -1,16 +1,8 @@
 package dev.ytlisten.ui.theme
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -20,19 +12,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import dev.ytlisten.core.ColorPalette
 import dev.ytlisten.core.ThemeMode
 
@@ -45,7 +29,7 @@ val LocalDither = compositionLocalOf { 1f }
 /** Extra textures are opt-in, independent of the app's existing illustrations and fades. */
 val LocalDitherAccents = compositionLocalOf { 0f }
 
-/** True when the system "remove animations" setting (animator duration scale 0) is on. */
+/** True when the system is set to remove animations (on Android, animator duration scale 0). */
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
 object Slate {
@@ -86,22 +70,13 @@ fun SlateTheme(
     ditherAccents: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val systemDark = isSystemInDarkTheme()
+    val systemDark = rememberSystemDark()
     val colors = remember(palette, mode, systemDark) { slateColors(palette, mode, systemDark) }
     val darkTheme = colors.isDark
     val type = remember { SlateType() }
     val reduceMotion = rememberReduceMotion()
 
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = view.context.findActivity()?.window ?: return@SideEffect
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
-            }
-        }
-    }
+    SystemBars(darkTheme)
 
     val intensity = ditherIntensity.coerceIn(0f, 1f)
     CompositionLocalProvider(
@@ -186,38 +161,3 @@ private fun SlateType.toMaterial() = Typography(
     labelMedium = small,
     labelSmall = monoSmall,
 )
-
-@Composable
-private fun rememberReduceMotion(): Boolean {
-    val context = LocalContext.current
-    fun read() = Settings.Global.getFloat(
-        context.contentResolver,
-        Settings.Global.ANIMATOR_DURATION_SCALE,
-        1f,
-    ) == 0f
-
-    var reduce by remember { mutableStateOf(read()) }
-    DisposableEffect(context) {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                reduce = read()
-            }
-        }
-        context.contentResolver.registerContentObserver(
-            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
-            false,
-            observer,
-        )
-        onDispose { context.contentResolver.unregisterContentObserver(observer) }
-    }
-    return reduce
-}
-
-fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
-}

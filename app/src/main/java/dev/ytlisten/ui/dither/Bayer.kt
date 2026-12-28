@@ -1,7 +1,8 @@
 package dev.ytlisten.ui.dither
 
-import android.graphics.Bitmap
-import android.util.LruCache
+import androidx.collection.LruCache
+import androidx.compose.ui.graphics.ImageBitmap
+import dev.ytlisten.ui.theme.imageBitmapOf
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -31,7 +32,7 @@ object Bayer {
     /** Threshold in (0, 1) for the cell at [x], [y]. */
     fun threshold(x: Int, y: Int): Float = (matrix8[(y and 7) * 8 + (x and 7)] + 0.5f) / 64f
 
-    /** AGSL implementation of the same 8x8 matrix, to prepend to shaders. */
+    /** AGSL (and SkSL) implementation of the same 8x8 matrix, to prepend to shaders. */
     const val AGSL = """
         float bayer2(float2 a) { a = floor(a); return fract(a.x * 0.5 + a.y * a.y * 0.75); }
         float bayer4(float2 a) { return bayer2(a * 0.5) * 0.25 + bayer2(a); }
@@ -49,14 +50,14 @@ enum class DitherEdge { Top, Bottom, Left, Right }
 internal object DitherTiles {
     private data class Key(val kind: Int, val color: Int, val cell: Int, val a: Int, val b: Int = 0)
 
-    private val cache = object : LruCache<Key, Bitmap>(4 * 1024 * 1024) {
-        override fun sizeOf(key: Key, value: Bitmap) = value.byteCount
+    private val cache = object : LruCache<Key, ImageBitmap>(4 * 1024 * 1024) {
+        override fun sizeOf(key: Key, value: ImageBitmap) = value.width * value.height * 4
     }
 
-    private inline fun cached(key: Key, create: () -> Bitmap): Bitmap =
+    private inline fun cached(key: Key, create: () -> ImageBitmap): ImageBitmap =
         cache.get(key) ?: create().also { cache.put(key, it) }
 
-    private inline fun render(widthCells: Int, heightCells: Int, cell: Int, color: Int, on: (Int, Int) -> Boolean): Bitmap {
+    private inline fun render(widthCells: Int, heightCells: Int, cell: Int, color: Int, on: (Int, Int) -> Boolean): ImageBitmap {
         val w = widthCells * cell
         val h = heightCells * cell
         val pixels = IntArray(w * h)
@@ -67,11 +68,11 @@ internal object DitherTiles {
                 pixels.fill(color, row, row + cell)
             }
         }
-        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        return imageBitmapOf(pixels, w, h)
     }
 
     /** A repeating tile with roughly [density] (0..1) of its cells filled. */
-    fun density(color: Int, cell: Int, density: Float): Bitmap {
+    fun density(color: Int, cell: Int, density: Float): ImageBitmap {
         val level = (density.coerceIn(0f, 1f) * 64).roundToInt()
         return cached(Key(0, color, cell, level)) {
             render(8, 8, cell, color) { x, y -> Bayer.threshold(x, y) < level / 64f }
@@ -83,7 +84,7 @@ internal object DitherTiles {
      * it starts from. [phase] shifts the pattern along the ramp by that many cells, so a ramp drawn [phase] cells
      * into a grid lines up with a [density] tile drawn from the grid's start.
      */
-    fun ramp(color: Int, cell: Int, length: Int, edge: DitherEdge, peak: Float = 1f, phase: Int = 0): Bitmap {
+    fun ramp(color: Int, cell: Int, length: Int, edge: DitherEdge, peak: Float = 1f, phase: Int = 0): ImageBitmap {
         val n = length.coerceIn(2, 256)
         val level = (peak.coerceIn(0f, 1f) * 64).roundToInt()
         val shift = phase and 7
@@ -102,7 +103,7 @@ internal object DitherTiles {
     const val SHIMMER_CELLS = 128
 
     /** A horizontally repeating density wave used by loading placeholders. */
-    fun shimmer(color: Int, cell: Int): Bitmap = cached(Key(9, color, cell, 0)) {
+    fun shimmer(color: Int, cell: Int): ImageBitmap = cached(Key(9, color, cell, 0)) {
         render(SHIMMER_CELLS, 8, cell, color) { x, y ->
             val t = x / SHIMMER_CELLS.toFloat()
             val d = ((t - 0.5f) / 0.22f).let { 1f - it * it }.coerceAtLeast(0f)

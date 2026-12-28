@@ -101,6 +101,9 @@ interface LibraryRepository {
     suspend fun removeRecentSearch(query: String)
     suspend fun clearRecentSearches()
 
+    /** One foreground LAN exchange. Null hosts and publishes a one-time QR until a peer connects. */
+    suspend fun syncDevices(scanned: String?, hostAddress: String? = null, showCode: (String?) -> Unit): String?
+
     /** Portable metadata only. The caller owns both streams. */
     suspend fun exportLibrary(output: OutputStream)
     /** Only associate old server IDs with the account shown when the listener confirmed the import. */

@@ -1,8 +1,7 @@
 package dev.ytlisten.data
 
-import android.os.SystemClock
-import android.util.Log
-import androidx.room.withTransaction
+import dev.ytlisten.data.Field.*
+import dev.ytlisten.data.withTransaction
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryImportResult
@@ -22,6 +21,8 @@ import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.hasLocalAudioFile
 import dev.ytlisten.core.offlineDownloadStatus
 import dev.ytlisten.extract.YouTubeLinks
+import dev.ytlisten.platform.AppLog
+import dev.ytlisten.platform.elapsedRealtime
 import dev.ytlisten.playback.latestQueueOccurrence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -91,12 +93,15 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     private val tracks get() = db.tracks()
     private val channels get() = db.channels()
     private val playlists get() = db.playlists()
+    private val sync get() = db.sync()
+    private val writer by lazy { syncWriterId(engine) }
+    private val listeningSync = Mutex()
     private val downloadEdits = Mutex()
     private val downloadReconciliation = Mutex()
     // Owned by downloadEdits. Keep the claim's identity across pauses and reclaims of the same row.
     private class StoredDownload(val id: String, val replace: Boolean)
     private val storedDownloadClaims = mutableMapOf<String, StoredDownload>()
-    private val listeningRecording = ListeningStatsRecording(SystemClock::elapsedRealtime)
+    private val listeningRecording = ListeningStatsRecording(::elapsedRealtime)
 
     override fun tracks(sort: SortOrder): Flow<List<Track>> {
         val src = when (sort) {
@@ -227,9 +232,9 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                         engine.downloads.enqueue(claim.id, replace = claim.replace)
                         submitted++
                     } catch (e: Exception) {
-                        Log.w(TAG, "Couldn't schedule download for ${claim.id}", e)
+                        AppLog.w(TAG, "Couldn't schedule download for ${claim.id}", e)
                         runCatching { tracks.failQueuedSubmission(claim.id, "Couldn't start download. Tap to retry.") }
-                            .onFailure { Log.w(TAG, "Couldn't release download for ${claim.id}", it) }
+                            .onFailure { AppLog.w(TAG, "Couldn't release download for ${claim.id}", it) }
                     }
                 }
             }
@@ -251,6 +256,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                 TrackEntity(
                     id = v.id,
                     title = v.title,
+                    legacyMatchKey = if (NavidromeId.isLegacy(v.id)) LibraryBackup.legacyMatchKey(v.id, v.title, now - i) else null,
                     channelName = v.channelName,
                     channelId = v.channelId,
                     durationSec = v.durationSec,
@@ -275,13 +281,27 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                     mimeType = null,
                 )
             }
-            val inserted = tracks.insertAllIgnore(rows)
+            val aliases = rows.map { row ->
+                NavidromeId.origin(row.id)?.let { tracks.syncAliases(row.id).firstOrNull() }
+            }
+            val savedRows = rows.mapIndexed { i, row ->
+                val alias = aliases[i] ?: return@mapIndexed row
+                row.copy(title = alias.title, favorite = alias.favorite, playCount = alias.playCount,
+                    lastPlayedAt = alias.lastPlayedAt, lastPositionMs = alias.lastPositionMs)
+            }
+            val inserted = tracks.insertAllIgnore(savedRows)
+            val newIdentities = rows.indices.filter { inserted[it] != -1L && aliases[it] == null }
+            if (newIdentities.isNotEmpty()) {
+                val stamp = sync.tick()
+                sync.markAll(newIdentities.map { SyncMark(SAVE, rows[it].id, stamp = stamp) })
+            }
             val id = playlistName?.let { name ->
                 val ids = items.map { it.id }
                 // Only an exact repeat is the same import. Preserve local edits and distinct lists with the same name.
                 val existing = playlists.playlists().firstOrNull { it.name == name && playlists.trackIds(it.id) == ids }
-                existing?.id ?: createPlaylist(name).also { newId ->
+                existing?.id ?: insertPlaylist(name, now).also { newId ->
                     playlists.insertRefs(ids.mapIndexed { i, trackId -> PlaylistTrackRef(newId, trackId, i) })
+                    markAdded(newId, ids)
                 }
             }
             if (!download) return@withTransaction id to emptyList<StoredDownload>()
@@ -304,13 +324,37 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
 
     override suspend fun removeTrack(id: String) = downloadEdits.withLock {
         withContext(Dispatchers.IO + NonCancellable) {
-            // While the row still exists a new play resolves as a library item, not a fresh stream.
-            engine.playbackState.forgetStream(id, ::latestQueueOccurrence) {
-                engine.downloads.cancel(id)
-                tracks.delete(id) // playlist refs cascade
+            var deleted = setOf(id)
+            engine.playbackState.withStreamRemovals(::latestQueueOccurrence) { forget ->
+                db.withTransaction {
+                    val row = tracks.get(id)
+                    if (row != null) {
+                        val canonicalId = row.syncTrackId()
+                        val aliases = tracks.syncAliases(canonicalId)
+                        deleted = aliases.mapTo(linkedSetOf()) { it.id }
+                        for (alias in aliases.filter { NavidromeId.isLegacy(it.id) }) {
+                            sync.changed(if (alias.id == canonicalId) LEGACY else LINK, canonicalId, alias.oldSongKey())
+                        }
+                        deleted.filter { it != canonicalId }.forEach { rekeyListening(it, canonicalId) }
+                        sync.forgetTrack(canonicalId)
+                        sync.changed(DELETE, canonicalId)
+                    }
+                    // Clear the fallback while the saved row still owns playback resolution.
+                    forget(deleted)
+                    deleted.forEach { tracks.delete(it) } // playlist refs cascade
+                }
             }
+            cleanDeletedTracks(deleted)
+        }
+    }
+
+    private suspend fun cleanDeletedTracks(ids: Set<String>) {
+        for (id in ids) {
             storedDownloadClaims.remove(id)
-            engine.storage.deleteAll(id)
+            runCatching { engine.downloads.cancel(id) }
+                .onFailure { AppLog.w(TAG, "Couldn't cancel removed download for $id", it) }
+            runCatching { engine.storage.deleteAll(id) }
+                .onFailure { AppLog.w(TAG, "Couldn't remove downloaded files for $id", it) }
             engine.resolver.invalidate(id)
         }
     }
@@ -326,7 +370,9 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
             storedDownloadClaims.remove(id)
             try {
                 engine.resolver.invalidate(id)
-                engine.downloads.enqueue(id, replace = shouldReplaceDownload(previous.downloadState.name))
+                // A DONE or reconciled row can still have an earlier job fetching artwork.
+                // This missing-file claim must run even if that worker hasn't exited yet.
+                engine.downloads.enqueue(id, replace = true)
             } catch (e: Exception) {
                 db.withTransaction {
                     if (tracks.get(id)?.downloadState == DownloadState.QUEUED.name) {
@@ -357,7 +403,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
                 }
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Couldn't recover download for $id", e)
+                AppLog.w(TAG, "Couldn't recover download for $id", e)
             }
         }
     }
@@ -384,17 +430,91 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         engine.resolver.invalidate(id)
     }
 
-    override suspend fun setFavorite(id: String, favorite: Boolean) = tracks.setFavorite(id, favorite)
+    override suspend fun setFavorite(id: String, favorite: Boolean) = db.withTransaction {
+        editTrack(id, FAVORITE) { tracks.setFavorite(it, favorite) }
+    }
+
+    private suspend fun editTrack(id: String, field: Field, edit: suspend (String) -> Int) {
+        val track = tracks.get(id) ?: return
+        val canonicalId = track.syncTrackId()
+        val aliases = if (NavidromeId.origin(canonicalId) == null) listOf(track) else tracks.syncAliases(canonicalId)
+        var changes = 0
+        for (row in aliases) changes += edit(row.id)
+        if (changes > 0) sync.changed(field, canonicalId)
+    }
 
     override suspend fun linkServerTrack(id: String, server: NavidromeServer): Boolean {
         if (!NavidromeId.isLegacy(id)) return false
-        val current = engine.navidromeStore.current() ?: return false
-        if (current.server != server) return false
-        return tracks.linkServerTrack(id, current.origin) == 1
+        val store = engine.navidromeStore
+        return store.sessions.read {
+            val current = store.account.first()?.takeIf { it.server == server } ?: return@read false
+            db.withTransaction {
+                val row = tracks.get(id) ?: return@withTransaction false
+                if (tracks.linkServerTrack(id, current.origin) != 1) return@withTransaction false
+                val key = row.copy(legacyServerOrigin = current.origin).syncTrackId()
+                adoptLegacySong(row, key)
+                true
+            }
+        }
+    }
+
+    /** Re-key local provenance after the listener explicitly links the old ID. */
+    private suspend fun adoptLegacySong(row: TrackEntity, key: String) {
+        val scoped = tracks.get(key)
+        val rawParts = sync.forTrack(row.id)
+        val scopedParts = sync.forTrack(key)
+        val parts = (rawParts + scopedParts).rekeyCounters(mapOf(row.id to key))
+        fun baseline(total: Int, counts: List<Contribution>) = total - counts.filter { it.day == -1L }.sumOf { it.plays }
+        val plays = parts.filter { it.day == -1L }.sumOf { it.plays } +
+            maxOf(baseline(row.playCount, rawParts), baseline(scoped?.playCount ?: 0, scopedParts))
+        val ids = mapOf(row.id to key)
+        val marks = sync.songMarks(row.id, key)
+        val copies = LibrarySnapshot(listOfNotNull(row, scoped), emptyList(), emptyList(), emptyList())
+        val merged = LibraryBackup.fromLibrary(copies, 0).tracks.rekeyTracks(ids, marks).single()
+        for (alias in tracks.syncAliases(key)) {
+            tracks.upsert(alias.copy(favorite = merged.favorite, title = merged.title, playCount = plays,
+                lastPlayedAt = merged.lastPlayedAt, lastPositionMs = merged.lastPositionMs))
+        }
+        sync.forgetAllFor(row.id)
+        sync.putAll(parts)
+        rekeyListening(row.id, key)
+        // Linking changes identity. It must not overwrite a peer's intervening edits with
+        // fresh field clocks. Only re-add where a known tombstone would hide a live copy.
+        val scopedLists = playlists.containing(key).mapTo(HashSet()) { it to key }
+        val updated = marks.rekeyMarks(ids, if (scoped == null) emptySet() else setOf(key), scopedLists)
+        val stamp = sync.tick()
+        sync.removeMarks(marks.filter { it.id == row.id || it.member == row.id })
+        sync.markAll(updated)
+        sync.mark(SyncMark(LINK, key, row.oldSongKey(), stamp))
+        val deletion = updated.firstOrNull { it.field == DELETE }?.stamp.orEmpty()
+        if (deletion.isNotEmpty() && updated.firstOrNull { it.field == SAVE }?.stamp.orEmpty() <= deletion) {
+            sync.mark(SyncMark(SAVE, key, stamp = stamp))
+        }
+        val adds = updated.filter { it.field == ADD }.associateBy { it.id }
+        val removals = updated.filter { it.field == REMOVE }.associateBy { it.id }
+        for (list in playlists.containing(row.id)) {
+            val removed = maxOf(removals[list]?.stamp.orEmpty(), deletion)
+            if (removed.isNotEmpty() && adds[list]?.stamp.orEmpty() <= removed) {
+                sync.mark(SyncMark(ADD, list, key, stamp))
+            }
+        }
+    }
+
+    private suspend fun rekeyListening(from: String, to: String) {
+        val listening = db.listening()
+        val legacy = listening.forTrack(from)
+        if (legacy.isEmpty()) return
+        val days = (legacy + listening.forTrack(to)).groupBy { it.day }
+        listening.deleteTrack(from)
+        listening.putAll(days.values.map { parts ->
+            parts.first().copy(trackId = to, plays = parts.sumOf { it.plays }, listenedMs = parts.sumOf { it.listenedMs })
+        })
     }
 
     override suspend fun renameTrack(id: String, title: String) {
-        title.trim().takeIf { it.isNotEmpty() }?.let { tracks.setTitle(id, it) }
+        title.trim().takeIf { it.isNotEmpty() }?.let { name ->
+            db.withTransaction { editTrack(id, TITLE) { tracks.setTitle(it, name) } }
+        }
     }
 
     // ---- channels ----
@@ -410,7 +530,11 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
             lastRefreshedAt = 0,
         )
         // A retry or a stale Save action must preserve the existing subscription and refresh baseline.
-        val inserted = channels.insertAllIgnore(listOf(row)).single() != -1L
+        val inserted = db.withTransaction {
+            (channels.insertAllIgnore(listOf(row)).single() != -1L).also {
+                if (it) sync.changed(CHANNEL, row.id)
+            }
+        }
         if (inserted && autoDownload) markBaseline(channel.id)
     }
 
@@ -422,11 +546,16 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Log.w(TAG, "Couldn't fetch baseline for $channelId: ${e.message}")
+            AppLog.w(TAG, "Couldn't fetch baseline for $channelId: ${e.message}")
         }
     }
 
-    override suspend fun removeChannel(id: String) = channels.delete(id)
+    override suspend fun removeChannel(id: String) = db.withTransaction {
+        if (channels.get(id) != null) {
+            channels.delete(id)
+            sync.changed(UNSAVE_CHANNEL, id)
+        }
+    }
 
     override suspend fun setChannelAutoDownload(id: String, enabled: Boolean) {
         val before = channels.get(id) ?: return
@@ -463,7 +592,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                Log.w(TAG, "Refresh failed for ${ch.name}: ${e.message}")
+                AppLog.w(TAG, "Refresh failed for ${ch.name}: ${e.message}")
             }
         }
         return added
@@ -472,28 +601,77 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
     // ---- playlists ----
 
     override suspend fun createPlaylist(name: String): Long =
-        playlists.insert(PlaylistEntity(name = name.trim().ifEmpty { "Playlist" }, createdAt = System.currentTimeMillis()))
+        db.withTransaction { insertPlaylist(name, System.currentTimeMillis()) }
 
-    override suspend fun deletePlaylist(id: Long) = playlists.delete(id)
+    private suspend fun insertPlaylist(name: String, createdAt: Long, syncId: String? = null): Long {
+        val row = PlaylistEntity(name = name.trim().ifEmpty { "Playlist" }, createdAt = createdAt)
+        val identified = if (syncId == null) row else row.copy(syncId = syncId)
+        val id = playlists.insert(identified)
+        sync.changed(LIST, identified.syncId)
+        return id
+    }
+
+    override suspend fun deletePlaylist(id: Long) = db.withTransaction {
+        playlists.syncId(id)?.let { key ->
+            playlists.delete(id)
+            sync.changed(DELETE_LIST, key)
+        }
+        Unit
+    }
 
     override suspend fun renamePlaylist(id: Long, name: String) {
-        name.trim().takeIf { it.isNotEmpty() }?.let { playlists.rename(id, it) }
+        val title = name.trim().takeIf { it.isNotEmpty() } ?: return
+        db.withTransaction {
+            val key = playlists.syncId(id) ?: return@withTransaction
+            playlists.rename(id, title)
+            sync.changed(NAME, key)
+        }
     }
 
     override suspend fun playlistTrackIds(id: Long): List<String>? = db.withTransaction {
-        val ids = playlists.trackIds(id)
-        ids.takeIf { it.isNotEmpty() || playlistExists(id) }
+        if (playlists.syncId(id) == null) null else playlists.trackIds(id)
     }
 
-    private fun playlistExists(id: Long): Boolean =
-        db.query("SELECT 1 FROM playlists WHERE id = ?", arrayOf(id)).use { it.moveToFirst() }
+    private suspend fun markAdded(playlistId: Long, ids: List<String>) {
+        if (ids.isEmpty()) return
+        val key = playlists.syncId(playlistId) ?: return
+        val stamp = sync.tick()
+        val members = canonicalMembers(ids)
+        sync.markAll(members.map { SyncMark(ADD, key, it, stamp) })
+    }
+
+    private suspend fun canonicalMembers(ids: List<String>): List<String> {
+        val legacyIds = ids.filter(NavidromeId::isLegacy)
+        if (legacyIds.isEmpty()) return ids.distinct()
+        val aliases = getEntities(legacyIds).associate { it.id to it.syncTrackId() }
+        return ids.map { aliases[it] ?: it }.distinct()
+    }
 
     override suspend fun addToPlaylist(playlistId: Long, trackId: String, index: Int?) = db.withTransaction {
-        if (tracks.get(trackId) == null || !playlistExists(playlistId)) return@withTransaction
-        if (index == null) playlists.append(playlistId, trackId) else playlists.insertAt(playlistId, trackId, index)
+        val row = tracks.get(trackId) ?: return@withTransaction
+        val key = playlists.syncId(playlistId) ?: return@withTransaction
+        val member = row.syncTrackId()
+        if (tracks.syncAliases(member).any { playlists.contains(playlistId, it.id) }) return@withTransaction
+        if (index == null) {
+            playlists.append(playlistId, trackId)
+            markAdded(playlistId, listOf(trackId))
+        } else {
+            playlists.insertAt(playlistId, trackId, index)
+            val stamp = sync.tick()
+            sync.mark(SyncMark(ADD, key, member, stamp))
+            sync.markAll(canonicalMembers(playlists.trackIds(playlistId)).filter { it != member }.map { SyncMark(ORDER, key, it, stamp) })
+        }
     }
 
-    override suspend fun removeFromPlaylist(playlistId: Long, trackId: String) = playlists.deleteRef(playlistId, trackId)
+    override suspend fun removeFromPlaylist(playlistId: Long, trackId: String) = db.withTransaction {
+        val key = playlists.syncId(playlistId) ?: return@withTransaction
+        val member = tracks.get(trackId)?.syncTrackId() ?: return@withTransaction
+        val present = tracks.syncAliases(member).filter { playlists.contains(playlistId, it.id) }
+        if (present.isNotEmpty()) {
+            present.forEach { playlists.deleteRef(playlistId, it.id) }
+            sync.changed(REMOVE, key, member)
+        }
+    }
 
     // ---- recent searches ----
 
@@ -516,24 +694,43 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         val map = ids.chunked(500).flatMap { tracks.getAll(it) }.associateBy { it.id }
         return ids.mapNotNull { map[it] }
     }
-    suspend fun savePosition(id: String, positionMs: Long) = tracks.setPosition(id, positionMs)
-    suspend fun markPlayed(id: String) = tracks.markPlayed(id, System.currentTimeMillis())
+    suspend fun savePosition(id: String, positionMs: Long) = db.withTransaction {
+        editTrack(id, POSITION) { tracks.setPosition(it, positionMs) }
+    }
+
+    suspend fun markPlayed(id: String) = db.withTransaction {
+        val track = tracks.get(id) ?: return@withTransaction
+        val canonicalId = track.syncTrackId()
+        val rows = if (NavidromeId.origin(canonicalId) == null) listOf(track) else tracks.syncAliases(canonicalId)
+        val count = rows.maxOf { it.playCount }
+        val next = if (count == Int.MAX_VALUE) count else count + 1
+        val now = System.currentTimeMillis()
+        rows.forEach { tracks.setPlays(it.id, next, now) }
+        if (next > count) sync.increment(canonicalId, -1, writer, 1)
+    }
 
     /** A play is counted once when it starts. Time is flushed separately, sometimes across midnight. */
     internal fun captureListeningPlay(): Long = listeningRecording.capturePlay()
 
     suspend fun recordPlay(id: String, title: String, channelName: String, day: Long, sequence: Long) =
         listeningRecording.recordPlay(sequence) {
-            db.listening().record(day, id, title, channelName, ms = 0, plays = 1)
+            recordDaily(id, title, channelName, mapOf(day to 0L), plays = 1)
         }
 
     internal suspend fun recordListening(
         id: String, title: String, channelName: String, interval: ListeningInterval,
     ) = listeningRecording.recordListening(interval) { days ->
-        for ((day, elapsed) in days) {
-            db.listening().record(day, id, title, channelName, elapsed, plays = 0)
-        }
+        recordDaily(id, title, channelName, days, plays = 0)
     }
+
+    private suspend fun recordDaily(id: String, title: String, channel: String, days: Map<Long, Long>, plays: Int) =
+        db.withTransaction {
+            val canonicalId = tracks.get(id)?.syncTrackId() ?: id
+            for ((day, elapsed) in days) {
+                db.listening().record(day, canonicalId, title, channel, elapsed, plays)
+                sync.increment(canonicalId, day, writer, plays, elapsed)
+            }
+        }
 
     // ---- listening stats ----
 
@@ -544,7 +741,38 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         )
     }.distinctUntilChanged().flowOn(Dispatchers.Default)
 
-    override suspend fun clearListeningStats() = listeningRecording.clear { db.listening().clear() }
+    override suspend fun clearListeningStats() = listeningSync.withLock {
+        listeningRecording.clear {
+            db.withTransaction {
+                db.listening().clear()
+                sync.forgetStats()
+                sync.changed(CLEAR, "")
+            }
+        }
+    }
+
+    override suspend fun syncDevices(scanned: String?, hostAddress: String?, showCode: (String?) -> Unit): String? =
+        pairDevices(engine, scanned, hostAddress, showCode)
+
+    internal suspend fun receiveSync(remote: SyncState) = listeningSync.withLock {
+        val remoteReset = remote.marks.firstOrNull { it.field == CLEAR }?.stamp.orEmpty()
+        val localReset = sync.stamp(CLEAR, "").orEmpty()
+        val corrected = if (localReset.isNotEmpty() && localReset.take(13).toLong() > System.currentTimeMillis() + MAX_CLOCK_SKEW_MS) {
+            sync.marks().withCorrectedClock().first { it.field == CLEAR }.stamp
+        } else localReset
+        val reset = remoteReset > corrected
+        if (reset) listeningRecording.clear { applySync(remote) } else applySync(remote)
+    }
+
+    private suspend fun applySync(remote: SyncState) = downloadEdits.withLock {
+        withContext(Dispatchers.IO + NonCancellable) {
+            var deleted = emptySet<String>()
+            engine.playbackState.withStreamRemovals(::latestQueueOccurrence) { forget ->
+                deleted = db.withTransaction { SyncStorage(engine).merge(remote, forget) }
+            }
+            cleanDeletedTracks(deleted)
+        }
+    }
 
     // ---- backup ----
 
@@ -554,8 +782,10 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
      * [LibraryBackupException] (TOO_LARGE) or the stream's own IOException; part of a file may then be written.
      */
     override suspend fun exportLibrary(output: OutputStream) {
-        val snapshot = db.withTransaction { snapshot() }
-        val backup = withContext(Dispatchers.Default) { LibraryBackup.fromLibrary(snapshot, System.currentTimeMillis()) }
+        val (snapshot, plays) = db.withTransaction { snapshot() to sync.trackPlays() }
+        val backup = withContext(Dispatchers.Default) {
+            LibraryBackup.fromLibrary(snapshot, System.currentTimeMillis(), plays)
+        }
         withContext(Dispatchers.IO) { LibraryBackup.write(backup, output) }
     }
 
@@ -566,26 +796,58 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
      */
     override suspend fun importLibrary(input: InputStream, legacyServer: NavidromeServer?): LibraryImportResult {
         val incoming = withContext(Dispatchers.IO) { LibraryBackup.read(input) }
-        val importOrigin = if (legacyServer != null && incoming.tracks.any { NavidromeId.isLegacy(it.id) }) {
-            val account = engine.navidromeStore.current()?.takeIf { it.server == legacyServer }
+        if (legacyServer == null || incoming.tracks.none { NavidromeId.isLegacy(it.id) }) {
+            return applyBackup(incoming, null)
+        }
+        val store = engine.navidromeStore
+        return store.sessions.read {
+            val account = store.account.first()?.takeIf { it.server == legacyServer }
                 ?: throw LibraryBackupException.accountChanged()
-            account.origin
-        } else null
-        return db.withTransaction {
-            val (plan, summary) = LibraryImportPlanner.plan(snapshot(), incoming, importOrigin)
+            applyBackup(incoming, account.origin)
+        }
+    }
+
+    private suspend fun applyBackup(incoming: ValidBackup, importOrigin: String?): LibraryImportResult =
+        db.withTransaction {
+            val before = snapshot()
+            val old = before.tracks.associateBy { it.id }
+            val linked = if (incoming.tracks.any { NavidromeId.isLegacy(it.id) }) {
+                incoming.followSongLinks(sync.links().asSequence().songLinks())
+            } else incoming
+            val (plan, summary) = LibraryImportPlanner.plan(before, linked, importOrigin, sync.trackPlays())
+            val stamp = sync.tick()
             if (plan.newTracks.isNotEmpty()) tracks.insertAllIgnore(plan.newTracks)
-            for (m in plan.trackMerges) tracks.mergeImported(m.id, m.favorite, m.playCount, m.lastPlayedAt, m.lastPositionMs)
+            sync.markAll(plan.newTracks.map { SyncMark(SAVE, it.syncTrackId(), stamp = stamp) })
+            sync.putAll(plan.playSources)
+            for (m in plan.trackMerges) {
+                val previous = old.getValue(m.id)
+                val key = previous.syncTrackId()
+                val aliases = tracks.syncAliases(key)
+                val history = aliases.maxWith(compareBy({ it.lastPlayedAt }, { it.lastPositionMs }))
+                val newer = (m.lastPlayedAt ?: 0) > (history.lastPlayedAt ?: 0)
+                val count = maxOf(m.playCount, aliases.maxOf { it.playCount })
+                val favorite = m.favorite || aliases.any { it.favorite }
+                val playedAt = if (newer) m.lastPlayedAt else history.lastPlayedAt
+                val position = if (newer) m.lastPositionMs else history.lastPositionMs
+                for (alias in aliases) tracks.mergeImported(alias.id, favorite, count, playedAt, position)
+                if (favorite && aliases.any { !it.favorite }) sync.mark(SyncMark(FAVORITE, key, stamp = stamp))
+                if (newer) sync.mark(SyncMark(POSITION, key, stamp = stamp))
+            }
             for (p in plan.newPlaylists) {
-                val id = playlists.insert(PlaylistEntity(name = p.name, createdAt = p.createdAt))
-                if (p.trackIds.isNotEmpty()) playlists.insertRefs(p.trackIds.mapIndexed { i, t -> PlaylistTrackRef(id, t, i) })
+                val id = insertPlaylist(p.name, p.createdAt, p.syncId)
+                if (p.trackIds.isNotEmpty()) {
+                    playlists.insertRefs(p.trackIds.mapIndexed { i, t -> PlaylistTrackRef(id, t, i) })
+                    markAdded(id, p.trackIds)
+                }
             }
             for (a in plan.appends) {
                 playlists.insertRefs(a.trackIds.mapIndexed { i, t -> PlaylistTrackRef(a.playlistId, t, a.startPosition + i) })
+                markAdded(a.playlistId, a.trackIds)
             }
             if (plan.newChannels.isNotEmpty()) channels.insertAllIgnore(plan.newChannels)
+            sync.markAll(plan.newChannels.map { SyncMark(CHANNEL, it.id, stamp = stamp) })
             summary
         }
-    }
 
     private suspend fun snapshot() = LibrarySnapshot(tracks.all(), playlists.playlists(), playlists.refs(), channels.all())
 

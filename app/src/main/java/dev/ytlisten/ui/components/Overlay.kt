@@ -64,11 +64,17 @@ fun OverlayScaffold(
         Box(modifier.fillMaxSize().onGloballyPositioned { host.origin = it.positionInWindow() }) {
             // While something modal is up, what lies beneath is out of reach of screen readers.
             Box(
-                Modifier.fillMaxSize().then(if (host.blocking) Modifier.clearAndSetSemantics {} else Modifier),
+                Modifier.fillMaxSize().coveredLayer(host.blocking)
+                    .then(if (host.blocking) Modifier.clearAndSetSemantics {} else Modifier),
                 content = content,
             )
+            val top = host.entries.lastOrNull { !it.leaving }
             host.entries.forEach { entry ->
-                key(entry) { entry.content.value(!entry.leaving) { host.entries.remove(entry) } }
+                key(entry) {
+                    OverlayLayer(active = entry === top) {
+                        entry.content.value(!entry.leaving) { host.entries.remove(entry) }
+                    }
+                }
             }
             foreground(host.blocking)
         }

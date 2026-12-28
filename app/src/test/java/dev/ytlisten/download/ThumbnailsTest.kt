@@ -73,7 +73,7 @@ class ThumbnailsTest {
             val session = ServerDownloadSession(sessions)
             val release = CountDownLatch(1)
             val url = server.stallCover(release)
-            val holder = launch { cacheCover(url, session = null) }
+            val holder = launch { cacheCover(url, session = ServerDownloadSession(ServerSessions())) }
             try {
                 withTimeout(5_000) {
                     while (source.length() == 0L) delay(10)

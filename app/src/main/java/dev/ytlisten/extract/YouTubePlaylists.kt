@@ -1,8 +1,8 @@
 package dev.ytlisten.extract
 
-import android.util.Log
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.YouTubePlaylist
+import dev.ytlisten.platform.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -121,7 +121,7 @@ object YouTubePlaylists {
             }
             if (!seenCursors.add(cursor)) {
                 truncated = true
-                Log.w(TAG, "Playlist paging looped back to a page already read; stopping at ${items.size} videos")
+                AppLog.w(TAG, "Playlist paging looped back to a page already read; stopping at ${items.size} videos")
                 break
             }
             val page = fetch(cursor, limits, next)
@@ -134,12 +134,12 @@ object YouTubePlaylists {
                 idle = 0
             } else if (++idle >= limits.maxIdlePages && page.next != null) {
                 truncated = true
-                Log.w(TAG, "Playlist paging stopped adding videos; stopping at ${items.size} videos")
+                AppLog.w(TAG, "Playlist paging stopped adding videos; stopping at ${items.size} videos")
                 break
             }
             cursor = page.next
         }
-        if (truncated) Log.i(TAG, "Playlist read in part: ${items.size} videos from $pages pages")
+        if (truncated) AppLog.i(TAG, "Playlist read in part: ${items.size} videos from $pages pages")
         val name = first.name?.trim()?.takeIf { it.isNotEmpty() } ?: "YouTube playlist"
         return YouTubePlaylist(name = name, items = items, unavailable = unavailable, truncated = truncated)
     }
@@ -159,7 +159,7 @@ object YouTubePlaylists {
                 e
             }
             if (attempt++ >= limits.retries) {
-                Log.w(TAG, "Playlist page failed after ${attempt} tries: ${ErrorText.short(failure)}")
+                AppLog.w(TAG, "Playlist page failed after ${attempt} tries: ${ErrorText.short(failure)}")
                 return null
             }
             delay(limits.retryDelayMs * attempt)

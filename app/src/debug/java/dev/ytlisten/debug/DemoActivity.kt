@@ -47,13 +47,17 @@ class DemoActivity : ComponentActivity() {
         val route: Any = when (screen) {
             "search" -> SearchRoute
             "library" -> LibraryRoute
-            "settings" -> SettingsRoute
+            "settings", "sync", "sync-code" -> SettingsRoute
             "stats" -> StatsRoute
             "channel" -> ChannelRoute("UCslowharbour000000000001")
             "playlist" -> PlaylistRoute(1)
             else -> HomeRoute
         }
-        setContent { ListenApp(deps, startRoute = route, startExpanded = screen == "player") }
+        setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                dev.ytlisten.ui.settings.LocalSyncDemo provides screen.takeIf { it == "sync" || it == "sync-code" },
+            ) { ListenApp(deps, startRoute = route, startExpanded = screen == "player") }
+        }
     }
 
     // Only while this screen is showing, so the real app in the same process hears real audio.

@@ -1,9 +1,5 @@
 package dev.ytlisten.ui.settings
 
-import android.content.ContentResolver
-import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,14 +43,25 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.InputStream
 import java.io.OutputStream
 import java.time.LocalDate
+
+/** A file chosen in the platform's picker. All calls block, so keep them off the main thread. */
+interface BackupDocument {
+    fun displayName(): String?
+    fun openInput(): InputStream?
+    /** Replaces the document's contents when the stream closes successfully. */
+    fun openOutput(): OutputStream?
+    /** Removes whatever a failed export left behind. */
+    fun discard()
+}
 
 /** Where a library export or import stands. */
 sealed interface BackupState {
     data object Idle : BackupState
     /** A file was picked for import and waits for the listener to confirm. */
-    data class ConfirmImport(val uri: Uri, val name: String?) : BackupState
+    data class ConfirmImport(val document: BackupDocument, val name: String?) : BackupState
     data object Exporting : BackupState
     data object Importing : BackupState
     data class Exported(val name: String?) : BackupState
@@ -81,10 +88,10 @@ internal class LibraryTransfer(
     /** The name offered in the system "save as" screen. */
     fun suggestedFileName(): String = "Listen library ${LocalDate.now()}.$EXTENSION"
 
-    fun export(resolver: ContentResolver, uri: Uri) = export(
-        displayName = { displayName(resolver, uri) },
-        openOutput = { resolver.openOutputStream(uri, "wt") },
-        discard = { DocumentsContract.deleteDocument(resolver, uri) },
+    fun export(document: BackupDocument) = export(
+        displayName = { displayName(document) },
+        openOutput = document::openOutput,
+        discard = document::discard,
     )
 
     internal fun export(
@@ -95,7 +102,7 @@ internal class LibraryTransfer(
         if (busy) return
         _state.value = BackupState.Exporting
         scope.launch {
-            // CreateDocument has already created the destination before returning its URI.
+            // Android's picker has already created the destination before returning it.
             var saved = false
             try {
                 val name = displayName()
@@ -123,23 +130,23 @@ internal class LibraryTransfer(
     }
 
     /** A file was picked: ask before anything is added. */
-    fun pickedImport(resolver: ContentResolver, uri: Uri) {
+    fun pickedImport(document: BackupDocument) {
         if (busy) return
-        val pending = BackupState.ConfirmImport(uri, null)
+        val pending = BackupState.ConfirmImport(document, null)
         _state.value = pending
         scope.launch {
-            val name = displayName(resolver, uri)
+            val name = displayName(document)
             _state.compareAndSet(pending, pending.copy(name = name))
         }
     }
 
-    fun confirmImport(resolver: ContentResolver, uri: Uri, legacyServer: NavidromeServer?) {
+    fun confirmImport(document: BackupDocument, legacyServer: NavidromeServer?) {
         val pending = _state.value as? BackupState.ConfirmImport ?: return
-        if (pending.uri != uri || !_state.compareAndSet(pending, BackupState.Importing)) return
+        if (pending.document != document || !_state.compareAndSet(pending, BackupState.Importing)) return
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val input = resolver.openInputStream(uri) ?: throw FileNotFoundException("No input stream")
+                    val input = document.openInput() ?: throw FileNotFoundException("No input stream")
                     try {
                         library.importLibrary(input, legacyServer)
                     } finally {
@@ -159,28 +166,20 @@ internal class LibraryTransfer(
     }
 
     /** The dialog also closes after confirmation. Leave a fast import's result visible. */
-    fun closeConfirmation(uri: Uri) {
-        _state.update { if (it is BackupState.ConfirmImport && it.uri == uri) BackupState.Idle else it }
+    fun closeConfirmation(document: BackupDocument) {
+        _state.update { if (it is BackupState.ConfirmImport && it.document == document) BackupState.Idle else it }
     }
 
     fun dismiss() {
         if (!busy) _state.value = BackupState.Idle
     }
 
-    private suspend fun displayName(resolver: ContentResolver, uri: Uri): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(0)?.take(100) else null
-            }
-        }.getOrNull()
+    private suspend fun displayName(document: BackupDocument): String? = withContext(Dispatchers.IO) {
+        runCatching { document.displayName()?.take(100) }.getOrNull()
     }
 
     companion object {
         const val EXTENSION = "listen"
-        /** Any type: the system doesn't know `.listen`, so filtering by MIME would hide the file. */
-        val IMPORT_TYPES = arrayOf("*/*")
-        /** Avoid providers appending .gz to a .listen name. */
-        const val EXPORT_TYPE = "application/octet-stream"
     }
 }
 

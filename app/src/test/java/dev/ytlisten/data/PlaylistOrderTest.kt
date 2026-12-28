@@ -23,6 +23,9 @@ class PlaylistOrderTest {
         override suspend fun clearRefs(id: Long) { rows.removeAll { it.playlistId == id } }
         override fun observePlaylists(): Flow<List<PlaylistEntity>> = error("unused")
         override fun observeRefs(): Flow<List<PlaylistTrackRef>> = error("unused")
+        override suspend fun syncId(id: Long): String? = error("unused")
+        override suspend fun contains(list: Long, track: String): Boolean = error("unused")
+        override suspend fun containing(id: String): List<String> = error("unused")
         override suspend fun playlists(): List<PlaylistEntity> = error("unused")
         override suspend fun insert(p: PlaylistEntity): Long = error("unused")
         override suspend fun delete(id: Long) = error("unused")

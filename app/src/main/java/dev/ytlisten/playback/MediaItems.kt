@@ -92,7 +92,7 @@ class ArtworkProvider : ContentProvider() {
         if (mode != "r") throw SecurityException("Read-only")
         val id = uri.lastPathSegment?.takeIf { YouTubeLinks.isVideoId(it) || SoundCloudId.isTrack(it) || NavidromeId.isSong(it) } ?: throw FileNotFoundException(uri.toString())
         val ctx = context ?: throw FileNotFoundException(uri.toString())
-        val file = Storage(ctx).cachedArtworkFile(id) ?: throw FileNotFoundException(uri.toString())
+        val file = Storage(ctx.filesDir).cachedArtworkFile(id) ?: throw FileNotFoundException(uri.toString())
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 

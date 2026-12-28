@@ -1,12 +1,9 @@
 package dev.ytlisten.download
 
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.media.MediaMuxer
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.HttpStatusException
 import dev.ytlisten.extract.ResolvedStream
+import dev.ytlisten.extract.useResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -26,7 +23,9 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.net.SocketTimeoutException
 import java.net.URI
-import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlin.coroutines.coroutineContext
 
 /** The files that make up an HLS media playlist's audio, in order (the initialization segment first, if any). */
@@ -76,6 +75,7 @@ internal object HlsPlaylist {
 internal class HlsDownloader(
     private val parallel: Int = 4,
     private val client: OkHttpClient = Http.downloadClient,
+    private val remux: suspend (File, File) -> Unit = ::remuxHlsAudio,
 ) {
 
     /** Downloads into [part] from the start, reporting progress 0..1. Returns the number of bytes in it. */
@@ -88,7 +88,9 @@ internal class HlsDownloader(
             val remuxed = File(part.path + ".m4a")
             try {
                 remux(part, remuxed)
-                if (!remuxed.renameTo(part)) throw IOException("Couldn't move finished download into place")
+                coroutineContext.ensureActive()
+                if (!remuxed.isFile || remuxed.length() <= 0L) throw IOException("The remuxed download is empty")
+                Files.move(remuxed.toPath(), part.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
             } finally {
                 remuxed.delete()
             }
@@ -207,7 +209,7 @@ internal class HlsDownloader(
         while (true) {
             try {
                 val request = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-                return client.newCall(request).useDownloadResponse { r ->
+                return client.newCall(request).useResponse { r ->
                     if (r.code in REJECTED) throw StreamRejectedException(r.code, "HTTP ${r.code}")
                     // Only a whole resource can be joined. A 202 response may just describe a pending job.
                     if (r.code != 200) throw HttpStatusException(r.code, url)
@@ -229,40 +231,6 @@ internal class HlsDownloader(
                 delay(delayMs)
                 delayMs *= 2
             }
-        }
-    }
-
-    private suspend fun remux(input: File, output: File) {
-        val extractor = MediaExtractor()
-        var muxer: MediaMuxer? = null
-        try {
-            extractor.setDataSource(input.path)
-            val track = (0 until extractor.trackCount).firstOrNull {
-                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-            } ?: throw IOException("The download has no audio")
-            extractor.selectTrack(track)
-            val format = extractor.getTrackFormat(track)
-            val m = MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
-            val target = m.addTrack(format)
-            m.start()
-            val maxSample = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
-            val buffer = ByteBuffer.allocate(maxOf(maxSample, 256 * 1024))
-            val info = MediaCodec.BufferInfo()
-            while (true) {
-                coroutineContext.ensureActive()
-                val size = extractor.readSampleData(buffer, 0)
-                if (size < 0) break
-                info.set(0, size, extractor.sampleTime, MediaCodec.BUFFER_FLAG_KEY_FRAME)
-                m.writeSampleData(target, buffer, info)
-                extractor.advance()
-            }
-            m.stop()
-        } catch (e: RuntimeException) { // MediaMuxer reports a broken stream as IllegalStateException
-            if (e is CancellationException) throw e
-            throw IOException("Couldn't save the download as one file", e)
-        } finally {
-            runCatching { muxer?.release() }
-            extractor.release()
         }
     }
 

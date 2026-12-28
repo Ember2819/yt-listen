@@ -1,8 +1,6 @@
 package dev.ytlisten.data
 
-import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -12,7 +10,6 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ColorPalette
 import dev.ytlisten.core.QueuePlaylistEntry
@@ -30,16 +27,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-
-private val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(
-    name = "settings",
-    // A corrupt file must never crash the app; fall back to defaults.
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-)
-private val Context.playbackStore: DataStore<Preferences> by preferencesDataStore(
-    name = "playback_state",
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-)
 
 /**
  * Reads a key without trusting its stored type: a value written by another app version under the same
@@ -63,8 +50,7 @@ internal fun readPinnedPlaylistIds(value: String?): List<Long> = value.orEmpty()
     .distinct()
     .toList()
 
-class DataStoreSettingsRepository(context: Context) : SettingsRepository {
-    private val store = context.applicationContext.settingsStore
+class DataStoreSettingsRepository internal constructor(private val store: DataStore<Preferences>) : SettingsRepository {
 
     /**
      * Key names are persisted: never rename or reuse one for a different type. Unknown keys (from a
@@ -168,7 +154,6 @@ data class PlaybackSnapshot(
 )
 
 class PlaybackStateStore internal constructor(private val store: DataStore<Preferences>) {
-    constructor(context: Context) : this(context.applicationContext.playbackStore)
 
     // Publish the in-memory cutoff only after its matching edit succeeds. Saves must see both together.
     private val writes = Mutex()
@@ -223,20 +208,39 @@ class PlaybackStateStore internal constructor(private val store: DataStore<Prefe
         id: String,
         latestOccurrence: () -> Long,
         deleteRow: suspend () -> Unit = {},
-    ): Unit = writes.withLock {
-        store.edit { p ->
-            val encoded = p.safe(K.streams) ?: return@edit
-            if (id !in encoded) return@edit
-            val streams = decodeStreams(encoded)
-            if (id !in streams) return@edit
-            if (streams.size == 1) p.remove(K.streams)
-            else p[K.streams] = encodeStreams(streams - id)
-        }
+    ) = withStreamRemovals(latestOccurrence) { forget ->
+        forget(setOf(id))
         deleteRow()
-        // A failed deletion leaves the row available for both playback and new playlists.
-        val through = latestOccurrence()
-        if (through > 0) removedThrough[id] = through
-        removalRevision++
+    }
+
+    /**
+     * A sync computes deletions against a fresh snapshot inside a Room transaction.
+     * Serialize that decision and the fallback edit with queue saves and restores.
+     * Publish the occurrence cutoff only after the row transaction has committed.
+     */
+    internal suspend fun withStreamRemovals(
+        latestOccurrence: () -> Long,
+        deleteRows: suspend (forget: suspend (Set<String>) -> Unit) -> Unit,
+    ): Unit = writes.withLock {
+        val removed = mutableSetOf<String>()
+        deleteRows { ids ->
+            if (ids.isNotEmpty()) {
+                store.edit { p ->
+                    val encoded = p.safe(K.streams) ?: return@edit
+                    val streams = decodeStreams(encoded)
+                    if (streams.keys.none { it in ids }) return@edit
+                    val remaining = streams - ids
+                    if (remaining.isEmpty()) p.remove(K.streams)
+                    else p[K.streams] = encodeStreams(remaining)
+                }
+                removed.addAll(ids)
+            }
+        }
+        if (removed.isNotEmpty()) {
+            val through = latestOccurrence()
+            if (through > 0) removed.forEach { removedThrough[it] = through }
+            removalRevision++
+        }
     }
 
     internal suspend fun playlistVideos(entries: List<QueuePlaylistEntry>) = writes.withLock {
