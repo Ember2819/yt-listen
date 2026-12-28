@@ -31,6 +31,7 @@ class Engine(directory: File) : SharedEngine(directory) {
     val playbackState by lazy { PlaybackStateStore(preferences("playback_state")) }
     val updates by lazy { DesktopUpdateManager(settings, scope) }
     val library by lazy { RoomLibraryRepository(this) }
+    private val uiLibrary by lazy { DesktopUiLibrary(library, scope) }
     private val scheduler = lazy { DownloadScheduler(this) }
     val downloads by scheduler
     private val controller = lazy { DesktopPlayer(this) }
@@ -63,7 +64,7 @@ class Engine(directory: File) : SharedEngine(directory) {
     }
 
     internal fun uiDeps() = UiDeps(
-        settings = settings, search = search, library = library, player = player,
+        settings = settings, search = search, library = uiLibrary, player = player,
         updates = updates, navidrome = navidrome, lyrics = lyrics, chapters = chapters,
         hasNetwork = ::hasNetwork,
     )
