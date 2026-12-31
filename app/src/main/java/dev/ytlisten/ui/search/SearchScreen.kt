@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NorthWest
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -83,6 +84,7 @@ import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.extract.XLinks
 import dev.ytlisten.ui.common.ClipboardMemory
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
@@ -90,6 +92,7 @@ import dev.ytlisten.ui.common.LocalNav
 import dev.ytlisten.ui.common.OnNearEnd
 import dev.ytlisten.ui.common.OnReselect
 import dev.ytlisten.ui.common.depsViewModel
+import dev.ytlisten.ui.common.findSupportedLink
 import dev.ytlisten.ui.common.formatCount
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.Chip
@@ -116,6 +119,7 @@ private enum class SearchMode { Idle, Suggesting, Results }
 fun SearchScreen() {
     val model = depsViewModel { deps, app -> SearchViewModel(deps, app) }
     val app = LocalApp.current
+    val nav = LocalNav.current
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val field = remember { FocusRequester() }
@@ -144,7 +148,14 @@ fun SearchScreen() {
     fun run(text: String) {
         focusManager.clearFocus()
         keyboard?.hide()
-        model.submit(text)
+        when {
+            text.isBlank() -> Unit
+            // An account someone typed or went back to opens straight away; other links show what they lead to first.
+            model.onX || text.startsWith(X_RECENT) -> model.xAccount(text)?.let(nav::openChannel)
+                ?: if (findSupportedLink(text) != null) app.openLink(text)
+                else app.message("X usernames are up to 15 letters, numbers and underscores")
+            else -> model.submit(text)
+        }
     }
 
     val ime = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
@@ -154,7 +165,7 @@ fun SearchScreen() {
         SlateTextField(
             value = model.query,
             onValueChange = model::onQueryChange,
-            placeholder = "Search or paste a link",
+            placeholder = if (model.onX) "X username" else "Search or paste a link",
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
             leading = Icons.Rounded.Search,
             focusRequester = field,
@@ -166,9 +177,10 @@ fun SearchScreen() {
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Chip("All", model.filter == SearchFilter.ALL, { model.selectFilter(SearchFilter.ALL) })
-            Chip("Videos", model.filter == SearchFilter.VIDEOS, { model.selectFilter(SearchFilter.VIDEOS) })
-            Chip("Channels", model.filter == SearchFilter.CHANNELS, { model.selectFilter(SearchFilter.CHANNELS) })
+            Chip("All", !model.onX && model.filter == SearchFilter.ALL, { model.selectFilter(SearchFilter.ALL) })
+            Chip("Videos", !model.onX && model.filter == SearchFilter.VIDEOS, { model.selectFilter(SearchFilter.VIDEOS) })
+            Chip("Channels", !model.onX && model.filter == SearchFilter.CHANNELS, { model.selectFilter(SearchFilter.CHANNELS) })
+            Chip("X", model.onX, model::selectX)
         }
         Hairline()
         ClipboardBanner(onOpen = {
@@ -192,6 +204,13 @@ fun SearchScreen() {
         }
     }
     menu?.let { VideoActionsSheet(it, onDismiss = { menu = null }) }
+}
+
+/** An X account is remembered by its address, which says less at a glance than its username. */
+private fun recentLabel(text: String, onX: Boolean): String {
+    if (!text.startsWith(X_RECENT)) return text
+    val username = "@" + text.removePrefix(X_RECENT)
+    return if (onX) username else "$username on X"
 }
 
 /** Tapping the Search tab again returns to the top of the list, and from there to the field. */
@@ -262,19 +281,25 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
     TopThenFocus(state)
     val colors = Slate.colors
     LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(state), state, PaddingValues(bottom = bottom + 16.dp)) {
-        val list = recents ?: return@LazyColumn
+        val list = (recents ?: return@LazyColumn).let { all -> if (model.onX) all.filter { it.startsWith(X_RECENT) } else all }
         if (list.isEmpty()) {
             item(key = "empty") {
-                EmptyState(
+                if (model.onX) EmptyState(
+                    Illustration.Search,
+                    "Listen to someone on X",
+                    "Enter a username to see their videos and past livestreams. Tap the plus to keep the audio on this device.",
+                    Modifier.padding(top = 20.dp),
+                )
+                else EmptyState(
                     Illustration.Search,
                     "Find something to hear",
-                    "Search YouTube channels and videos, or paste a YouTube, Spotify, SoundCloud or Pandora link. Tap the plus to keep the audio on this device.",
+                    "Search YouTube channels and videos, or paste a YouTube, Spotify, SoundCloud, Pandora or X link. Tap the plus to keep the audio on this device.",
                     Modifier.padding(top = 20.dp),
                 )
             }
         } else {
             item(key = "header") {
-                SectionHeader("Recent", Modifier.padding(top = 6.dp), actionLabel = "Clear", onAction = { model.clearRecents() })
+                SectionHeader("Recent", Modifier.padding(top = 6.dp), actionLabel = if (model.onX) null else "Clear", onAction = { model.clearRecents() })
             }
             items(list, key = { "recent:$it" }) { text ->
                 Row(
@@ -294,12 +319,12 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
                     ) {
                         Icon(Icons.Rounded.History, null, Modifier.size(19.dp), tint = colors.textTertiary)
                         Spacer(Modifier.width(16.dp))
-                        Text(text, style = Slate.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(recentLabel(text, model.onX), style = Slate.type.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    CircleIconButton(Icons.Rounded.NorthWest, "Edit this search", { model.onQueryChange("$text ") }, tint = colors.textTertiary, iconSize = 17.dp)
+                    CircleIconButton(Icons.Rounded.NorthWest, "Edit this search", { model.onQueryChange(if (model.onX) text.removePrefix(X_RECENT) else "$text ") }, tint = colors.textTertiary, iconSize = 17.dp)
                     CircleIconButton(
                         Icons.Rounded.Close,
-                        "Remove “$text” from recent searches",
+                        "Remove “${recentLabel(text, model.onX)}” from recent searches",
                         { model.removeRecent(text) },
                         tint = colors.textTertiary,
                         iconSize = 17.dp,
@@ -318,8 +343,25 @@ private fun Suggestions(model: SearchViewModel, bottom: Dp, onPick: (String) -> 
     val rows = remember(typed, suggestions) { (listOf(typed) + suggestions).filter { it.isNotEmpty() }.distinct() }
     val state = rememberLazyListState()
     TopThenFocus(state)
+    // A bare word can be a username only once the X filter says so; an @ is worth offering either way.
+    val username = if (model.onX || typed.startsWith("@")) XLinks.username(typed) else null
     LazyColumn(Modifier.fillMaxSize().ditherScrollEdges(state), state, PaddingValues(top = 6.dp, bottom = bottom + 16.dp)) {
-        items(rows, key = { it }) { text ->
+        if (username != null) item(key = "x") {
+            Row(
+                Modifier
+                    .animateItem()
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .tappable({ onPick(X_RECENT + username) }, scale = 0.98f)
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.PersonOutline, null, Modifier.size(19.dp), tint = colors.textTertiary)
+                Spacer(Modifier.width(16.dp))
+                Text("Open @$username on X", style = Slate.type.bodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (!model.onX) items(rows, key = { "search:$it" }) { text ->
             Row(
                 Modifier
                     .animateItem()

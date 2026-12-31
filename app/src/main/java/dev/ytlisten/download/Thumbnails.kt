@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.XId
 import dev.ytlisten.data.Storage
 import dev.ytlisten.extract.Http
 import kotlinx.coroutines.CancellationException
@@ -67,7 +68,7 @@ object Thumbnails {
     ): File? = cacheLocks.withTrack(out.absolutePath) {
         session?.checkCurrent()
         if (out.hasThumbnail() && sq.hasThumbnail()) return@withTrack out
-        val youtubeUrls = if (SoundCloudId.isTrack(videoId) || NavidromeId.isSong(videoId)) emptyList() else listOf(
+        val youtubeUrls = if (SoundCloudId.isTrack(videoId) || XId.isTrack(videoId) || NavidromeId.isSong(videoId)) emptyList() else listOf(
             "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
             "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
             "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",

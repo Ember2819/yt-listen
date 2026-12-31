@@ -55,18 +55,48 @@ object NavidromeId {
     }
 }
 
+/**
+ * Ids for X (formerly Twitter). A posted video is `x.v.<post>.<n>`, the post's nth video; a livestream and its replay
+ * are `x.b.<broadcast>`. An account is `x-<username>`, lower case, in the places a YouTube channel id goes. X looks
+ * accounts up by username only, and the dash keeps the id valid in library backups, which older versions check.
+ */
+object XId {
+    private val VIDEO = Regex("^x\\.v\\.([0-9]{1,20})\\.([1-9])$")
+    private val BROADCAST = Regex("^x\\.b\\.([A-Za-z0-9]{5,40})$")
+    private val ACCOUNT = Regex("^x-([a-z0-9_]{1,15})$")
+
+    /** The id of [post]'s video number [index], counted from 1, or null when they can't make one. */
+    fun video(post: String, index: Int): String? = "x.v.$post.$index".takeIf { VIDEO.matches(it) }
+    fun broadcast(id: String): String? = "x.b.$id".takeIf { BROADCAST.matches(it) }
+    fun account(username: String): String? = "x-${username.lowercase()}".takeIf { ACCOUNT.matches(it) }
+
+    fun isTrack(id: String) = VIDEO.matches(id) || BROADCAST.matches(id)
+    fun isLivestream(id: String) = BROADCAST.matches(id)
+    fun isAccount(id: String) = ACCOUNT.matches(id)
+
+    /** The post and the number of the video in it, or null when [id] isn't a posted video's. */
+    fun videoParts(id: String): Pair<String, Int>? =
+        VIDEO.matchEntire(id)?.destructured?.let { (post, index) -> post to index.toInt() }
+    fun broadcastPart(id: String): String? = BROADCAST.matchEntire(id)?.groupValues?.get(1)
+    fun username(id: String): String? = ACCOUNT.matchEntire(id)?.groupValues?.get(1)
+
+    /** The page of a video or livestream on X, or null when [id] isn't one. */
+    fun url(id: String): String? = videoParts(id)?.let { (post, index) -> "https://x.com/i/status/$post/video/$index" }
+        ?: broadcastPart(id)?.let { "https://x.com/i/broadcasts/$it" }
+}
+
 /** Items that have a public page to link to. Songs on a private Navidrome server don't. */
 fun isShareable(id: String): Boolean = !NavidromeId.isSong(id)
 
-/** The public page of a saved or playable item: its SoundCloud track or its YouTube video. */
-fun sourceUrl(id: String): String = SoundCloudId.url(id) ?: "https://www.youtube.com/watch?v=$id"
+/** The public page of a saved or playable item: its SoundCloud track, its post on X or its YouTube video. */
+fun sourceUrl(id: String): String = SoundCloudId.url(id) ?: XId.url(id) ?: "https://www.youtube.com/watch?v=$id"
 
-/** A YouTube video as it appears in search results / channel listings, or a SoundCloud track. */
+/** A YouTube video as it appears in search results / channel listings, a SoundCloud track or a video on X. */
 data class VideoItem(
-    val id: String,              // 11-char YouTube video id, a SoundCloudId or a NavidromeId
+    val id: String,              // 11-char YouTube video id, a SoundCloudId, an XId or a NavidromeId
     val title: String,
     val channelName: String,
-    val channelId: String?,      // "UC..." when known
+    val channelId: String?,      // "UC..." or an XId account, when known
     val durationSec: Long,       // -1 if unknown / live
     val thumbnailUrl: String?,
     val viewCount: Long = -1,
@@ -77,14 +107,14 @@ data class VideoItem(
 }
 
 data class ChannelItem(
-    val id: String,              // "UC..." channel id
+    val id: String,              // "UC..." channel id, or an XId account
     val name: String,
     val avatarUrl: String?,
     val subscriberCount: Long = -1,
     val description: String? = null,
     val videoCount: Long = -1,
 ) {
-    val url: String get() = "https://www.youtube.com/channel/$id"
+    val url: String get() = XId.username(id)?.let { "https://x.com/$it" } ?: "https://www.youtube.com/channel/$id"
 }
 
 sealed interface SearchItem {

@@ -21,6 +21,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
+import okio.BufferedSource
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -71,7 +72,8 @@ internal object HlsPlaylist {
 
 /**
  * Downloads an HLS stream into one audio file. MP3 segments simply follow each other; AAC ones are fragments, which
- * are rewritten into an ordinary MP4 so the file can be seeked and other apps can open it.
+ * are rewritten into an ordinary MP4 so the file can be seeked and other apps can open it. Segments that carry video
+ * too (see [TransportStreamAudio]) are stripped to their AAC as they arrive.
  */
 internal class HlsDownloader(
     private val parallel: Int = 4,
@@ -111,7 +113,7 @@ internal class HlsDownloader(
         val files = HlsPlaylist.parse(url, playlist)
         RandomAccessFile(out, "rw").use { sink ->
             sink.setLength(0)
-            val writer = SegmentWriter(sink)
+            val writer = SegmentWriter(sink, audioOnly = stream.ext == "m4a")
             var done = 0
             for (batch in files.chunked(parallel)) {
                 coroutineScope {
@@ -129,7 +131,7 @@ internal class HlsDownloader(
         }
     }
 
-    private inner class SegmentWriter(private val sink: RandomAccessFile) {
+    private inner class SegmentWriter(private val sink: RandomAccessFile, private val audioOnly: Boolean) {
         private val buffer = ByteArray(64 * 1024)
         @Volatile private var writing = false
 
@@ -157,17 +159,22 @@ internal class HlsDownloader(
             val start = writeFile { sink.filePointer }
             writing = true
             try {
-                val input = body.byteStream()
+                val source = body.source()
+                val video = if (audioOnly && isTransportStream(source)) {
+                    TransportStreamAudio { bytes, offset, count -> writeFile { sink.write(bytes, offset, count) } }
+                } else null
+                val input = source.inputStream()
                 var size = 0L
                 while (true) {
                     coroutineContext.ensureActive()
                     val count = input.read(buffer)
                     if (count == -1) break
                     coroutineContext.ensureActive()
-                    writeFile { sink.write(buffer, 0, count) }
+                    if (video != null) video.feed(buffer, count) else writeFile { sink.write(buffer, 0, count) }
                     size += count
                 }
                 checkBodySize(body, size)
+                video?.finish()
             } catch (e: Throwable) {
                 // A retry must begin after the last complete segment.
                 writeFile {
@@ -179,6 +186,13 @@ internal class HlsDownloader(
                 writing = false
             }
         }
+    }
+
+    /** Two sync bytes a packet apart; nothing else a segment can be starts that way. */
+    private fun isTransportStream(source: BufferedSource): Boolean {
+        val next = TransportStreamAudio.PACKET.toLong()
+        val sync = TransportStreamAudio.SYNC.toByte()
+        return source.request(next + 1) && source.buffer[0] == sync && source.buffer[next] == sync
     }
 
     private class PermanentFailure(message: String, cause: IOException? = null) : IOException(message, cause)
@@ -269,7 +283,8 @@ internal class HlsDownloader(
     private companion object {
         const val ATTEMPTS = 4
         const val ORDER_WAIT_MS = 1_000L
-        const val MAX_PLAYLIST_BYTES = 2L * 1024 * 1024
+        /** A day-long livestream lists some 40,000 segments, in over 4 MB. */
+        const val MAX_PLAYLIST_BYTES = 16L * 1024 * 1024
         val REJECTED = setOf(401, 403, 404, 410)
     }
 }

@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.XId
 import dev.ytlisten.extract.YouTubeLinks
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
@@ -227,7 +228,7 @@ private fun FoundChannel(channel: ChannelItem, close: (() -> Unit) -> Unit) {
                 Text(channel.name, style = Slate.type.headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (channel.subscriberCount >= 0) {
                     Text(
-                        "${formatCount(channel.subscriberCount)} subscribers",
+                        "${formatCount(channel.subscriberCount)} ${if (XId.isAccount(channel.id)) "followers" else "subscribers"}",
                         Modifier.padding(top = 4.dp),
                         style = Slate.type.small,
                         color = Slate.colors.textSecondary,
@@ -236,9 +237,9 @@ private fun FoundChannel(channel: ChannelItem, close: (() -> Unit) -> Unit) {
             }
         }
         Spacer(Modifier.height(18.dp))
-        PillButton("Open channel", { close { nav.openChannel(channel.id) } }, Modifier.fillMaxWidth())
+        PillButton(if (XId.isAccount(channel.id)) "Open account" else "Open channel", { close { nav.openChannel(channel.id) } }, Modifier.fillMaxWidth())
         PillButton(
-            if (saved) "Saved" else "Save channel",
+            if (saved) "Saved" else if (XId.isAccount(channel.id)) "Save account" else "Save channel",
             { app.saveChannel(channel) },
             Modifier.fillMaxWidth().padding(top = 8.dp),
             PillStyle.Secondary,

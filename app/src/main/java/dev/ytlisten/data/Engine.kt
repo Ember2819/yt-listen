@@ -14,6 +14,8 @@ import dev.ytlisten.extract.SubsonicNavidromeRepository
 import dev.ytlisten.extract.NewPipeBackend
 import dev.ytlisten.extract.PipedBackend
 import dev.ytlisten.extract.StreamResolver
+import dev.ytlisten.extract.XBackend
+import dev.ytlisten.extract.XClient
 import dev.ytlisten.extract.YtDlpBackend
 import dev.ytlisten.playback.MediaControllerPlayer
 import dev.ytlisten.playback.PlaybackSaveSequence
@@ -41,6 +43,7 @@ class Engine private constructor(context: Context) {
     val piped: PipedBackend by lazy { PipedBackend(app, settings) }
     val invidious: InvidiousBackend by lazy { InvidiousBackend(app) }
     val ytDlp: YtDlpBackend by lazy { YtDlpBackend(app) }
+    val x: XClient by lazy { XClient() }
     val navidromeStore: NavidromeStore by lazy {
         NavidromeStore(
             app,
@@ -51,9 +54,9 @@ class Engine private constructor(context: Context) {
     val navidromeBackend: NavidromeBackend by lazy { NavidromeBackend(navidromeStore) }
     val navidrome: SubsonicNavidromeRepository by lazy { SubsonicNavidromeRepository(navidromeStore) }
     val lyrics by lazy { FreeLyricsRepository(navidromeStore) }
-    val resolver: StreamResolver by lazy { StreamResolver(settings, newPipe, piped, invidious, ytDlp, navidrome = navidromeBackend, onChapters = chapters::remember) }
+    val resolver: StreamResolver by lazy { StreamResolver(settings, newPipe, piped, invidious, ytDlp, navidrome = navidromeBackend, x = XBackend(x), onChapters = chapters::remember) }
     val chapters: ChapterStore by lazy { ChapterStore(storage::chaptersFile) { id -> resolver.resolve(id, lastResort = false).chapters } }
-    val search: ChainSearchRepository by lazy { ChainSearchRepository(newPipe, piped, invidious, resolver) }
+    val search: ChainSearchRepository by lazy { ChainSearchRepository(newPipe, piped, invidious, resolver, x = x) }
 
     val downloads: DownloadScheduler by lazy { DownloadScheduler(app, settings) }
     val library: RoomLibraryRepository by lazy { RoomLibraryRepository(this) }

@@ -62,6 +62,25 @@ class HlsDownloaderTest {
         assertArrayEquals("initAB".toByteArray(), target.readBytes())
     }
 
+    private fun media(name: String) = checkNotNull(javaClass.getResourceAsStream("/media/$name")).use { it.readBytes() }
+
+    @Test fun onlyTheAudioOfALivestreamReplayIsSaved() = runBlocking {
+        val tries = AtomicInteger()
+        server.serve { lines ->
+            when (val path = lines.first().split(' ')[1]) {
+                "/start" -> "200 OK" to media("livestream.m3u8")
+                // A connection cut mid-segment must not leave half of its audio behind.
+                "/livestream0.ts" -> media("livestream0.ts").let {
+                    if (tries.incrementAndGet() == 1) "200 OK" to it.copyOf(188 * 20 + 7) else "200 OK" to it
+                }
+                else -> "200 OK" to media(path.drop(1))
+            }
+        }
+        HlsDownloader().join(stream.copy(ext = "m4a"), target) {}
+        assertEquals(2, tries.get())
+        assertArrayEquals(media("livestream.aac"), target.readBytes())
+    }
+
     @Test fun interruptedHlsCannotBeResumedAsAProgressiveDownload() = runBlocking {
         val meta = File(target.path + ".json")
         val progressive = stream.copy(url = "${server.url}/full", contentLength = 4L, isHls = false)
@@ -279,7 +298,7 @@ class HlsDownloaderTest {
     }
 
     private suspend fun assertOversizedManifestRejected(declaredLength: Boolean) {
-        val manifest = "#EXTM3U\n#${"x".repeat(2 * 1024 * 1024)}\n#EXTINF:1,\nsegment\n#EXT-X-ENDLIST".toByteArray()
+        val manifest = "#EXTM3U\n#${"x".repeat(16 * 1024 * 1024)}\n#EXTINF:1,\nsegment\n#EXT-X-ENDLIST".toByteArray()
         val playlistRequests = AtomicInteger()
         val segmentRequests = AtomicInteger()
         server.serve { lines ->

@@ -167,6 +167,8 @@ class PlaybackService : MediaLibraryService() {
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(30_000)
             .build()
+        // Livestream replays from X carry the picture too. Nothing shows it, so it isn't worth decoding or buffering.
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
         player = ShufflingPlayer(exo) { it.queueOccurrence.takeIf { token -> token != 0L } }
         exo.addListener(listener)
 

@@ -116,6 +116,21 @@ regular YouTube video search, and `extract/TrackMatcher.kt` picks the upload of 
 length within seconds; no unasked-for live/cover/sped-up versions). The matches are ordinary `VideoItem`s, so the
 shared-link sheet, library, downloads and player treat them like any YouTube video.
 
+## X (Twitter) accounts
+`extract/X.kt` reads X the way its site does for someone who isn't signed in: `XClient` asks for a guest token and calls
+the site's own GraphQL queries. There is no login, and private or sign-in-only posts are reported as such. The query ids
+are constants in `XClient`; X answers 404 once it retires one, and the app then says to check for an update. The site's
+Videos and Live tabs need an account, so a channel page is the account's timeline with everything but its own videos and
+livestreams filtered out.
+
+Ids (`XId`) are `x.v.<post>.<n>` for a posted video, `x.b.<broadcast>` for a livestream or its replay, and
+`x-<username>` for an account where a YouTube channel id goes, so saved channels, auto-add and backups need no database
+change. `ChainSearchRepository` and `StreamResolver` send these to `XClient` and `extract/XBackend.kt` only.
+
+Posted videos have audio-only HLS playlists. Livestream replays only come as MPEG-TS with the picture, so the smallest
+one is used: the player disables the video track, and `download/TransportStreamAudio.kt` drops the picture as segments
+arrive. The data is still transferred. X Spaces aren't supported.
+
 ## Navidrome (Subsonic) servers
 `extract/Navidrome.kt` lets the listener stream or download their own music from a Navidrome or Subsonic server.
 `NavidromeRepository` (`core/Contracts.kt`) signs in and browses albums, artists, playlists and search results.
