@@ -64,6 +64,34 @@ class HlsDownloaderTest {
 
     private fun media(name: String) = checkNotNull(javaClass.getResourceAsStream("/media/$name")).use { it.readBytes() }
 
+    @Test fun timestampsBetweenSegmentsOfPlainAudioAreDropped() = runBlocking {
+        // An ID3 tag with a 130-byte body, as YouTube puts at the start of each segment.
+        val tag = "ID3".toByteArray() + byteArrayOf(3, 0, 0, 0, 0, 1, 2) + ByteArray(130) { 'x'.code.toByte() }
+        server.serve { lines ->
+            when (lines.first().split(' ')[1]) {
+                "/start" -> "200 OK" to "#EXTM3U\n#EXTINF:5.0,\n/a\n#EXTINF:5.0,\n/b\n#EXT-X-ENDLIST".toByteArray()
+                "/a" -> "200 OK" to tag + "first".toByteArray()
+                "/b" -> "200 OK" to tag + "second".toByteArray()
+                else -> "404 Not Found" to byteArrayOf()
+            }
+        }
+        HlsDownloader().join(stream.copy(ext = "m4a"), target) {}
+        assertEquals("firstsecond", target.readText())
+        // MP3 players expect such tags.
+        HlsDownloader().join(stream, target) {}
+        assertEquals(2 * tag.size + 11, target.readBytes().size)
+    }
+
+    @Test fun aRecordingYouTubeHasOnlyTheEndOfIsNotSaved() = runBlocking {
+        val list = "#EXTM3U\n#EXTINF:3000.0,\n/a\n#EXTINF:600,\n/a\n#EXT-X-ENDLIST"
+        server.serve { lines -> "200 OK" to (if (" /start " in lines.first()) list else "audio").toByteArray() }
+        val ended = stream.copy(durationSec = 9_000, mayBePartial = true)
+        val error = runCatching { HlsDownloader().join(ended, target) {} }.exceptionOrNull()
+        assertTrue("$error", error is IOException && "still processing" in error.message.orEmpty())
+        HlsDownloader().join(ended.copy(durationSec = 3_605), target) {}
+        assertEquals("audioaudio", target.readText())
+    }
+
     @Test fun onlyTheAudioOfALivestreamReplayIsSaved() = runBlocking {
         val tries = AtomicInteger()
         server.serve { lines ->

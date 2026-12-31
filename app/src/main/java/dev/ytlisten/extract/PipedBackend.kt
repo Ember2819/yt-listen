@@ -156,6 +156,24 @@ class PipedBackend(context: Context, private val settings: SettingsRepository) :
         }
     }
 
+    private data class LivestreamCursor(val tab: String, val nextpage: String)
+
+    override suspend fun channelLivestreams(channelId: String, page: Any?): Page<VideoItem> {
+        val cursor = page as? LivestreamCursor
+        // A channel's other tabs are opened with what its first page says about them.
+        val tab = cursor?.tab ?: api("/channel/${enc(channelId)}") { o, _ ->
+            o ?: throw java.io.IOException("Malformed channel response")
+            o.arrAt("tabs").orEmpty().mapNotNull { it.obj() }.firstOrNull { it.str("name") == "livestreams" }?.str("data").orEmpty()
+        }
+        if (tab.isEmpty()) return Page(emptyList(), null)
+        val path = if (cursor == null) "/channels/tabs?data=${enc(tab)}" else "/channels/tabs/nextpage?data=${enc(tab)}&nextpage=${enc(cursor.nextpage)}"
+        return api(path) { o, _ ->
+            val content = o?.arrAt("content") ?: throw java.io.IOException("Malformed channel response")
+            val videos = content.mapNotNull { it.obj() }.filterNot { isScheduled(it) }.mapNotNull { mapVideo(it, null, channelId) }
+            Page(videos, o.str("nextpage")?.let { LivestreamCursor(tab, it) })
+        }
+    }
+
     // ---- playlists ----
 
     private data class PlaylistCursor(val nextpage: String)
@@ -182,7 +200,6 @@ class PipedBackend(context: Context, private val settings: SettingsRepository) :
         val (r, base) = pool.withInstance(override(), perInstanceTimeoutMs = 12_000) { base ->
             val o = Http.apiClient.getJson("$base/streams/$videoId").obj() ?: throw java.io.IOException("Malformed response")
             o.str("error")?.let { throw java.io.IOException(o.str("message")?.lineSequence()?.firstOrNull() ?: it) }
-            if (o.bool("livestream") == true) throw IllegalStateException("Live streams can't be saved")
             val candidates = o.arrAt("audioStreams")?.mapNotNull { it.obj() }
                 ?.filter { s -> s.str("url") != null && s.bool("videoOnly") != true }
                 ?.filter { s -> s.str("audioTrackType").let { it == null || it.equals("ORIGINAL", true) } }
@@ -204,10 +221,13 @@ class PipedBackend(context: Context, private val settings: SettingsRepository) :
                         isOpus = "opus" in (s.str("codec") ?: "") || fmt.contains("OPUS", true),
                     )
                 } ?: emptyList()
-            val best = AudioPicker.pick(candidates, quality) ?: throw IllegalStateException("No audio streams found")
+            val live = o.bool("livestream") == true
+            val best = (if (live) null else AudioPicker.pick(candidates, quality)) ?: HlsMaster.candidate(o.str("hls"), quality) ?: throw IllegalStateException("No audio streams found")
             best to o
         }
         val (best, o) = r
+        val live = o.bool("livestream") == true
+        val duration = if (live) -1 else o.long("duration") ?: -1
         return ResolvedStream(
             url = best.url,
             mimeType = best.mimeType,
@@ -220,13 +240,23 @@ class PipedBackend(context: Context, private val settings: SettingsRepository) :
             title = o.str("title"),
             channelName = o.str("uploader"),
             channelId = o.str("uploaderUrl")?.substringAfterLast('/')?.takeIf { YouTubeLinks.isChannelId(it) },
-            durationSec = o.long("duration") ?: -1,
+            durationSec = duration,
             thumbnailUrl = o.str("thumbnailUrl"),
+            isLive = live,
+            isHls = best.isHls,
+            mayBePartial = best.isHls && !live,
+            lifetimeMs = LIVE_LIFETIME_MS.takeIf { live },
             chapters = Chapters.of(
                 o.arrAt("chapters").orEmpty().mapNotNull { it.obj() }.mapNotNull { c -> c.long("start")?.let { Chapter(it * 1000, c.str("title").orEmpty()) } },
                 o.str("description"),
-                o.long("duration") ?: -1,
+                duration,
             ),
         )
+    }
+
+    companion object {
+        /** A stream that hasn't started has no length, like a live one, but is dated when it is due. */
+        internal fun isScheduled(o: JsonObject, now: Long = System.currentTimeMillis()): Boolean =
+            (o.long("duration") ?: -1) < 0 && (o.long("uploaded") ?: -1) > now
     }
 }

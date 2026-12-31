@@ -151,6 +151,42 @@ class LiveSmokeTest {
         }
     }
 
+    @Test fun youtubeLivestreamsListPlayAndDownload() = runBlocking {
+        live()
+        val np = NewPipeBackend()
+        // A channel that is often live, with plenty of past streams.
+        val nsf = "UCSUu1lih2RifWkKtDOJdsBA"
+        val page = np.channelLivestreams(nsf, null)
+        val items = page.items + (page.nextPage?.let { np.channelLivestreams(nsf, it).items } ?: emptyList())
+        println("STREAMS: ${page.items.size} + ${items.size - page.items.size}, live: ${items.count { it.isLive }}")
+        items.take(8).forEach { println("STREAMS:   ${it.id} ${it.durationSec}s live=${it.isLive} ${it.uploadedText} \"${it.title}\"") }
+        assertTrue(items.size > page.items.size)
+        assertTrue(items.all { it.isLive || it.durationSec > 0 })
+
+        val past = items.first { !it.isLive && it.durationSec in 60..20_000 }
+        val recording = np.resolve(past.id, AudioQuality.DATA_SAVER)
+        println("STREAMS: past ${past.id} ${recording.ext} ${recording.contentLength} bytes hls=${recording.isHls}")
+        assertTrue(!recording.isLive && recording.durationSec > 0)
+        val head = Http.client.newCall(okhttp3.Request.Builder().url(recording.url).apply { recording.headers.forEach { (k, v) -> header(k, v) } }.header("Range", "bytes=0-999").build()).await().use { it.code }
+        assertEquals(206, head)
+
+        // Always on.
+        val radio = np.channelLivestreams("UCSJ4gkVC6NrvII8umztf0Ow", null).items.first { it.isLive }
+        val onAir = np.resolve(radio.id, AudioQuality.BEST)
+        println("STREAMS: live ${radio.id} ${onAir.bitrate}bps live=${onAir.isLive} hls=${onAir.isHls} \"${onAir.title}\"")
+        assertTrue(onAir.isLive && onAir.isHls && onAir.durationSec == -1L)
+        val dir = kotlin.io.path.createTempDirectory("ytlisten-live").toFile()
+        try {
+            val saved = runCatching { dev.ytlisten.download.HlsDownloader().join(onAir, File(dir, "a")) {} }
+            assertTrue("${saved.exceptionOrNull()}", saved.exceptionOrNull() is StillLiveException)
+        } finally {
+            dir.deleteRecursively()
+        }
+        // One without a Live tab.
+        val none = np.channelLivestreams("UCuAXFkgsw1L7xaCfnd5JJOw", null)
+        println("STREAMS: Rick Astley ${none.items.size}")
+    }
+
     @Test fun probeApiInstances() = runBlocking {
         live()
         // Informational: which public Piped / Invidious instances currently answer stream requests.

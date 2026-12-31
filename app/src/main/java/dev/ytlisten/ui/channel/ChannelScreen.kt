@@ -189,7 +189,7 @@ fun ChannelScreen(channelId: String) {
                             Modifier.weight(1f),
                             count = if (model.shown.isEmpty()) null else "${model.shown.size}${if (model.nextPage != null) "+" else ""}",
                         )
-                        if (model.shown.isNotEmpty()) {
+                        if (model.addable.isNotEmpty()) {
                             CircleIconButton(
                                 if (model.selecting) Icons.Rounded.Close else Icons.Rounded.Checklist,
                                 if (model.selecting) "Stop selecting" else "Select videos",
@@ -200,12 +200,12 @@ fun ChannelScreen(channelId: String) {
                         }
                     }
                 }
-                if (onX) item(key = "kinds") {
+                item(key = "kinds") {
                     Column(Modifier.padding(horizontal = 20.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            UploadKind.entries.forEach { kind -> Chip(kind.label, model.kind == kind, { model.selectKind(kind) }) }
+                            model.kinds.forEach { kind -> Chip(kind.label, model.kind == kind, { model.selectKind(kind) }) }
                         }
-                        if (model.kind == UploadKind.LIVESTREAMS) {
+                        if (onX && model.kind == UploadKind.LIVESTREAMS) {
                             Text(
                                 "X sends replays with the picture, so an hour can use up to 500 MB of data. Listen keeps only the audio.",
                                 Modifier.padding(top = 4.dp, bottom = 6.dp),
@@ -247,6 +247,7 @@ fun ChannelScreen(channelId: String) {
                     model.shown.isEmpty() && nextPage != null -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
                     model.shown.isEmpty() -> item(key = "noVideos") {
                         when {
+                            !onX && model.kind == UploadKind.LIVESTREAMS -> EmptyState(Illustration.Wave, "No livestreams", "This channel isn't live and has no past streams to play.")
                             !onX -> EmptyState(Illustration.Wave, "No videos", "This channel hasn't published anything we can play.")
                             model.kind == UploadKind.LIVESTREAMS -> EmptyState(Illustration.Wave, "No livestreams", "None of the posts X shows signed-out visitors has a livestream you can replay.")
                             else -> EmptyState(Illustration.Wave, "No videos", "None of the posts X shows signed-out visitors has a video.")
@@ -273,7 +274,7 @@ fun ChannelScreen(channelId: String) {
             DockedBar {
                 Text("${model.selection.size} selected", Modifier.weight(1f).padding(start = 12.dp), style = Slate.type.bodyStrong, maxLines = 1)
                 PillButton(
-                    if (model.selection.size == model.shown.size) "None" else "All",
+                    if (model.selection.size == model.addable.size) "None" else "All",
                     model::toggleAll,
                     style = PillStyle.Ghost,
                 )
@@ -285,11 +286,11 @@ fun ChannelScreen(channelId: String) {
     menu?.let { VideoActionsSheet(it, onDismiss = { menu = null }, showChannelAction = false) }
     if (confirmAll && details != null) {
         ConfirmDialog(
-            title = "Add ${plural(model.shown.size, if (model.kind == UploadKind.LIVESTREAMS) "livestream" else "video")}?",
+            title = "Add ${plural(model.addable.size, if (model.kind == UploadKind.LIVESTREAMS) "livestream" else "video")}?",
             body = "Everything listed so far from ${details.channel.name} will be added and its audio downloaded." +
                 if (model.nextPage != null) " Scroll further to include older uploads." else "",
             confirmLabel = "Add all",
-            onConfirm = { app.addAll(model.shown.map { it.withChannel(details) }) },
+            onConfirm = { app.addAll(model.addable.map { it.withChannel(details) }) },
             onDismiss = { confirmAll = false },
         )
     }

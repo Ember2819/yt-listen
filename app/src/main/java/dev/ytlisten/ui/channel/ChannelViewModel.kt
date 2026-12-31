@@ -25,8 +25,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Which of an account's items to list. Only accounts on X mix videos and livestreams in one place. */
+/**
+ * Which of a channel's items to list. An account on X lists everything it posts together, so one kind is picked out of
+ * that; YouTube has a list of each.
+ */
 enum class UploadKind(val label: String) { ALL("All"), VIDEOS("Videos"), LIVESTREAMS("Livestreams") }
+
+/** Stands for the first page of a list that hasn't been opened. */
+private object FirstPage
 
 /** Pages without anything of the chosen kind to read before asking whether to go on. */
 private const val MAX_BARREN_PAGES = 3
@@ -42,21 +48,50 @@ class ChannelViewModel(
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var videos by mutableStateOf<List<VideoItem>>(emptyList())
+
+    /** One of the channel's lists and how far it has been read. */
+    private class Listing {
+        var items by mutableStateOf<List<VideoItem>>(emptyList())
+        var nextPage by mutableStateOf<Any?>(null)
+        var loadingMore by mutableStateOf(false)
+        var moreError by mutableStateOf<String?>(null)
+        var pagingPaused by mutableStateOf(false)
+        val consumedPages = mutableSetOf<Any>()
+        var barrenPages = 0
+        var job: Job? = null
+
+        fun reset(items: List<VideoItem>, nextPage: Any?) {
+            this.items = items.distinctBy { it.id }
+            this.nextPage = nextPage
+            moreError = null
+            pagingPaused = false
+            consumedPages.clear()
+            barrenPages = 0
+        }
+
+        fun cancel() {
+            job?.cancel()
+            loadingMore = false
+        }
+    }
+
+    private val onX = XId.isAccount(channelId)
+    val kinds: List<UploadKind> = if (onX) UploadKind.entries else listOf(UploadKind.VIDEOS, UploadKind.LIVESTREAMS)
+    var kind by mutableStateOf(kinds.first())
         private set
-    var kind by mutableStateOf(UploadKind.ALL)
-        private set
+    private val uploads = Listing()
+    private val livestreams = Listing()
+    private val listing get() = if (!onX && kind == UploadKind.LIVESTREAMS) livestreams else uploads
+
+    val videos get() = listing.items
     /** The loaded [videos] of the chosen [kind]. */
-    val shown by derivedStateOf { videos.filter { it.isKind(kind) } }
-    private var barrenPages = 0
-    var nextPage by mutableStateOf<Any?>(null)
-        private set
-    var loadingMore by mutableStateOf(false)
-        private set
-    var moreError by mutableStateOf<String?>(null)
-        private set
-    var pagingPaused by mutableStateOf(false)
-        private set
+    val shown by derivedStateOf { if (onX) videos.filter { it.isKind(kind) } else videos }
+    /** Those that can be added to the library. A stream has to end first. */
+    val addable by derivedStateOf { shown.filterNot { it.isLive } }
+    val nextPage get() = listing.nextPage
+    val loadingMore get() = listing.loadingMore
+    val moreError get() = listing.moreError
+    val pagingPaused get() = listing.pagingPaused
 
     var selecting by mutableStateOf(false)
         private set
@@ -64,8 +99,6 @@ class ChannelViewModel(
         private set
 
     private var loadJob: Job? = null
-    private var moreJob: Job? = null
-    private val consumedPages = mutableSetOf<Any>()
 
     /** Null until saved-channel membership has loaded. */
     val savedChannels: StateFlow<List<SavedChannel>?> = deps.library.channels()
@@ -77,9 +110,9 @@ class ChannelViewModel(
 
     fun load() {
         loadJob?.cancel()
-        moreJob?.cancel()
+        uploads.cancel()
+        livestreams.cancel()
         loading = true
-        loadingMore = false
         error = null
         loadJob = viewModelScope.launch {
             val request = attempt { deps.search.channel(channelId) }
@@ -87,12 +120,8 @@ class ChannelViewModel(
             request.fold(
                 onSuccess = {
                     details = it
-                    consumedPages.clear()
-                    videos = it.videos.items.distinctBy { video -> video.id }
-                    nextPage = it.videos.nextPage
-                    moreError = null
-                    pagingPaused = false
-                    barrenPages = 0
+                    uploads.reset(it.videos.items, it.videos.nextPage)
+                    livestreams.reset(emptyList(), FirstPage)
                     if (videos.isEmpty()) {
                         stopSelecting()
                     } else if (selection.isNotEmpty()) {
@@ -107,36 +136,43 @@ class ChannelViewModel(
 
     fun loadMore(retry: Boolean = false) {
         val id = details?.channel?.id ?: return
-        val token = nextPage ?: return
-        if (loading || loadingMore || (!retry && (moreError != null || pagingPaused))) return
-        loadingMore = true
-        if (retry) barrenPages = 0
-        val current = videos
-        moreJob = viewModelScope.launch {
+        val list = listing
+        val token = list.nextPage ?: return
+        if (loading || list.loadingMore || (!retry && (list.moreError != null || list.pagingPaused))) return
+        list.loadingMore = true
+        if (retry) list.barrenPages = 0
+        list.job = viewModelScope.launch {
             loadNextPages(
-                current, token, consumedPages, VideoItem::id,
-                fetch = { deps.search.channelVideos(id, it) },
+                list.items, token, list.consumedPages, VideoItem::id,
+                fetch = {
+                    val page = it.takeIf { it != FirstPage }
+                    if (list === livestreams) deps.search.channelLivestreams(id, page) else deps.search.channelVideos(id, page)
+                },
             ) { page, keepLoading, paused ->
-                val before = shown.size
-                videos = page.items
-                nextPage = page.nextPage
-                moreError = null
-                barrenPages = if (shown.size > before) 0 else barrenPages + 1
-                pagingPaused = paused || (!keepLoading && page.nextPage != null && barrenPages >= MAX_BARREN_PAGES)
-                loadingMore = keepLoading
+                val before = list.items.count { it.isWanted() }
+                list.items = page.items
+                list.nextPage = page.nextPage
+                list.moreError = null
+                list.barrenPages = if (list.items.count { it.isWanted() } > before) 0 else list.barrenPages + 1
+                list.pagingPaused = paused || (!keepLoading && page.nextPage != null && list.barrenPages >= MAX_BARREN_PAGES)
+                list.loadingMore = keepLoading
             }.onFailure {
-                moreError = friendlyError(it)
-                pagingPaused = false
-                loadingMore = false
+                list.moreError = friendlyError(it)
+                list.pagingPaused = false
+                list.loadingMore = false
             }
         }
     }
 
+    private fun VideoItem.isWanted() = !onX || isKind(kind)
+
     fun selectKind(value: UploadKind) {
         if (value == kind) return
         kind = value
-        barrenPages = 0
-        pagingPaused = false
+        if (onX) {
+            uploads.barrenPages = 0
+            uploads.pagingPaused = false
+        }
         stopSelecting()
     }
 
@@ -165,7 +201,7 @@ class ChannelViewModel(
     fun startSelecting(initial: String? = null) {
         if (videos.isEmpty()) return
         selecting = true
-        if (initial != null && videos.any { it.id == initial }) selection = selection + initial
+        if (initial != null && addable.any { it.id == initial }) selection = selection + initial
     }
 
     fun stopSelecting() {
@@ -174,12 +210,12 @@ class ChannelViewModel(
     }
 
     fun toggle(id: String) {
-        if (videos.none { it.id == id }) return
+        if (addable.none { it.id == id }) return
         selection = if (id in selection) selection - id else selection + id
     }
 
     fun toggleAll() {
-        selection = if (selection.size == shown.size) emptySet() else shown.mapTo(HashSet()) { it.id }
+        selection = if (selection.size == addable.size) emptySet() else addable.mapTo(HashSet()) { it.id }
     }
 
     fun addSelected() {

@@ -127,7 +127,8 @@ class StreamResolver(
             }
         }) { it.resolve(videoId, q) }
         cache.put(videoId, stream, q, sessionId)
-        onChapters(videoId, stream.chapters)
+        // A live stream has none yet, which says nothing about its recording.
+        if (!stream.isLive) onChapters(videoId, stream.chapters)
         return stream
     }
 
@@ -189,18 +190,25 @@ class ChainSearchRepository(
 
     override suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem> {
         XId.username(channelId)?.let { return x.videos(it, page as? XClient.Cursor) }
+        return channelPage("channel videos", page) { b, cursor -> b.channelVideos(channelId, cursor) }
+    }
+
+    override suspend fun channelLivestreams(channelId: String, page: Any?): Page<VideoItem> =
+        channelPage("livestreams", page) { b, cursor -> b.channelLivestreams(channelId, cursor) }
+
+    private suspend fun channelPage(what: String, page: Any?, read: suspend (ChannelBackend, cursor: Any?) -> Page<VideoItem>): Page<VideoItem> {
         if (page is PageToken) {
             val b = channelBackends.first { it.name == page.backend }
             val r = try {
-                withTimeout(timeout(b)) { b.channelVideos(channelId, page.cursor) }
+                withTimeout(timeout(b)) { read(b, page.cursor) }
             } catch (e: CancellationException) {
-                if (e is TimeoutCancellationException) throw Chain.failed("channel videos", listOf(b.name to e)) else throw e
+                if (e is TimeoutCancellationException) throw Chain.failed(what, listOf(b.name to e)) else throw e
             } catch (e: Throwable) {
-                throw Chain.failed("channel videos", listOf(b.name to e))
+                throw Chain.failed(what, listOf(b.name to e))
             }
             return r.wrap(b.name)
         }
-        val (r, b) = Chain.firstSuccess("channel videos", channelBackends, ::timeout) { it.channelVideos(channelId, null) }
+        val (r, b) = Chain.firstSuccess(what, channelBackends, ::timeout) { read(it, null) }
         return r.wrap(b.name)
     }
 

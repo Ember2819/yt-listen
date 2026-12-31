@@ -7,6 +7,7 @@ import android.media.MediaMuxer
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.HttpStatusException
 import dev.ytlisten.extract.ResolvedStream
+import dev.ytlisten.extract.StillLiveException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -65,9 +66,12 @@ internal object HlsPlaylist {
         }
         if (awaitingSegment) throw IOException("Missing HLS segment")
         if (segments.isEmpty()) throw IOException("The HLS playlist is empty")
-        if ("#EXT-X-ENDLIST" !in lines) throw IOException("Live streams can't be saved")
+        if ("#EXT-X-ENDLIST" !in lines) throw StillLiveException()
         return listOfNotNull(init) + segments
     }
+
+    fun durationSec(text: String): Double =
+        text.lineSequence().filter { it.startsWith("#EXTINF:") }.sumOf { it.substring(8).substringBefore(',').trim().toDoubleOrNull() ?: 0.0 }
 }
 
 /**
@@ -111,6 +115,9 @@ internal class HlsDownloader(
             response.request.url.toString() to bytes.decodeToString()
         }
         val files = HlsPlaylist.parse(url, playlist)
+        if (stream.mayBePartial && HlsPlaylist.durationSec(playlist) < stream.durationSec * 0.95) {
+            throw PermanentFailure("YouTube is still processing this stream. Try again later.")
+        }
         RandomAccessFile(out, "rw").use { sink ->
             sink.setLength(0)
             val writer = SegmentWriter(sink, audioOnly = stream.ext == "m4a")
@@ -163,8 +170,8 @@ internal class HlsDownloader(
                 val video = if (audioOnly && isTransportStream(source)) {
                     TransportStreamAudio { bytes, offset, count -> writeFile { sink.write(bytes, offset, count) } }
                 } else null
+                var size = if (audioOnly) skipId3(source) else 0L
                 val input = source.inputStream()
-                var size = 0L
                 while (true) {
                     coroutineContext.ensureActive()
                     val count = input.read(buffer)
@@ -193,6 +200,17 @@ internal class HlsDownloader(
         val next = TransportStreamAudio.PACKET.toLong()
         val sync = TransportStreamAudio.SYNC.toByte()
         return source.request(next + 1) && source.buffer[0] == sync && source.buffer[next] == sync
+    }
+
+    /**
+     * Segments of plain AAC each start with an ID3 tag saying when they play. In the middle of a file it would only
+     * be mistaken for damaged audio. Returns the bytes skipped.
+     */
+    private fun skipId3(source: BufferedSource): Long {
+        if (!source.request(10) || source.buffer.snapshot(3).utf8() != "ID3") return 0
+        val size = (6L..9L).fold(0L) { total, i -> total shl 7 or (source.buffer[i].toLong() and 0x7f) } + 10
+        source.skip(size)
+        return size
     }
 
     private class PermanentFailure(message: String, cause: IOException? = null) : IOException(message, cause)

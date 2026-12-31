@@ -276,7 +276,7 @@ class ChannelViewModelTest {
         val clip = video("x.v.1.1")
         val live = video("x.b.live01")
         val requests = mutableListOf<Any?>()
-        createModel(firstPage = { details(listOf(clip, live), 1) }) { token ->
+        createModel(firstPage = { details(listOf(clip, live), 1) }, id = "x-account") { token ->
             requests += token
             val n = token as Int
             Page(listOf(video(if (n == 5) "x.b.live05" else "x.v.9.$n")), if (n < 6) n + 1 else null)
@@ -308,15 +308,68 @@ class ChannelViewModelTest {
         assertEquals(model.videos, model.shown)
     }
 
+    @Test fun aYouTubeChannelsLivestreamsAreAListOfTheirOwn() = runTest {
+        val onAir = video("onair").copy(isLive = true, durationSec = -1)
+        val requests = mutableListOf<Any?>()
+        var fail = true
+        createModel(
+            firstPage = { details(listOf(first), "more videos") },
+            livestreams = { page ->
+                requests += page
+                when {
+                    fail -> throw IOException()
+                    page == null -> Page(listOf(onAir, second), "older")
+                    else -> Page(listOf(third), null)
+                }
+            },
+        ) { Page(listOf(video("fourth")), null) }
+        runCurrent()
+        assertEquals(listOf(UploadKind.VIDEOS, UploadKind.LIVESTREAMS), model.kinds)
+        assertEquals(listOf(first), model.shown)
+        assertTrue(requests.isEmpty())
+
+        // Opened, its first page is still to come, and a failure can be retried.
+        model.selectKind(UploadKind.LIVESTREAMS)
+        assertTrue(model.shown.isEmpty())
+        assertNotNull(model.nextPage)
+        model.loadMore(); runCurrent()
+        assertNotNull(model.moreError)
+        fail = false
+        model.loadMore(retry = true); runCurrent()
+        assertEquals(listOf(onAir, second), model.shown)
+        assertEquals("older", model.nextPage)
+
+        // What is still on can't be saved, so it isn't selected with the rest.
+        model.startSelecting(onAir.id)
+        assertTrue(model.selection.isEmpty())
+        model.toggle(onAir.id)
+        model.toggleAll()
+        assertEquals(setOf(second.id), model.selection)
+
+        // Each list keeps its own place.
+        model.selectKind(UploadKind.VIDEOS)
+        assertEquals(listOf(first), model.shown)
+        assertEquals("more videos", model.nextPage)
+        model.loadMore(); runCurrent()
+        assertEquals(listOf(first.id, "fourth"), model.shown.map { it.id })
+        model.selectKind(UploadKind.LIVESTREAMS)
+        model.loadMore(); runCurrent()
+        assertEquals(listOf(onAir, second, third), model.shown)
+        assertEquals(listOf(null, null, "older"), requests)
+        assertNull(model.nextPage)
+    }
+
     private fun createModel(
         firstPage: suspend () -> ChannelDetails,
         library: LibraryRepository? = null,
+        id: String = "@handle",
+        livestreams: suspend (Any?) -> Page<VideoItem> = { error("Unexpected livestreams request") },
         more: suspend (Any?) -> Page<VideoItem>,
     ) {
         val base = FakeContainer.create(empty = true)
         val search = object : SearchRepository by base.search {
             override suspend fun channel(channelIdOrUrl: String): ChannelDetails {
-                assertEquals("@handle", channelIdOrUrl)
+                assertEquals(id, channelIdOrUrl)
                 return firstPage()
             }
 
@@ -324,10 +377,15 @@ class ChannelViewModelTest {
                 assertEquals(resolvedChannel.id, channelId)
                 return more(page)
             }
+
+            override suspend fun channelLivestreams(channelId: String, page: Any?): Page<VideoItem> {
+                assertEquals(resolvedChannel.id, channelId)
+                return livestreams(page)
+            }
         }
         val deps = UiDeps(base.settings, search, library ?: base.library, base.player)
         app = AppViewModel(deps)
-        model = ChannelViewModel("@handle", deps, app)
+        model = ChannelViewModel(id, deps, app)
     }
 
     private fun details(items: List<VideoItem>, token: Any?) = ChannelDetails(resolvedChannel, null, Page(items, token))

@@ -16,6 +16,7 @@ import dev.ytlisten.core.QueuePlaylistEntry
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.isLiveStream
 import dev.ytlisten.core.canSaveQueue
 import dev.ytlisten.core.sameQueueIds
 import dev.ytlisten.core.sourceUrl
@@ -89,6 +90,7 @@ sealed interface LinkState {
 }
 
 private const val UNDO_WINDOW_MS = 5000L
+private const val STILL_LIVE_MESSAGE = "Still live. You can save it once the stream has ended."
 private const val OFFLINE_PLAYBACK_MESSAGE = "Connect to the internet to stream these tracks."
 
 /** A not-yet-saved video, shaped as a Track so the player can stream it. */
@@ -119,6 +121,7 @@ fun Track.asVideo(): VideoItem = VideoItem(
     channelId = channelId,
     durationSec = durationSec,
     thumbnailUrl = thumbnailUrl,
+    isLive = isLiveStream,
 )
 
 private fun Track.asQueuePlaylistItem(): VideoItem {
@@ -254,6 +257,7 @@ class AppViewModel internal constructor(
     }
 
     fun add(video: VideoItem) {
+        if (video.isLive) return message(STILL_LIVE_MESSAGE, durationMs = 4000)
         requestNotifications()
         if (video.id in hiddenIds.value) {
             restore(setOf(video.id))
@@ -270,8 +274,9 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun addAll(videos: List<VideoItem>) {
-        if (videos.isEmpty()) return
+    fun addAll(all: List<VideoItem>) {
+        val videos = all.filterNot { it.isLive }
+        if (videos.isEmpty()) return if (all.isEmpty()) Unit else message(STILL_LIVE_MESSAGE, durationMs = 4000)
         requestNotifications()
         perform("Couldn't add those videos") {
             restore(videos.map { it.id }.toSet().intersect(hiddenIds.value))

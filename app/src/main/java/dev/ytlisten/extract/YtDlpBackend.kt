@@ -94,7 +94,8 @@ class YtDlpBackend(private val context: Context) : StreamBackend {
         val out = runKillable(processId) { YoutubeDL.getInstance().execute(request, processId).out }
         val o = Http.json.parseToJsonElement(out.lineSequence().first { it.trimStart().startsWith("{") }).obj()
             ?: throw java.io.IOException("yt-dlp returned no data")
-        if (o.bool("is_live") == true) throw IllegalStateException("Live streams can't be saved")
+        val live = o.bool("is_live") == true
+        val hls = o.str("protocol")?.startsWith("m3u8") == true
         val url = o.str("url") ?: throw java.io.IOException("yt-dlp returned no URL")
         val ext = when (val e = o.str("ext")) { "m4a", "mp4" -> "m4a"; "webm" -> "webm"; null -> "m4a"; else -> e }
         val headers = o.objAt("http_headers")?.let { h ->
@@ -113,7 +114,11 @@ class YtDlpBackend(private val context: Context) : StreamBackend {
             title = o.str("title"),
             channelName = o.str("channel") ?: o.str("uploader"),
             channelId = o.str("channel_id"),
-            durationSec = o.long("duration") ?: -1,
+            durationSec = if (live) -1 else o.long("duration") ?: -1,
+            isLive = live,
+            isHls = hls,
+            mayBePartial = hls && !live,
+            lifetimeMs = LIVE_LIFETIME_MS.takeIf { live },
             thumbnailUrl = o.str("thumbnail"),
             chapters = Chapters.of(
                 o.arrAt("chapters").orEmpty().mapNotNull { it.obj() }.mapNotNull { c ->
