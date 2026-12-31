@@ -29,6 +29,7 @@
 - Ask Android Auto to play a saved song, artist or playlist by name. A general play request resumes your queue
 - Use **Settings → Library backup** to export a compressed `.listen` file or merge one into your library. It includes tracks, favourites, ordered playlists, saved channels and per-track play history. Audio, playlist pins and sign-in details stay on the device
 - Play and download music straight from SoundCloud: share, paste or copy a link to a track, set or artist. Tracks SoundCloud doesn't stream freely (Go+, DRM-protected or blocked in your region) are found on YouTube instead
+- Browse a YouTube channel’s past streams under **Livestreams** and play or save them like any video. Tune in while a stream is on, go back up to an hour where the channel allows it, and return with **Go to live**. A stream can be saved once it has ended
 - Open someone’s videos and past livestreams on X: choose **X** in Search and enter their username. Play them, save them for offline or follow the account like a YouTube channel. Links to posts, livestreams and accounts open too. You see what X shows visitors who aren’t signed in, so private accounts, sensitive posts and some older posts are missing
 - Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
 - The main Search tab searches YouTube, and opens X accounts by username. Library filters work offline

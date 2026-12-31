@@ -110,6 +110,7 @@ class PlaybackService : MediaLibraryService() {
     private var favoriteJob: Job? = null
     /** The volume to return to while the sleep timer is fading out. */
     private var fadingFrom: Float? = null
+    private lateinit var live: LivePlayback
     private val bookmarks by lazy {
         val appEngine = engine
         PlaybackBookmarks(
@@ -170,6 +171,8 @@ class PlaybackService : MediaLibraryService() {
         // Livestream replays from X carry the picture too. Nothing shows it, so it isn't worth decoding or buffering.
         exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
         player = ShufflingPlayer(exo) { it.queueOccurrence.takeIf { token -> token != 0L } }
+        live = LivePlayback(exo, scope)
+        exo.addListener(live)
         exo.addListener(listener)
 
         val sessionActivity = PendingIntent.getActivity(
@@ -214,6 +217,7 @@ class PlaybackService : MediaLibraryService() {
         }
         stopListening()
         exo.removeListener(listener)
+        exo.removeListener(live)
         exo.release()
         playerReleased.complete(Unit)
         haptics.release()
@@ -329,7 +333,9 @@ class PlaybackService : MediaLibraryService() {
 
     private fun snapshot(ended: Boolean): PlaybackSnapshot {
         val queue = queueForSave()
-        val start = QueueStart.forSave(exo.currentMediaItemIndex, exo.currentPosition, ended)
+        // A place in a livestream is only good for as long as it stays loaded.
+        val position = if (exo.isCurrentMediaItemLive) 0 else exo.currentPosition
+        val start = QueueStart.forSave(exo.currentMediaItemIndex, position, ended)
         return PlaybackSnapshot(
             queueIds = queue.ids,
             streams = queue.streams,
@@ -352,7 +358,7 @@ class PlaybackService : MediaLibraryService() {
         val current = exo.currentMediaItem
         val id = current?.mediaId
         val pos = exo.currentPosition
-        val dur = exo.duration
+        val dur = if (exo.isCurrentMediaItemLive) C.TIME_UNSET else exo.duration
         // The queued write only needs captured playback data and the process-wide engine.
         val appEngine = engine
         bookmarks.enqueueQueueSave(current?.bookmarkItem()?.takeUnless { ended }, snap.positionMs) { position, settled ->
@@ -389,7 +395,7 @@ class PlaybackService : MediaLibraryService() {
                 if (items.isEmpty() || exo.mediaItemCount > 0 || revision != queueRevision) return@launch
                 val start = snap.startIn(items)
                 applyingRestore = true
-                exo.setMediaItems(items, start.index, start.positionMs)
+                exo.setMediaItems(items, start.index, startPosition(start.positionMs))
                 player.restoreShuffleFlag(snap.shuffle, snap.originalOrder, snap.originalOrderIndices, snap.queueIds)
                 exo.repeatMode = snap.repeat.toPlayer()
                 exo.setPlaybackSpeed(snap.speed.coerceIn(0.25f, 3f))
@@ -591,6 +597,7 @@ class PlaybackService : MediaLibraryService() {
                 generateSequence<Throwable>(error) { it.cause }.any { it is AllSourcesFailedException && it.isNetworkOnly } ||
                 ErrorText.isNetwork(error)
             val wasPlaying = exo.playWhenReady
+            live.leave()
             when {
                 errorRetries < MAX_ERROR_RETRIES -> {
                     errorRetries++

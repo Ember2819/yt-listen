@@ -116,6 +116,23 @@ regular YouTube video search, and `extract/TrackMatcher.kt` picks the upload of 
 length within seconds; no unasked-for live/cover/sped-up versions). The matches are ordinary `VideoItem`s, so the
 shared-link sheet, library, downloads and player treat them like any YouTube video.
 
+### YouTube livestreams
+
+A channel's Live tab is a list of its own (`SearchRepository.channelLivestreams`), because YouTube leaves streams out of
+its videos. Streams that haven't started are dropped: NewPipe and Piped list them as videos without a length, dated in
+the future.
+
+A live stream resolves to an HLS playlist (`ResolvedStream.isLive`), audio only where YouTube offers it, for ten minutes
+at a time, since it can end and become a recording at any moment. It reaches back up to an hour. `PlayerState.durationMs`
+is that window, and its end is now. Being up to `LIVE_EDGE_MS` behind counts as live.
+
+`playback/LivePlayback.kt` keeps the listener's place when a stream has to be loaded again, because positions in it are
+only good while it stays loaded. It unloads a stream that has been paused for ten minutes. Livestreams have no bookmarks,
+and a restored queue starts them live. The library doesn't take them: `Track.isLiveStream` tells one in the queue.
+
+A stream that has just ended can still be in pieces. It plays from HLS, but is only saved once the playlist covers its
+whole length (`ResolvedStream.mayBePartial`).
+
 ## X (Twitter) accounts
 `extract/X.kt` reads X the way its site does for someone who isn't signed in: `XClient` asks for a guest token and calls
 the site's own GraphQL queries. There is no login, and private or sign-in-only posts are reported as such. The query ids

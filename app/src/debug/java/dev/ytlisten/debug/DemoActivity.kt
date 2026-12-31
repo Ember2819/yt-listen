@@ -17,7 +17,9 @@ import dev.ytlisten.ui.PlaylistRoute
 import dev.ytlisten.ui.SearchRoute
 import dev.ytlisten.ui.SettingsRoute
 import dev.ytlisten.ui.StatsRoute
+import dev.ytlisten.ui.common.asStreamTrack
 import dev.ytlisten.ui.preview.FakeContainer
+import dev.ytlisten.ui.preview.SampleData
 
 /**
  * DEBUG ONLY: the whole UI over sample data, no network or engine, with a synthetic spectrum feeding
@@ -44,6 +46,11 @@ class DemoActivity : ComponentActivity() {
         val palette = intent.getStringExtra("palette")?.let { name -> ColorPalette.entries.firstOrNull { it.name == name } } ?: ColorPalette.SLATE
         val settings = Settings(themeMode = theme, palette = palette, ditherAccents = intent.getBooleanExtra("dither", false))
         val deps = FakeContainer.create(this, empty = screen == "empty", settings = settings)
+        if (screen == "live") {
+            // An evening of a livestream, eight minutes behind it.
+            deps.player.playQueue(listOf(SampleData.livestream.asStreamTrack()))
+            deps.player.seekTo(3_120_000)
+        }
         val route: Any = when (screen) {
             "search" -> SearchRoute
             "library" -> LibraryRoute
@@ -54,7 +61,7 @@ class DemoActivity : ComponentActivity() {
             "playlist" -> PlaylistRoute(1)
             else -> HomeRoute
         }
-        setContent { ListenApp(deps, startRoute = route, startExpanded = screen == "player") }
+        setContent { ListenApp(deps, startRoute = route, startExpanded = screen == "player" || screen == "live") }
     }
 
     // Only while this screen is showing, so the real app in the same process hears real audio.

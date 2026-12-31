@@ -140,7 +140,7 @@ private fun FoundVideo(video: VideoItem, note: String?, close: (() -> Unit) -> U
     Column(Modifier.padding(horizontal = 20.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             Artwork(video.thumbnailUrl, Modifier.fillMaxSize(), RoundedCornerShape(Radius.l), trimLetterbox = false)
-            DurationBadge(if (video.isLive) "LIVE" else formatDuration(video.durationSec), Modifier.align(Alignment.BottomEnd).padding(8.dp))
+            DurationBadge(if (video.isLive) "Live" else formatDuration(video.durationSec), Modifier.align(Alignment.BottomEnd).padding(8.dp))
         }
         Spacer(Modifier.height(14.dp))
         Text(video.title, style = Slate.type.headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -149,7 +149,10 @@ private fun FoundVideo(video: VideoItem, note: String?, close: (() -> Unit) -> U
         val meta = listOfNotNull(videoMeta(video).takeIf { it.isNotEmpty() }, note).joinToString(" \u00b7 ")
         if (meta.isNotEmpty()) Overline(meta, Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(18.dp))
-        PillButton(
+        val play = { close { app.playNow(video) } }
+        if (video.isLive) {
+            PillButton("Listen live", play, Modifier.fillMaxWidth(), icon = Icons.Rounded.PlayArrow)
+        } else PillButton(
             if (inLibrary) "In your library" else "Add to library",
             { app.add(video) },
             Modifier.fillMaxWidth(),
@@ -158,7 +161,7 @@ private fun FoundVideo(video: VideoItem, note: String?, close: (() -> Unit) -> U
             enabled = !inLibrary,
         )
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PillButton("Play now", { close { app.playNow(video) } }, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.PlayArrow)
+            if (!video.isLive) PillButton("Play now", play, Modifier.weight(1f), PillStyle.Secondary, Icons.Rounded.PlayArrow)
             val channelId = video.channelId
             if (channelId != null) {
                 PillButton("Channel", { close { nav.openChannel(channelId) } }, Modifier.weight(1f), PillStyle.Secondary)

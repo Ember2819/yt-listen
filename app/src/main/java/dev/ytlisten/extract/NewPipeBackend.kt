@@ -44,6 +44,7 @@ import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
+import java.time.Instant
 import java.util.Locale
 
 /** NewPipe's [Downloader] implemented with OkHttp. */
@@ -199,6 +200,15 @@ class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend, PlaylistBac
         }
     }
 
+    override suspend fun channelLivestreams(channelId: String, page: Any?): Page<VideoItem> = blocking {
+        if (page is ChannelCursor) {
+            loadTab(page.handler, page.page, page.channelName, page.channelId)
+        } else {
+            val handler = yt.channelTabLHFactory.fromQuery("channel/$channelId", listOf(ChannelTabs.LIVESTREAMS), "")
+            loadTab(handler, null, null, channelId)
+        }
+    }
+
     private fun loadTab(handler: ListLinkHandler, page: org.schabi.newpipe.extractor.Page?, channelName: String?, channelId: String): Page<VideoItem> {
         val (items, next) = if (page == null) {
             val info = ChannelTabInfo.getInfo(yt, handler)
@@ -207,7 +217,9 @@ class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend, PlaylistBac
             val more = ChannelTabInfo.getMoreItems(yt, handler, page)
             more.items to more.nextPage
         }
-        val videos = items.filterIsInstance<StreamInfoItem>().mapNotNull { mapStream(it, channelName, channelId) }
+        val videos = items.filterIsInstance<StreamInfoItem>()
+            .filterNot { ChannelTabs.LIVESTREAMS in handler.contentFilters && it.isScheduled() }
+            .mapNotNull { mapStream(it, channelName, channelId) }
         return Page(videos, next?.takeIf { org.schabi.newpipe.extractor.Page.isValid(it) }?.let { ChannelCursor(handler, it, channelName, channelId) })
     }
 
@@ -264,20 +276,14 @@ class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend, PlaylistBac
 
     // ---- streams ----
 
-    override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream = blocking {
-        val info = StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$videoId")
+    override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {
+        val info = blocking { StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$videoId") }
         val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
-        if (live) throw IllegalStateException("Live streams can't be saved")
-        val streams = info.audioStreams.filter {
-            it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
-                (it.format == MediaFormat.M4A || it.format == MediaFormat.WEBMA_OPUS || it.format == MediaFormat.WEBMA || it.format == MediaFormat.OPUS || it.format == MediaFormat.MP3)
-        }
-        // Prefer the original audio track over dubbed / descriptive tracks.
-        val original = streams.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }.ifEmpty { streams }
-        val candidates = original.map { s -> s.toCandidate() }
-        val best = AudioPicker.pick(candidates, quality)
+        // A stream that has just ended is still in pieces like a live one, until YouTube makes ordinary files of it.
+        val best = (if (live) null else pickFile(info, quality))
+            ?: HlsMaster.candidate(info.hlsUrl, quality)
             ?: throw IllegalStateException("No audio streams found")
-        ResolvedStream(
+        return ResolvedStream(
             url = best.url,
             mimeType = best.mimeType,
             ext = best.ext,
@@ -289,14 +295,28 @@ class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend, PlaylistBac
             title = info.name,
             channelName = info.uploaderName,
             channelId = info.uploaderUrl?.let { channelIdFromUrl(it) },
-            durationSec = info.duration,
+            durationSec = if (live) -1 else info.duration,
             thumbnailUrl = bestImage(info.thumbnails),
+            isLive = live,
+            isHls = best.isHls,
+            mayBePartial = best.isHls && !live,
+            lifetimeMs = LIVE_LIFETIME_MS.takeIf { live },
             chapters = Chapters.of(
                 info.streamSegments.orEmpty().map { Chapter(it.startTimeSeconds * 1000L, it.title.orEmpty()) },
                 info.description?.content,
-                info.duration,
+                if (live) -1 else info.duration,
             ),
         )
+    }
+
+    private fun pickFile(info: StreamInfo, quality: AudioQuality): AudioCandidate? {
+        val streams = info.audioStreams.filter {
+            it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+                (it.format == MediaFormat.M4A || it.format == MediaFormat.WEBMA_OPUS || it.format == MediaFormat.WEBMA || it.format == MediaFormat.OPUS || it.format == MediaFormat.MP3)
+        }
+        // Prefer the original audio track over dubbed / descriptive tracks.
+        val original = streams.filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }.ifEmpty { streams }
+        return AudioPicker.pick(original.map { s -> s.toCandidate() }, quality)
     }
 
     private fun AudioStream.toCandidate(): AudioCandidate {
@@ -334,3 +354,7 @@ class NewPipeBackend : SearchBackend, ChannelBackend, StreamBackend, PlaylistBac
             images?.filter { !it.url.isNullOrBlank() }?.maxByOrNull { it.height.coerceAtLeast(0) * 10_000 + it.width.coerceAtLeast(0) }?.url
     }
 }
+
+/** A stream that hasn't started. NewPipe lists it as a video without a length, dated when it is due. */
+internal fun StreamInfoItem.isScheduled(now: Instant = Instant.now()): Boolean =
+    streamType == StreamType.VIDEO_STREAM && duration < 0 && uploadDate?.offsetDateTime()?.toInstant()?.isAfter(now) == true

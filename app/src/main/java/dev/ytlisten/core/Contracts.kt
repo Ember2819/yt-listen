@@ -16,6 +16,8 @@ interface SearchRepository {
     /** A YouTube channel, or an account on X by its [XId]. */
     suspend fun channel(channelIdOrUrl: String): ChannelDetails
     suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem>
+    /** A YouTube channel's live and past streams, which its videos leave out. An account on X lists its own among its videos. */
+    suspend fun channelLivestreams(channelId: String, page: Any?): Page<VideoItem>
     /** Accepts a pasted youtube / youtu.be / music.youtube / shorts link, or an X post, livestream or account. Returns null if not a recognised link. */
     suspend fun resolveLink(text: String): SearchItem?
     /** Metadata for several videos, in order; ids that fail to resolve are skipped. */
@@ -172,6 +174,8 @@ interface PlayerController {
     fun next()
     fun previous()
     fun seekTo(positionMs: Long)
+    /** Catches up with a live stream after pausing or going back in it. */
+    fun seekToLive()
     fun skipToQueueIndex(index: Int)
     /** Inserts after the current item, or starts playback if the queue is empty at dispatch. */
     fun playNext(track: Track)

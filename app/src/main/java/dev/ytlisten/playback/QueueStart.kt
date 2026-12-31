@@ -1,5 +1,10 @@
 package dev.ytlisten.playback
 
+import androidx.media3.common.C
+
+/** Zero leaves the start to the player: that is the beginning of a recording, but the latest moment of a livestream. */
+internal fun startPosition(savedMs: Long): Long = if (savedMs > 0) savedMs else C.TIME_UNSET
+
 /** Where playback starts in a restored queue. */
 internal data class QueueStart(val index: Int, val positionMs: Long) {
     companion object {

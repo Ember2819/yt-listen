@@ -15,7 +15,25 @@ internal object HlsMaster {
     /** [withVideo] means the playlist's segments carry the picture too, because there is no audio on its own. */
     data class Choice(val url: String, val bitrate: Int, val withVideo: Boolean)
 
+    /** YouTube names a livestream's audio after its formats instead, and doesn't say how good they are. */
+    private val YOUTUBE_AUDIO = mapOf("233" to 48_000, "234" to 128_000)
+
     private val ATTRIBUTE = Regex("""([A-Z0-9-]+)=("[^"]*"|[^,]*)""")
+
+    /** Reads the playlist at [url] and [pick]s from it. */
+    suspend fun fetch(url: String, quality: AudioQuality, client: OkHttpClient = Http.client): Choice? {
+        val request = Request.Builder().url(url).header("User-Agent", Http.BROWSER_UA).build()
+        val (address, text) = client.newCall(request).await().use { r ->
+            if (!r.isSuccessful) throw HttpStatusException(r.code, url)
+            r.request.url.toString() to withContext(Dispatchers.IO) { r.body?.string() }.orEmpty()
+        }
+        return pick(address, text, quality)
+    }
+
+    /** [fetch] in the shape of the other streams a backend has to choose from. Null without a [url] or any sound. */
+    suspend fun candidate(url: String?, quality: AudioQuality): AudioCandidate? =
+        url?.takeIf { it.isNotBlank() }?.let { fetch(it, quality) }
+            ?.let { AudioCandidate(it.url, "audio/mp4", "m4a", it.bitrate, -1, isOpus = false, isHls = true) }
 
     /**
      * The audio playlist that suits [quality], or without one, the smallest video that has sound: the sound is the same in
@@ -30,7 +48,8 @@ internal object HlsMaster {
 
         val audio = lines.filter { it.startsWith("#EXT-X-MEDIA:") }.map(::attributes).filter { it["TYPE"] == "AUDIO" }.mapNotNull { a ->
             // X names its groups after their bitrate: "audio-128000".
-            val bitrate = a["GROUP-ID"]?.substringAfterLast('-')?.toIntOrNull() ?: 0
+            val group = a["GROUP-ID"].orEmpty()
+            val bitrate = YOUTUBE_AUDIO[group] ?: group.substringAfterLast('-').toIntOrNull() ?: 0
             a["URI"]?.let { AudioCandidate(base.resolve(it).toString(), "audio/mp4", "m4a", bitrate, -1, false) }
         }
         AudioPicker.pick(audio, quality)?.let { return Choice(it.url, it.bitrate, withVideo = false) }
@@ -66,12 +85,7 @@ class XBackend(private val x: XClient = XClient(), private val client: OkHttpCli
     }
 
     private suspend fun hls(master: String, item: VideoItem, quality: AudioQuality): ResolvedStream {
-        val request = Request.Builder().url(master).header("User-Agent", Http.BROWSER_UA).build()
-        val (url, text) = client.newCall(request).await().use { r ->
-            if (!r.isSuccessful) throw HttpStatusException(r.code, master)
-            r.request.url.toString() to withContext(Dispatchers.IO) { r.body?.string() }.orEmpty()
-        }
-        val choice = HlsMaster.pick(url, text, quality) ?: throw XException("That video has no sound.")
+        val choice = HlsMaster.fetch(master, quality, client) ?: throw XException("That video has no sound.")
         return stream(choice.url, choice.bitrate, item, isHls = true)
     }
 
@@ -91,5 +105,6 @@ class XBackend(private val x: XClient = XClient(), private val client: OkHttpCli
         thumbnailUrl = item.thumbnailUrl,
         isLive = item.isLive,
         isHls = isHls,
+        lifetimeMs = LIVE_LIFETIME_MS.takeIf { item.isLive },
     )
 }

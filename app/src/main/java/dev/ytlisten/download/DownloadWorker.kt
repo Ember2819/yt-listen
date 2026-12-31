@@ -25,6 +25,7 @@ import dev.ytlisten.extract.AllSourcesFailedException
 import dev.ytlisten.extract.Chain
 import dev.ytlisten.extract.ErrorText
 import dev.ytlisten.extract.ResolvedStream
+import dev.ytlisten.extract.StillLiveException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -119,6 +120,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 failures += e.failures
                 return finishWithFallback(track, settings.enableYtDlpFallback, failures)
             }
+            if (stream.isLive) throw StillLiveException()
             session?.checkCurrent()
             if (session != null && thumbJob == null) thumbJob = engine.scope.launchThumb(id, stream.thumbnailUrl, session)
             dao.backfill(id, stream.title, stream.channelName, stream.channelId, stream.durationSec)

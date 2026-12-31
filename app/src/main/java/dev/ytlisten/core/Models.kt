@@ -1,5 +1,6 @@
 package dev.ytlisten.core
 
+import dev.ytlisten.extract.YouTubeLinks
 import java.util.PriorityQueue
 
 /**
@@ -292,7 +293,19 @@ data class PlayerState(
     /** Structural queue changes only. Two occurrences of one track have distinct identities. */
     val queueRevision: Long = 0,
     val queueOccurrences: List<Long> = emptyList(),
+    /** The current track is a livestream that is still on: [durationMs] is how much of it can be gone back in, up to now. */
+    val isLive: Boolean = false,
 )
+
+/** Players keep some seconds behind a livestream so that it doesn't stutter. This much still counts as keeping up. */
+const val LIVE_EDGE_MS = 30_000L
+
+/** How far playback is behind a livestream that can be gone back in for [durationMs], or 0 while it keeps up. */
+fun behindLiveMs(positionMs: Long, durationMs: Long): Long = (durationMs - positionMs).takeIf { it > LIVE_EDGE_MS } ?: 0
+
+/** A livestream playing or queued without being in the library, which only takes it once it has ended and has a length. */
+val Track.isLiveStream: Boolean
+    get() = addedAt == 0L && durationSec <= 0 && (YouTubeLinks.isVideoId(id) || XId.isLivestream(id))
 
 enum class SortOrder { RECENTLY_ADDED, RECENTLY_PLAYED, TITLE, CHANNEL, DURATION, MOST_PLAYED }
 

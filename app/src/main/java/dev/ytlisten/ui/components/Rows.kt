@@ -137,7 +137,7 @@ fun VideoRow(
         Box(Modifier.size(120.dp, 68.dp)) {
             Artwork(video.thumbnailUrl, Modifier.fillMaxSize(), trimLetterbox = false)
             DurationBadge(
-                if (video.isLive) "LIVE" else formatDuration(video.durationSec),
+                if (video.isLive) "Live" else formatDuration(video.durationSec),
                 Modifier.align(Alignment.BottomEnd).padding(4.dp),
             )
         }
@@ -154,7 +154,8 @@ fun VideoRow(
         }
         if (!selectionMode) {
             Spacer(Modifier.width(4.dp))
-            AddButton(inLibrary, { app.add(video) })
+            // Nothing to save until a stream has ended.
+            if (video.isLive) Spacer(Modifier.width(10.dp)) else AddButton(inLibrary, { app.add(video) })
         } else if (inLibrary) {
             Spacer(Modifier.width(10.dp))
             Overline("Saved")

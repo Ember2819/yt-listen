@@ -36,6 +36,11 @@ class ShufflingPlayer(
     override fun seekToNext() = skip(exo::seekToNext)
 
     override fun seekToPrevious() {
+        if (exo.isCurrentMediaItemLive) {
+            // The start of a livestream is only as far back as it can be rewound, which is no place to go back to.
+            if (exo.hasPreviousMediaItem()) seekToPreviousMediaItem() else exo.seekToDefaultPosition()
+            return
+        }
         if (exo.playbackState != Player.STATE_IDLE || exo.playerError == null) {
             skip(exo::seekToPrevious)
             return
@@ -178,7 +183,7 @@ class ShufflingPlayer(
     internal fun applyAddition(items: List<MediaItem>, addition: QueueAddition) {
         if (exo.mediaItemCount == 0) {
             originalOrder = null
-            exo.setMediaItems(items, 0, addition.startMs)
+            exo.setMediaItems(items, 0, startPosition(addition.startMs))
             exo.prepare()
             exo.play()
         } else if (addition.playNext) {

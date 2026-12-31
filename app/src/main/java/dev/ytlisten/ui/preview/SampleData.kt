@@ -35,6 +35,8 @@ object SampleData {
         Seed("l12palettecy", "Palette cycling: animation without frames", 2, 1442, 2_100_000, "1 year ago"),
     )
 
+    val livestream = VideoItem("onairstream", "Slow synths for a long evening", channels[0].name, channels[0].id, -1, null, 1_240, null, isLive = true)
+
     fun videos(art: (Int) -> String? = { null }): List<VideoItem> = seeds.mapIndexed { index, s ->
         VideoItem(s.id, s.title, channels[s.channel].name, channels[s.channel].id, s.seconds, art(index), s.views, s.age)
     }
