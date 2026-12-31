@@ -13,6 +13,7 @@ import dev.ytlisten.platform.elapsedRealtime
 import dev.ytlisten.platform.executable
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.util.concurrent.Executors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -31,10 +32,14 @@ class DesktopLivePlaybackTest {
     @get:Rule val folder = TemporaryFolder()
     private val startedAt = elapsedRealtime()
     @Volatile private var ended = false
+    private val workers = Executors.newFixedThreadPool(4)
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 4).apply {
+        // FFmpeg asks for another part of a file before it lets go of the first.
+        executor = workers
         createContext("/") { exchange ->
             val name = exchange.requestURI.path.removePrefix("/")
             val bytes = if (name.endsWith(".m3u8")) playlist().toByteArray()
+            else if (name == "recording.wav") return@createContext exchange.sendRecording()
             else DesktopLivePlaybackTest::class.java.getResourceAsStream("/media/livestream${name.filter(Char::isDigit).toInt() % 2}.ts")!!.use { it.readBytes() }
             exchange.sendResponseHeaders(200, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
@@ -68,8 +73,9 @@ class DesktopLivePlaybackTest {
         engine = Engine(folder.newFolder())
         player = DesktopPlayer(engine, resolve = { _, _, _ ->
             ResolvedStream(
-                "http://127.0.0.1:${server.address.port}/live.m3u8", "audio/mp4", "m4a", 0, -1, emptyMap(), "Test", "Test",
-                isLive = !ended, isHls = true, durationSec = if (ended) seconds().toLong() else -1,
+                "http://127.0.0.1:${server.address.port}/${if (ended) "recording.wav" else "live.m3u8"}",
+                "audio/mp4", if (ended) "wav" else "m4a", 0, -1, emptyMap(), "Test", "Test",
+                isLive = !ended, isHls = !ended, durationSec = if (ended) seconds().toLong() else -1,
                 // Asked for again each time, as it is after ten minutes.
                 lifetimeMs = 0,
             )
@@ -82,6 +88,7 @@ class DesktopLivePlaybackTest {
             if (::engine.isInitialized) engine.shutdown()
         }
         server.stop(0)
+        workers.shutdownNow()
     }
 
     /** It has been on for ten minutes when a test starts. */
@@ -89,10 +96,30 @@ class DesktopLivePlaybackTest {
 
     private fun playlist() = buildString {
         val now = seconds()
-        val first = if (ended) 0 else now - 120
+        val first = now - 120
         append("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:$first\n#EXT-X-DISCONTINUITY-SEQUENCE:$first\n")
         for (segment in first until now) append("#EXT-X-DISCONTINUITY\n#EXTINF:1.0,\ns$segment.ts\n")
-        if (ended) append("#EXT-X-ENDLIST\n")
+    }
+
+    /** YouTube keeps a recording as an ordinary file, which can be read from any point. */
+    private val recording by lazy {
+        val rate = 8_000
+        val size = seconds() * rate * 2
+        java.nio.ByteBuffer.allocate(44 + size).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()).putInt(36 + size).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+                .putInt(rate).putInt(rate * 2).putShort(2).putShort(16).put("data".toByteArray()).putInt(size)
+            for (i in 0 until size / 2) putShort((i % 80 * 100).toShort())
+        }.array()
+    }
+
+    private fun com.sun.net.httpserver.HttpExchange.sendRecording() {
+        val from = requestHeaders.getFirst("Range")?.substringAfter('=')?.substringBefore('-')?.toInt() ?: 0
+        responseHeaders.set("Accept-Ranges", "bytes")
+        if (from > 0) responseHeaders.set("Content-Range", "bytes $from-${recording.size - 1}/${recording.size}")
+        sendResponseHeaders(if (from > 0) 206 else 200, (recording.size - from).toLong())
+        // FFmpeg hangs up once it has what it came for.
+        runCatching { responseBody.use { it.write(recording, from, recording.size - from) } }
+        close()
     }
 
     private suspend fun waitUntil(what: String, condition: (PlayerState) -> Boolean) =
@@ -135,7 +162,7 @@ class DesktopLivePlaybackTest {
         waitUntil("paused") { !it.isPlaying && !it.isBuffering }
         ended = true
         player.playPause()
-        val recording = waitUntil("in the recording") { it.isPlaying && !it.isLive && it.durationMs > 600_000 }
+        val recording = waitUntil("in the recording") { it.isPlaying && !it.isLive && it.durationMs >= 600_000 }
         assertTrue("${recording.behind}", recording.behind in 57_000..68_000)
     }
 
