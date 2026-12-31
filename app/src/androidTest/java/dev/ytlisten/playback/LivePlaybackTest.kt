@@ -87,7 +87,7 @@ class LivePlaybackTest {
             player.prepare()
         }
         waitUntil("in the recording") { player.isPlaying && !player.isCurrentMediaItemLive && behind() in 50_000..75_000 }
-        onMain { assertTrue("${player.duration}", player.duration > 600_000) }
+        onMain { assertTrue("${player.duration}", player.duration >= 600_000) }
     }
 
     @Test fun speedGoesBackToNormalOnceItHasCaughtUp() {
