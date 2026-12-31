@@ -1,5 +1,6 @@
 package dev.ytlisten.ui.search
 
+import dev.ytlisten.platform.InputHints
 import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.appear
 import androidx.compose.animation.animateColorAsState
@@ -14,7 +15,7 @@ import androidx.compose.ui.text.style.TextAlign
 import dev.ytlisten.ui.components.MinTouch
 import dev.ytlisten.ui.components.tappable
 import dev.ytlisten.ui.theme.Motion
-import androidx.activity.compose.BackHandler
+import dev.ytlisten.platform.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -67,7 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalContext
+import dev.ytlisten.platform.LocalPlatformContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -224,7 +225,7 @@ private fun TopThenFocus(list: LazyListState) {
 
 @Composable
 private fun ClipboardBanner(onOpen: (String) -> Unit) {
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val focused = LocalWindowInfo.current.isWindowFocused
     var link by remember { mutableStateOf<String?>(null) }
     var shown by remember { mutableStateOf("") }
@@ -287,13 +288,13 @@ private fun Recents(model: SearchViewModel, bottom: Dp, onPick: (String) -> Unit
                 if (model.onX) EmptyState(
                     Illustration.Search,
                     "Listen to someone on X",
-                    "Enter a username to see their videos and past livestreams. Tap the plus to keep the audio on this device.",
+                    "Enter a username to see their videos and past livestreams. ${InputHints.tap} the plus to keep the audio on this device.",
                     Modifier.padding(top = 20.dp),
                 )
                 else EmptyState(
                     Illustration.Search,
                     "Find something to hear",
-                    "Search YouTube channels and videos, or paste a YouTube, Spotify, SoundCloud, Pandora or X link. Tap the plus to keep the audio on this device.",
+                    "Search YouTube channels and videos, or paste a YouTube, Spotify, SoundCloud, Pandora or X link. ${InputHints.tap} the plus to keep the audio on this device.",
                     Modifier.padding(top = 20.dp),
                 )
             }

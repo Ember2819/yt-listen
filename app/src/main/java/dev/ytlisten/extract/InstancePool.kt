@@ -1,15 +1,23 @@
 package dev.ytlisten.extract
 
-import android.content.Context
-import android.content.SharedPreferences
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import dev.ytlisten.platform.AppLog
+import dev.ytlisten.platform.PlatformContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Health-ranked rotation over public API instances (Piped / Invidious).
@@ -19,30 +27,46 @@ import java.util.concurrent.ConcurrentHashMap
  *  - The live instance list is fetched at most once a day in the background and merged with the built-ins.
  */
 class InstancePool(
-    context: Context,
-    private val kind: String,
+    context: PlatformContext,
+    kind: String,
     private val builtIns: List<String>,
     private val liveListFetcher: (suspend () -> List<String>)?,
 ) {
-    private val prefs: SharedPreferences = context.getSharedPreferences("instances_$kind", Context.MODE_PRIVATE)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val preferences = extractorPreferences(context, "instances_$kind")
+    private val store = preferences.store
 
-    private class Health(var failures: Int = 0, var cooldownUntil: Long = 0, var lastOkAt: Long = 0, var latencyMs: Long = 1500)
+    private data class Health(val failures: Int = 0, val cooldownUntil: Long = 0, val lastOkAt: Long = 0, val latencyMs: Long = 1500)
     private val health = ConcurrentHashMap<String, Health>()
-    @Volatile private var liveList: List<String> = prefs.getString(KEY_LIVE, null)?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
-    @Volatile private var refreshing = false
+    private val refreshing = AtomicBoolean()
 
-    private fun h(url: String) = health.getOrPut(url) { Health() }
+    private suspend fun readPreferences(): Preferences = try {
+        store.data.first()
+    } catch (_: IOException) {
+        emptyPreferences()
+    }
+
+    private suspend fun editPreferences(update: (MutablePreferences) -> Unit) {
+        try {
+            store.edit { update(it) }
+        } catch (_: IOException) {
+            AppLog.w("InstancePool", "Couldn't save instance preferences")
+        }
+    }
 
     /** Instances in the order they should be tried. */
-    fun ordered(override: String?): List<String> {
-        maybeRefreshLiveList()
+    suspend fun ordered(override: String?): List<String> {
+        val prefs = readPreferences()
+        maybeRefreshLiveList(prefs[KEY_LIVE_AT] ?: 0)
         val now = System.currentTimeMillis()
-        val preferred = prefs.getString(KEY_LAST_OK, null)
+        val preferred = prefs[KEY_LAST_OK]
+        val liveList = prefs[KEY_LIVE].orEmpty().lineSequence().filter { it.isNotBlank() }
         val all = LinkedHashSet<String>().apply {
             addAll(builtIns.map(::normalize))
             addAll(liveList.map(::normalize))
-        }.toList()
+        }
+        // Sort against a stable health snapshot when multiple requests finish together.
+        val ranked = all.associateWith { health[it] ?: Health() }
+        fun h(url: String) = ranked.getValue(url)
         val (cool, ready) = all.partition { h(it).cooldownUntil > now }
         val readySorted = ready.sortedWith(
             compareByDescending<String> { it == preferred }
@@ -58,21 +82,21 @@ class InstancePool(
         return result.distinct()
     }
 
-    fun reportSuccess(url: String, latencyMs: Long) {
-        val hh = h(url)
-        hh.failures = 0
-        hh.cooldownUntil = 0
-        hh.lastOkAt = System.currentTimeMillis()
-        hh.latencyMs = (hh.latencyMs + latencyMs) / 2
-        prefs.edit().putString(KEY_LAST_OK, url).apply()
+    suspend fun reportSuccess(url: String, latencyMs: Long) {
+        health.compute(url) { _, old ->
+            Health(lastOkAt = System.currentTimeMillis(), latencyMs = ((old?.latencyMs ?: 1500) + latencyMs) / 2)
+        }
+        editPreferences { it[KEY_LAST_OK] = url }
     }
 
-    fun reportFailure(url: String) {
-        val hh = h(url)
-        hh.failures++
-        val cooldown = (5 * 60_000L shl (hh.failures - 1).coerceAtMost(4)).coerceAtMost(60 * 60_000L)
-        hh.cooldownUntil = System.currentTimeMillis() + cooldown
-        if (prefs.getString(KEY_LAST_OK, null) == url) prefs.edit().remove(KEY_LAST_OK).apply()
+    suspend fun reportFailure(url: String) {
+        health.compute(url) { _, previous ->
+            val old = previous ?: Health()
+            val failures = (old.failures + 1).coerceAtMost(5)
+            val cooldown = (5 * 60_000L shl (failures - 1)).coerceAtMost(60 * 60_000L)
+            old.copy(failures = failures, cooldownUntil = System.currentTimeMillis() + cooldown)
+        }
+        editPreferences { if (it[KEY_LAST_OK] == url) it.remove(KEY_LAST_OK) }
     }
 
     /**
@@ -104,33 +128,41 @@ class InstancePool(
         throw InstancesFailedException(errors.joinToString("; ").ifEmpty { "no instances available" }, last)
     }
 
-    private fun maybeRefreshLiveList() {
+    private fun maybeRefreshLiveList(lastRefresh: Long) {
         val fetcher = liveListFetcher ?: return
-        val age = System.currentTimeMillis() - prefs.getLong(KEY_LIVE_AT, 0)
-        if (age < 24 * 3600_000L || refreshing) return
-        refreshing = true
-        scope.launch {
+        if (System.currentTimeMillis() - lastRefresh < REFRESH_INTERVAL_MS || !refreshing.compareAndSet(false, true)) return
+        preferences.scope.launch {
             try {
-                val list = withTimeout(15_000) { fetcher() }.map(::normalize).distinct()
-                if (list.isNotEmpty()) {
-                    liveList = list
-                    prefs.edit().putString(KEY_LIVE, list.joinToString("\n")).putLong(KEY_LIVE_AT, System.currentTimeMillis()).apply()
-                } else {
-                    prefs.edit().putLong(KEY_LIVE_AT, System.currentTimeMillis() - 20 * 3600_000L).apply()
+                val latest = readPreferences()[KEY_LIVE_AT] ?: 0L
+                if (System.currentTimeMillis() - latest < REFRESH_INTERVAL_MS) return@launch
+                val list = try {
+                    withTimeoutOrNull(15_000) { fetcher() }.orEmpty().map(::normalize).distinct()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
                 }
-            } catch (_: Throwable) {
-                // Retry in ~4h.
-                prefs.edit().putLong(KEY_LIVE_AT, System.currentTimeMillis() - 20 * 3600_000L).apply()
+                editPreferences { prefs ->
+                    val now = System.currentTimeMillis()
+                    if (list.isNotEmpty()) {
+                        prefs[KEY_LIVE] = list.joinToString("\n")
+                        prefs[KEY_LIVE_AT] = now
+                    } else {
+                        // Retry in about four hours.
+                        prefs[KEY_LIVE_AT] = now - 20 * 3600_000L
+                    }
+                }
             } finally {
-                refreshing = false
+                refreshing.set(false)
             }
         }
     }
 
     companion object {
-        private const val KEY_LAST_OK = "last_ok"
-        private const val KEY_LIVE = "live_list"
-        private const val KEY_LIVE_AT = "live_list_at"
+        private val KEY_LAST_OK = stringPreferencesKey("last_ok")
+        private val KEY_LIVE = stringPreferencesKey("live_list")
+        private val KEY_LIVE_AT = longPreferencesKey("live_list_at")
+        private const val REFRESH_INTERVAL_MS = 24 * 3600_000L
 
         fun normalize(url: String): String {
             var u = url.trim().trimEnd('/')

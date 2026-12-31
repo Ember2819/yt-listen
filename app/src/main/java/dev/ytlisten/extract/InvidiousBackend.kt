@@ -1,6 +1,5 @@
 package dev.ytlisten.extract
 
-import android.content.Context
 import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ChannelDetails
@@ -9,6 +8,7 @@ import dev.ytlisten.core.Page
 import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.platform.PlatformContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -16,7 +16,7 @@ import kotlinx.serialization.json.contentOrNull
 import java.net.URLEncoder
 
 /** Invidious API (https://docs.invidious.io/api/). Stream URLs are requested with `local=true` so they're proxied by the instance. */
-class InvidiousBackend(context: Context) : SearchBackend, ChannelBackend, StreamBackend, PlaylistBackend {
+class InvidiousBackend(context: PlatformContext) : SearchBackend, ChannelBackend, StreamBackend, PlaylistBackend {
     override val name = "Invidious"
 
     private val pool = InstancePool(

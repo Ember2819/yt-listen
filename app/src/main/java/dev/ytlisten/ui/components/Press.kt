@@ -12,6 +12,13 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
@@ -101,9 +108,28 @@ fun Modifier.tappable(
     onClickLabel: String? = null,
     onLongClickLabel: String? = null,
     role: Role? = null,
+    onSecondaryClick: (() -> Unit)? = onLongClick,
 ): Modifier {
     val source = remember { MutableInteractionSource() }
-    return pressScale(source, scale).combinedClickable(
+    val pointer = if (enabled) pointerHoverIcon(PointerIcon.Hand) else this
+    // A mouse can open the same actions without holding down the primary button.
+    val withMenu = if (enabled && onSecondaryClick != null) {
+        val open by rememberUpdatedState(onSecondaryClick)
+        pointer.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed &&
+                        event.changes.none { it.isConsumed }
+                    ) {
+                        event.changes.forEach { it.consume() }
+                        open()
+                    }
+                }
+            }
+        }
+    } else pointer
+    return withMenu.pressScale(source, scale).combinedClickable(
         interactionSource = source,
         indication = LocalIndication.current,
         enabled = enabled,

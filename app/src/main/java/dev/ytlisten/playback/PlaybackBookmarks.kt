@@ -7,8 +7,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-internal const val BOOKMARK_SEEK_WINDOW_MS = 5_000L
-
 /** Per-player bookmark and seek state. Called on the player thread. */
 internal class PlaybackBookmarks(
     private val playerScope: CoroutineScope,

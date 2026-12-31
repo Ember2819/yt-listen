@@ -105,7 +105,7 @@ class LibraryBackupTest {
         val refs = refs.toMutableList()
         for (p in plan.newPlaylists) {
             val id = nextId++
-            playlists += PlaylistEntity(id, p.name, p.createdAt)
+            playlists += PlaylistEntity(id, p.name, p.createdAt, p.syncId)
             p.trackIds.forEachIndexed { i, t -> refs += PlaylistTrackRef(id, t, i) }
         }
         for (a in plan.appends) a.trackIds.forEachIndexed { i, t -> refs += PlaylistTrackRef(a.playlistId, t, a.startPosition + i) }
@@ -837,12 +837,12 @@ class LibraryBackupTest {
         val (once, _) = empty.import(backup)
         val (plan, summary) = LibraryImportPlanner.plan(once, backup)
         assertEquals(LibraryImportResult(0, 0, 0, 0), summary)
-        assertEquals(ImportPlan(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), plan)
+        assertEquals(ImportPlan(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), plan)
 
         // Importing the library's own backup into itself changes nothing either.
         val (selfPlan, selfSummary) = LibraryImportPlanner.plan(sampleLibrary, backup)
         assertEquals(LibraryImportResult(0, 0, 0, 0), selfSummary)
-        assertEquals(ImportPlan(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), selfPlan)
+        assertEquals(ImportPlan(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()), selfPlan)
     }
 
     @Test fun sameNamedPlaylistsStayDistinctAcrossImports() {

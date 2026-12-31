@@ -1,6 +1,6 @@
 package dev.ytlisten.ui.player
 
-import androidx.activity.compose.PredictiveBackHandler
+import dev.ytlisten.platform.PredictiveBackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween

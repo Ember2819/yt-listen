@@ -14,4 +14,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "yt-listen"
-include(":app")
+if (!providers.gradleProperty("desktopOnly").isPresent) include(":app")
+include(":desktop")

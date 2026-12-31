@@ -1,6 +1,5 @@
 package dev.ytlisten.extract
 
-import android.util.Log
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.Chapter
@@ -17,6 +16,7 @@ import dev.ytlisten.core.MusicService
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.XId
 import dev.ytlisten.core.YouTubePlaylist
+import dev.ytlisten.platform.AppLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -49,7 +50,7 @@ object Chain {
         for (b in backends) {
             try {
                 val r = withTimeout(timeoutMs(b)) { block(b) }
-                if (failures.isNotEmpty()) Log.i(TAG, "$what succeeded with ${b.name} after: ${summary(failures)}")
+                if (failures.isNotEmpty()) AppLog.i(TAG, "$what succeeded with ${b.name} after: ${summary(failures)}")
                 return r to b
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive() // a caller's own timeout isn't this backend's failure
@@ -57,7 +58,7 @@ object Chain {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                Log.w(TAG, "$what failed on ${b.name}: ${e.message}")
+                AppLog.w(TAG, "$what failed on ${b.name}: ${e.message}")
                 failures += b.name to e
             }
         }
@@ -126,6 +127,9 @@ class StreamResolver(
                 else -> 40_000L // instance rotation tries several instances
             }
         }) { it.resolve(videoId, q) }
+        if (sessionId != null && sessionId != navidrome?.sessionId) {
+            throw IOException("The server account changed during playback")
+        }
         cache.put(videoId, stream, q, sessionId)
         // A live stream has none yet, which says nothing about its recording.
         if (!stream.isLive) onChapters(videoId, stream.chapters)
@@ -144,9 +148,11 @@ class ChainSearchRepository(
     private val invidious: InvidiousBackend,
     private val resolver: StreamResolver,
     /** Where music links' song lists are read from. Songs are only ever searched for on YouTube. */
-    private val musicSources: List<MusicLinkSource> = listOf(SpotifyClient(), SoundCloudClient(), PandoraClient()),
+    musicSources: List<MusicLinkSource>? = null,
     private val x: XClient = XClient(),
 ) : SearchRepository {
+    // A local library launch shouldn't initialize TLS and read the platform certificate store.
+    private val musicSources by lazy { musicSources ?: listOf(SpotifyClient(), SoundCloudClient(), PandoraClient()) }
     private val searchBackends: List<SearchBackend> = listOf(newPipe, piped, invidious)
     private val channelBackends: List<ChannelBackend> = listOf(newPipe, piped, invidious)
     private val playlistBackends: List<PlaylistBackend> = listOf(newPipe, piped, invidious)
@@ -257,7 +263,7 @@ class ChainSearchRepository(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
-                        Log.i("ExtractorChain", "Skipping unresolvable video $id: $e")
+                        AppLog.i("ExtractorChain", "Skipping unresolvable video $id: $e")
                         null
                     }
                 }
@@ -293,7 +299,7 @@ class ChainSearchRepository(
             } catch (e: PlaylistUnavailableException) {
                 throw e
             } catch (e: Throwable) {
-                Log.w("ExtractorChain", "Playlist lookup failed on ${b.name}: ${e.javaClass.simpleName}")
+                AppLog.w("ExtractorChain", "Playlist lookup failed on ${b.name}: ${e.javaClass.simpleName}")
                 failures += b.name to e
             }
         }
@@ -347,7 +353,7 @@ class ChainSearchRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            Log.i("ExtractorChain", "$id doesn't play from SoundCloud, looking on YouTube: ${e.message}")
+            AppLog.i("ExtractorChain", "$id doesn't play from SoundCloud, looking on YouTube: ${e.message}")
             null
         }
     }
@@ -366,7 +372,7 @@ class ChainSearchRepository(
             if (e !is TimeoutCancellationException) throw e
             emptyList()
         } catch (e: Throwable) {
-            Log.i("ExtractorChain", "YouTube Music search failed for \"$query\": ${e.message}")
+            AppLog.i("ExtractorChain", "YouTube Music search failed for \"$query\": ${e.message}")
             emptyList()
         }
         val best = TrackMatcher.best(song, songs) ?: run {

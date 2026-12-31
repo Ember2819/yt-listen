@@ -21,9 +21,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dev.ytlisten.ui.theme.LocalReduceMotion
@@ -32,7 +32,11 @@ import dev.ytlisten.ui.theme.Slate
 import java.io.File
 
 /** Thumbnails may be remote URLs or absolute file paths. */
-fun artworkModel(source: String): Any = if (source.startsWith("/")) File(source) else source
+fun artworkModel(source: String): Any {
+    // Stored thumbnails use raw file paths, including Windows drive letters and spaces.
+    val path = source.removePrefix("file://")
+    return if (path.startsWith("/") || File(path).isAbsolute) File(path) else source
+}
 
 /** YouTube's 4:3 thumbnails carry black bars above and below a 16:9 picture. */
 private fun isLetterboxed(source: String) = "/hqdefault" in source || "/sddefault" in source
@@ -48,7 +52,7 @@ fun Artwork(
     trimLetterbox: Boolean = true,
 ) {
     val colors = Slate.colors
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     var loaded by remember(source) { mutableStateOf(false) }
     Box(
         modifier

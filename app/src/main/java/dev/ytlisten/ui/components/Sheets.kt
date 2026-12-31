@@ -52,7 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import dev.ytlisten.platform.LocalPlatformContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -159,7 +159,7 @@ fun SheetHeader(artwork: String?, title: String, subtitle: String) {
 fun VideoActionsSheet(video: VideoItem, onDismiss: () -> Unit, showChannelAction: Boolean = true) {
     val app = LocalApp.current
     val nav = LocalNav.current
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val inLibrary = rememberInLibrary(video.id)
     SlateSheet(onDismiss) { close ->
         val actions = buildList {
@@ -178,8 +178,8 @@ fun VideoActionsSheet(video: VideoItem, onDismiss: () -> Unit, showChannelAction
             if (isShareable(video.id)) {
                 add(SongAction(Icons.Rounded.Link, "Copy link", {
                     close {
-                        ClipboardMemory.copy(context, video.title, video.url)
-                        app.message("Link copied")
+                        val copied = ClipboardMemory.copy(context, video.title, video.url)
+                        app.message(if (copied) "Link copied" else "Couldn’t access the clipboard")
                     }
                 }))
                 add(SongAction(Icons.Rounded.Share, "Share", { close { shareLink(context, video.title, video.url) } }))
@@ -205,7 +205,7 @@ fun TrackActionsSheet(
     val app = LocalApp.current
     val nav = LocalNav.current
     val library = LocalDeps.current.library
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val haptics = rememberHaptics()
     // The link action needs the current library row, even when the menu opens from a stale snapshot.
     val initial = remember(track) { track.copy(needsServerLink = false) }
@@ -307,8 +307,8 @@ fun TrackActionsSheet(
             if (shareable) {
                 add(SongAction(Icons.Rounded.Link, "Copy link", {
                     close {
-                        ClipboardMemory.copy(context, current.title, current.url)
-                        app.message("Link copied")
+                        val copied = ClipboardMemory.copy(context, current.title, current.url)
+                        app.message(if (copied) "Link copied" else "Couldn’t access the clipboard")
                     }
                 }))
             }

@@ -1,22 +1,64 @@
 # Listen — architecture
 
-Single-module Android app (`:app`, package `dev.ytlisten`). Kotlin, Jetpack Compose, Media3, Room, WorkManager.
-No API keys anywhere — everything goes through key-less backends with fallbacks.
+Listen has an Android application (`:app`) and a desktop application (`:desktop`). Both use Kotlin,
+Compose, Room and DataStore in the `dev.ytlisten` package. Public providers use keyless extraction
+backends with fallbacks. Private Navidrome accounts are configured on each device.
 
-## Ownership (two agents work in parallel in the same checkout)
+## Source ownership
 
 | Area | Paths | Owner |
 |---|---|---|
 | Contracts | `core/Models.kt`, `core/Contracts.kt`, `core/AppContainer.kt` | orchestrator (ask before changing; additive changes OK — note them in the hand-off) |
 | Engine | `core/EngineFactory.kt`, `data/`, `extract/`, `download/`, `playback/`, `update/`, `YtListenApp.kt`, `AndroidManifest.xml` | engine agent |
 | UI | `ui/**`, `MainActivity.kt`, `res/font`, `res/drawable` (except launcher icon) | UI agent |
-| Build | `gradle/libs.versions.toml`, `app/build.gradle.kts` | either, additive only |
+| Desktop platform | `desktop/src/main/kotlin/dev/ytlisten`, `scripts/desktop-*.sh` | desktop integration |
+| Build | `gradle/libs.versions.toml`, `app/build.gradle.kts`, `desktop/build.gradle.kts` | platform integration |
 
 ## Toolchain (pinned — do not bump)
 AGP 8.13.2, Gradle 8.14.3, Kotlin 2.2.21, KSP 2.2.21-2.0.4, compileSdk/targetSdk 36, minSdk 26, Compose BOM 2025.10.01.
 Newer Compose/AndroidX versions require AGP 9 + compileSdk 37; don't upgrade.
 
 Compile check: `./gradlew :app:compileDebugKotlin -q`. Full APK: `./gradlew :app:assembleDebug`.
+
+## Shared application and desktop host
+
+The desktop source set includes `app/src/main/java` directly. Files named `Android*.kt` and the
+explicit Android entry points listed in `desktop/build.gradle.kts` are excluded. Put portable work in
+the shared sources and keep platform APIs behind small host implementations. The desktop build
+selects Compose Multiplatform with Skia, a bundled SQLite driver and the Swing main dispatcher.
+`-PdesktopOnly` leaves Android out of Gradle settings. [Desktop build and controls](docs/DESKTOP.md)
+covers the package and its dependencies.
+
+`ListenApp` owns shared navigation, player sheets, application state and themes. `UiDeps` exposes the
+same repositories to both hosts. `SharedEngine` provides lazy extractors and server sessions.
+Android uses the application context. The desktop supplies a private profile directory and a
+process-wide file lock. A second launch posts a one-shot request in that directory. A file watcher
+delivers it to the existing window. Startup overlaps reading preferences, library checks and paused
+queue restoration with window creation. System media controls start after the first frame.
+
+`DesktopUiLibrary` shares each active Room stream for recently added tracks, saved playlists and
+channels among the screens observing it. Switching between Home, Library, a playlist and Settings
+can then reuse the same rows. The last subscriber leaving cancels the query and clears its replay
+cache. Other sorts, writes, sync and background work continue through `RoomLibraryRepository`.
+
+A second process waits briefly for its request to be consumed. If the old process finishes
+shutting down first, the new process takes the lock and handles its own launch request.
+
+The Linux release trains a JVM class data sharing archive on a private display and session bus.
+The native launcher enters `lib/app` before starting the packaged JVM, so relative JAR entries
+remain valid after relocation. File dialogs start in the user's home directory. The smoke test
+checks the JVM mapped the dynamic archive and opens both a fresh and a populated profile.
+
+The desktop player serializes commands on one coroutine. A separate IO job decodes the current
+source with FFmpeg into PCM for Java Sound and the shared spectrum. A short-lived loopback bridge
+uses OkHttp for remote requests, ranges and HLS segments. The decoder receives opaque local
+routes, keeping signed URLs outside process arguments. Queue occurrences distinguish repeated
+songs during moves, shuffle, delayed seeks and MPRIS control. Playback saves are ordered and
+drained before closing the profile. The shutdown hook and normal Quit path share a single task.
+
+Desktop downloads reuse `TrackDownload` with a host scheduler, file storage, thumbnail adapter and
+HLS remuxer. Network and concurrency checks run while jobs are active. The database remains the
+source of truth across shutdown. Launch recovery reconciles interrupted work and missing files.
 
 ## Data flow
 UI → `AppContainer` (`search`, `library`, `player`, `settings`) → engine.
@@ -200,6 +242,48 @@ Release signing comes from `keystore.properties` (gitignored). Per-ABI versionCo
 See [Releasing](docs/RELEASING.md) for the tag workflow and local builds.
 
 ## Database
-Schemas 1 and 2 in `app/schemas/` shipped in previous releases. Schema 3 adds nullable server account
-and backup matching keys. Add a migration in `data/Migrations.kt` for every version bump.
-`MigrationsTest` checks migration coverage and the identities of the shipped schemas.
+Schemas 1 through 3 in `app/schemas/` shipped in previous releases. Schema 3 added nullable server
+account and backup matching keys. Schema 4 adds stable playlist IDs, the sync journal and per-writer
+counters without changing the local keys used by playback or downloads. The Android migration
+assigns existing playlists a deterministic ID based on creation time and their ordinal among
+playlists with the same time. Both hosts compile the same Room entities. Desktop KSP uses a
+private copy of the schema history. Preserve released schema files and add a migration for every
+version bump. `MigrationsTest` checks coverage and the identities of the shipped schemas.
+
+## Device sync
+
+The [local sync contribution](https://github.com/Ember2819/yt-listen/pull/14) supplies the protocol.
+`DeviceSyncSheet` owns one exchange. `SyncVisibility` cancels it on Android pause or desktop hide and
+minimize, independently of frame delivery. The host binds one selected IPv4 address for up to two
+minutes. The scanner uses the interface sharing the target's subnet. There is no discovery service.
+A code is private and authorizes both additions and removals.
+
+`SyncProtocol` keeps the version 1 QR format and authenticated framing. Both peers prove knowledge
+of a fresh 32-byte secret before sending the snapshots. Each encrypted frame has a role and phase,
+a key derived from both challenges and the secret, and a fresh nonce. The receiver bounds the
+frame before reading and authenticates it before JSON decoding. The transfer gets 150 seconds
+after connection. The scanner commits first and acknowledges. The host then commits and replies.
+Each commit is local. A disconnect between commits is recovered by repeating the exchange.
+
+`SyncFormat` validates the six arrays of tracks, channels, playlists, daily records, counters and
+marks. Each snapshot and its merged result must fit in 8 MiB. File paths, settings, private artwork,
+audio, queue state and server credentials stay local. A new subscription starts with automatic
+downloads disabled. Never serialize the complete Room entities.
+
+`SyncStorage` releases the database during network IO. On receipt it takes a new snapshot inside
+the same transaction that updates the library. This preserves edits made while pairing. Explicit
+field edits use ordered timestamps with a UUID tie-breaker. A deletion fences older values, including
+playlist entries for a deleted song. Adding an entry establishes its first position. Later moves
+have separate order stamps. An explicit stats reset starts a new generation. A device whose clock
+was corrected repairs out-of-range local stamps in order. Remote future stamps are rejected.
+
+Per-writer play and listening counters merge by maximum and then sum across writers. The empty
+writer represents the shared pre-sync baseline. Two independent pre-sync histories for the same
+song and day can overlap and be undercounted. The local writer ID stays outside Android device
+backups. Exported library files preserve track play attribution and playlist IDs for repeat imports.
+
+Older Navidrome rows can retain their raw local key and downloaded files when linked. The wire
+identity includes the account namespace. A durable link mark ties it to a specific older song's
+match key and survives deletion. Normalize matching references, daily records, counters and
+tombstones on both sides before merging. Ambiguous account choices stay separate. The shared
+code supports the current account-aware schema, so use matching builds on both hosts.

@@ -139,6 +139,7 @@ fun SeekBar(
         modifier
             .fillMaxWidth()
             .height(40.dp)
+            .sliderKeys(enabled, current, seek)
             .semantics {
                 seekBarSemantics(description, current(), enabled) { seek(it) }
             }

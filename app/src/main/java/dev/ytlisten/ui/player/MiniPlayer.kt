@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import dev.ytlisten.ui.common.LocalVolumeButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -144,6 +145,7 @@ internal fun MiniPlayer(
                 MiniProgress({ clock.fraction }, Modifier.padding(top = 7.dp, end = 4.dp))
             }
             Spacer(Modifier.width(6.dp))
+            LocalVolumeButton.current?.invoke()
             val going = state.isPlaying || state.isBuffering
             Box(contentAlignment = Alignment.Center) {
                 CircleButtonFrame(

@@ -1,6 +1,5 @@
 package dev.ytlisten.extract
 
-import android.content.Context
 import dev.ytlisten.core.Chapter
 import dev.ytlisten.core.Chapters
 import dev.ytlisten.core.AudioQuality
@@ -11,6 +10,7 @@ import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
 import dev.ytlisten.core.SettingsRepository
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.platform.PlatformContext
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -19,7 +19,7 @@ import kotlinx.serialization.json.contentOrNull
 import java.net.URLEncoder
 
 /** Piped API (https://docs.piped.video/docs/api-documentation/). Streams are proxied, so URLs work from any IP. */
-class PipedBackend(context: Context, private val settings: SettingsRepository) : SearchBackend, ChannelBackend, StreamBackend, PlaylistBackend {
+class PipedBackend(context: PlatformContext, private val settings: SettingsRepository) : SearchBackend, ChannelBackend, StreamBackend, PlaylistBackend {
     override val name = "Piped"
 
     private val pool = InstancePool(

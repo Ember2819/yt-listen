@@ -1,13 +1,9 @@
 package dev.ytlisten.extract
 
-import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import dev.ytlisten.core.AlbumSort
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.MIX_SIZE
@@ -22,11 +18,13 @@ import dev.ytlisten.core.ServerPlaylist
 import dev.ytlisten.core.ServerSearchResults
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.sequenceMix
-import dev.ytlisten.data.safe
+import dev.ytlisten.platform.PlatformContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -42,9 +40,9 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * A signed-in Navidrome (Subsonic) account. Requests are signed with `t = md5(password + salt)` and `s = salt`, so the
- * password itself is never kept. Servers that can't check tokens (LDAP or reverse-proxy sign-in) get the password
- * hex-encoded as `p=enc:…` instead, which Subsonic defines for them: then [salt] is empty and [token] is that value.
+ * A signed-in Navidrome (Subsonic) account normally stores `t = md5(password + salt)` and `s = salt`.
+ * For servers that reject tokens (error 41), [salt] is empty and [token] contains the reversible
+ * hex-encoded password sent as `p=enc:…`. Neither credential belongs in sync messages or backups.
  */
 data class NavidromeAccount(
     val url: String,
@@ -205,17 +203,17 @@ object Subsonic {
         if (response.str("status") != "ok") {
             val error = response.objAt("error")
             val code = error?.long("code")?.toInt() ?: 0
-            throw SubsonicException(code, friendly(code, error?.str("message")))
+            throw SubsonicException(code, friendly(code))
         }
         return response
     }
 
-    private fun friendly(code: Int, message: String?) = when (code) {
+    private fun friendly(code: Int) = when (code) {
         40 -> "Wrong username or password"
         41 -> "The server doesn't accept token sign-in"
         50 -> "This account isn't allowed to do that"
         70 -> "The server doesn't have that any more"
-        else -> message ?: "The server reported an error ($code)"
+        else -> "The server reported an error ($code)"
     }
 
     // ---- parsing ----------------------------------------------------------------------------
@@ -285,20 +283,16 @@ object Subsonic {
         response.objAt("artists")?.list("index").orEmpty().flatMap { artists(it, "artist", account) }
 }
 
-private val Context.navidromeStore: DataStore<Preferences> by preferencesDataStore(
-    name = "navidrome",
-    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
-)
-
 /** Keeps the sign-in in its own file, which backups leave out (see `res/xml/backup_rules.xml`). */
 class NavidromeStore(
-    context: Context,
+    context: PlatformContext,
     private val legacySongIds: suspend (String) -> List<String> = { emptyList() },
     private val legacyOrigin: suspend (String) -> String? = { null },
 ) {
-    private val store = context.applicationContext.navidromeStore
+    private val preferences = extractorPreferences(context, "navidrome")
+    private val store = preferences.store
     // Signed stream URLs are only valid within the sign-in that created them, even on the same host.
-    internal val sessions = ServerSessions()
+    internal val sessions = preferences.sessions
     internal val sessionIds = sessions.ids
     internal val sessionId: Long get() = sessionIds.value
 
@@ -310,10 +304,11 @@ class NavidromeStore(
     }
 
     private fun read(p: Preferences): NavidromeAccount? {
-        val url = p.safe(K.url)?.let(Subsonic::savedUrl) ?: return null
-        val user = p.safe(K.user) ?: return null
-        val token = p.safe(K.token) ?: return null
-        return NavidromeAccount(url, user, p.safe(K.salt).orEmpty(), token)
+        fun get(key: Preferences.Key<String>) = p.asMap()[key] as? String
+        val url = get(K.url)?.let(Subsonic::savedUrl) ?: return null
+        val user = get(K.user) ?: return null
+        val token = get(K.token) ?: return null
+        return NavidromeAccount(url, user, get(K.salt).orEmpty(), token)
     }
 
     val account: Flow<NavidromeAccount?> = store.data
@@ -370,9 +365,10 @@ class NavidromeBackend internal constructor(
         val session = sessionId
         val account = currentAccount(videoId) ?: throw IOException("Not signed in to a Navidrome server")
         account.requireSong(videoId)
+        checkSession(session)
         val song = subsonic(account, "getSong", mapOf("id" to songId)).objAt("song")
             ?: throw SubsonicException(70, "The server doesn't have that song any more")
-        if (session != sessionId) throw IOException("The server account changed during playback")
+        checkSession(session)
         val transcode = quality == AudioQuality.DATA_SAVER
         val params = if (transcode) mapOf("id" to songId, "format" to "mp3", "maxBitRate" to "128") else mapOf("id" to songId, "format" to "raw")
         val suffix = song.str("suffix")?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9]{1,5}")) }
@@ -395,12 +391,21 @@ class NavidromeBackend internal constructor(
         )
     }
 
+    private fun checkSession(session: Long) {
+        if (session != sessionId) throw IOException("The server account changed during playback")
+    }
+
     /** Tells the server a song was played, so its play counts and "recently played" stay right. Best effort. */
     suspend fun scrobble(videoId: String) {
         val songId = NavidromeId.songId(videoId) ?: return
+        val session = sessionId
         val account = currentAccount(videoId) ?: return
-        if (!account.acceptsSong(videoId)) return
-        runCatching { subsonic(account, "scrobble", mapOf("id" to songId, "submission" to "true")) }
+        if (session != sessionId || !account.acceptsSong(videoId)) return
+        try {
+            subsonic(account, "scrobble", mapOf("id" to songId, "submission" to "true"))
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+        }
     }
 }
 

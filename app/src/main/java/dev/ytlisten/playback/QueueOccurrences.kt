@@ -12,21 +12,7 @@ import java.util.concurrent.atomic.AtomicLong
 private const val EXTRA_OCCURRENCE = "dev.ytlisten.QUEUE_OCCURRENCE"
 private const val EXTRA_STREAM = "dev.ytlisten.QUEUE_STREAM"
 private const val EXTRA_PLAY_NEXT = "dev.ytlisten.PLAY_NEXT"
-private val nextOccurrence = AtomicLong()
 private val nextServerSource = AtomicLong()
-
-/** The last token issued in this process. Later additions of the same track get a fresh token. */
-internal fun latestQueueOccurrence(): Long = nextOccurrence.get()
-
-/** Reserve identities before looking up the rows. A slow lookup must not outlive a deletion cutoff. */
-internal class QueueOccurrences(private val count: Int) {
-    private val start = nextOccurrence.getAndAdd(count.toLong())
-
-    operator fun get(index: Int): Long {
-        require(index in 0 until count)
-        return start + index + 1
-    }
-}
 
 /** The first item carries the app's intent through Media3's normal batch transport. */
 internal fun MediaItem.withQueueRequest(playNext: Boolean): MediaItem = buildUpon()
@@ -49,7 +35,7 @@ internal val MediaItem.isQueuedStream: Boolean
     get() = mediaMetadata.extras?.getBoolean(EXTRA_STREAM) == true
 
 @OptIn(UnstableApi::class)
-internal fun MediaItem.asNewOccurrence(stream: Boolean = false, occurrence: Long = nextOccurrence.incrementAndGet()): MediaItem {
+internal fun MediaItem.asNewOccurrence(stream: Boolean = false, occurrence: Long = QueueOccurrences(1)[0]): MediaItem {
     val extras = mediaMetadata.extras?.let(::Bundle) ?: Bundle()
     extras.putLong(EXTRA_OCCURRENCE, occurrence)
     extras.putBoolean(EXTRA_STREAM, stream)

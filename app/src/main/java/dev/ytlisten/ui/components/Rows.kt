@@ -185,7 +185,10 @@ fun TrackRow(
         modifier
             .fillMaxWidth()
             .background(rowFill)
-            .tappable(onClick, onLongClick, scale = 0.98f, onLongClickLabel = "Select")
+            .tappable(
+                onClick, onLongClick, scale = 0.98f, onLongClickLabel = "Select",
+                onSecondaryClick = if (selectionMode) onLongClick else onMore ?: onLongClick,
+            )
             .semantics { if (selectionMode) this.selected = selected }
             .padding(start = 20.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
     ) {

@@ -98,3 +98,5 @@ class DownloadScheduler(private val context: Context, private val settings: Sett
         }
     }
 }
+
+suspend fun supportsUnmeteredDownloads(): Boolean = true

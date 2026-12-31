@@ -1,6 +1,5 @@
 package dev.ytlisten.data
 
-import android.content.Context
 import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
@@ -12,7 +11,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
-import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
@@ -88,6 +86,7 @@ data class PlaylistEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "''") val syncId: String = java.util.UUID.randomUUID().toString(),
 )
 
 @Entity(
@@ -128,6 +127,18 @@ data class ListenEntity(
 @Dao
 interface ListenDao {
     @Query("SELECT * FROM listening")
+    suspend fun all(): List<ListenEntity>
+
+    @Query("SELECT * FROM listening WHERE trackId = :id")
+    suspend fun forTrack(id: String): List<ListenEntity>
+
+    @Query("DELETE FROM listening WHERE trackId = :id")
+    suspend fun deleteTrack(id: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putAll(rows: List<ListenEntity>)
+
+    @Query("SELECT * FROM listening")
     fun observeAll(): Flow<List<ListenEntity>>
 
     @Query(
@@ -157,6 +168,9 @@ data class PlaylistDownloadCandidate(val id: String, val downloadState: String, 
 
 @Dao
 interface TrackDao {
+    @Query("SELECT * FROM tracks WHERE id = :scoped OR (id = :legacy AND legacyServerOrigin = :origin)")
+    suspend fun aliases(scoped: String, legacy: String?, origin: String?): List<TrackEntity>
+
     @Query("SELECT id FROM tracks WHERE id GLOB 'nd.*' AND instr(id, '~') = 0 AND legacyServerOrigin = :origin")
     suspend fun legacyServerSongIds(origin: String): List<String>
 
@@ -253,14 +267,17 @@ interface TrackDao {
     @Upsert
     suspend fun upsert(track: TrackEntity)
 
+    @Upsert
+    suspend fun upsertAll(tracks: List<TrackEntity>)
+
     @Query("DELETE FROM tracks WHERE id = :id")
     suspend fun delete(id: String)
 
-    @Query("UPDATE tracks SET favorite = :fav WHERE id = :id")
-    suspend fun setFavorite(id: String, fav: Boolean)
+    @Query("UPDATE tracks SET favorite = :fav WHERE id = :id AND favorite != :fav")
+    suspend fun setFavorite(id: String, fav: Boolean): Int
 
-    @Query("UPDATE tracks SET title = :title WHERE id = :id")
-    suspend fun setTitle(id: String, title: String)
+    @Query("UPDATE tracks SET title = :title WHERE id = :id AND title != :title")
+    suspend fun setTitle(id: String, title: String): Int
 
     @Query("UPDATE tracks SET downloadState = 'PAUSED', progress = 0, localPath = NULL, fileSizeBytes = 0, errorMessage = NULL WHERE id = :id")
     suspend fun clearLocal(id: String)
@@ -315,10 +332,10 @@ interface TrackDao {
     suspend fun setLocalThumb(id: String, path: String?)
 
     @Query("UPDATE tracks SET lastPositionMs = :pos WHERE id = :id AND lastPositionMs != :pos")
-    suspend fun setPosition(id: String, pos: Long)
+    suspend fun setPosition(id: String, pos: Long): Int
 
-    @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = :at WHERE id = :id")
-    suspend fun markPlayed(id: String, at: Long)
+    @Query("UPDATE tracks SET playCount = :count, lastPlayedAt = :at WHERE id = :id")
+    suspend fun setPlays(id: String, count: Int, at: Long?)
 }
 
 @Dao
@@ -350,19 +367,28 @@ interface ChannelDao {
 
 @Dao
 interface PlaylistDao {
+    @Query("SELECT syncId FROM playlists WHERE id = :id")
+    suspend fun syncId(id: Long): String?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM playlist_tracks WHERE playlistId = :list AND trackId = :track)")
+    suspend fun contains(list: Long, track: String): Boolean
+
+    @Query("SELECT DISTINCT playlists.syncId FROM playlists JOIN playlist_tracks ON playlists.id = playlistId WHERE trackId = :id")
+    suspend fun containing(id: String): List<String>
+
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     fun observePlaylists(): Flow<List<PlaylistEntity>>
 
-    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position")
+    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position, trackId")
     fun observeRefs(): Flow<List<PlaylistTrackRef>>
 
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     suspend fun playlists(): List<PlaylistEntity>
 
-    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :id ORDER BY position")
+    @Query("SELECT trackId FROM playlist_tracks WHERE playlistId = :id ORDER BY position, trackId")
     suspend fun trackIds(id: Long): List<String>
 
-    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position")
+    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId, position, trackId")
     suspend fun refs(): List<PlaylistTrackRef>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -424,7 +450,7 @@ interface RecentSearchDao {
 }
 
 @Database(
-    entities = [TrackEntity::class, ChannelEntity::class, PlaylistEntity::class, PlaylistTrackRef::class, RecentSearchEntity::class, ListenEntity::class],
+    entities = [TrackEntity::class, ChannelEntity::class, PlaylistEntity::class, PlaylistTrackRef::class, RecentSearchEntity::class, ListenEntity::class, SyncMark::class, Contribution::class],
     version = DB_VERSION,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2)], // see Migrations.kt
@@ -436,11 +462,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recentSearches(): RecentSearchDao
     abstract fun listening(): ListenDao
 
-    companion object {
-        fun build(context: Context): AppDatabase =
-            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "ytlisten.db")
-                // No destructive fallback: updates must never wipe the library. See Migrations.kt.
-                .addMigrations(*MIGRATIONS)
-                .build()
-    }
+    internal abstract fun sync(): SyncDao
+
+    companion object
 }

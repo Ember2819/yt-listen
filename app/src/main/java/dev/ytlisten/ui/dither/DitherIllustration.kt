@@ -1,6 +1,5 @@
 package dev.ytlisten.ui.dither
 
-import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -10,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -19,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import dev.ytlisten.ui.theme.LocalDither
 import dev.ytlisten.ui.theme.LocalReduceMotion
 import dev.ytlisten.ui.theme.Slate
+import dev.ytlisten.ui.theme.imageBitmapOf
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -70,7 +69,7 @@ fun DitherIllustration(kind: Illustration, modifier: Modifier = Modifier, size: 
                 pixels.fill(color, row, row + cell)
             }
         }
-        Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888).asImageBitmap()
+        imageBitmapOf(pixels, side, side)
     }
 
     val still = LocalReduceMotion.current || LocalInspectionMode.current

@@ -232,6 +232,7 @@ fun SlateTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier
+            .trackEditing()
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
                 focused = it.isFocused

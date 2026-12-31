@@ -1,24 +1,20 @@
 package dev.ytlisten.ui.dither
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.util.LruCache
+import androidx.collection.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.graphics.ColorUtils
-import androidx.palette.graphics.Palette
-import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
-import coil3.request.allowHardware
-import coil3.toBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import dev.ytlisten.platform.LocalPlatformContext
+import dev.ytlisten.platform.PlatformContext
+import dev.ytlisten.platform.applicationContext
 import dev.ytlisten.ui.components.artworkModel
 import dev.ytlisten.ui.theme.SlateColors
 import dev.ytlisten.ui.theme.blurred
+import dev.ytlisten.ui.theme.imageBitmapOf
+import dev.ytlisten.ui.theme.loadImage
 import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -26,16 +22,16 @@ import kotlinx.coroutines.withContext
 
 /** A tiny, soft copy of a piece of artwork plus the muted hue found in it. */
 @Immutable
-class ArtSample(val bitmap: Bitmap, val hue: Int?) {
+class ArtSample(val bitmap: ImageBitmap, val hue: Int?) {
     /** The artwork hue flattened to a quiet tone that sits well in the slate palette. */
     fun tone(colors: SlateColors): Color {
         val base = hue ?: return colors.accent
         val hsl = FloatArray(3)
-        ColorUtils.colorToHSL(base, hsl)
+        colorToHsl(base, hsl)
         if (hsl[1] < 0.09f) return colors.accent
         hsl[1] = hsl[1].coerceIn(0.38f, 0.75f)
         hsl[2] = if (colors.isDark) 0.73f else 0.36f
-        return Color(ColorUtils.HSLToColor(hsl))
+        return Color(hslToColor(hsl))
     }
 }
 
@@ -45,7 +41,7 @@ object ArtSampler {
 
     fun cached(key: String): ArtSample? = cache.get(key)
 
-    suspend fun load(context: Context, source: String?, seed: String): ArtSample {
+    suspend fun load(context: PlatformContext, source: String?, seed: String): ArtSample {
         val key = source ?: "seed:$seed"
         cache.get(key)?.let { return it }
         val loaded = source?.let { fromImage(context, it) }
@@ -55,34 +51,17 @@ object ArtSampler {
         return sample
     }
 
-    private suspend fun fromImage(context: Context, source: String): ArtSample? =
+    private suspend fun fromImage(context: PlatformContext, source: String): ArtSample? =
         withContext(Dispatchers.IO) {
             try {
-                val request = ImageRequest.Builder(context)
-                    .data(artworkModel(source))
-                    .size(128)
-                    .allowHardware(false)
-                    .build()
-                val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
-                    ?: return@withContext null
-                val full = result.image.toBitmap()
-                val soft = soften(full)
-                val palette = Palette.from(full).maximumColorCount(16).generate()
-                val swatch = palette.vibrantSwatch ?: palette.mutedSwatch
-                    ?: palette.darkMutedSwatch ?: palette.dominantSwatch
-                ArtSample(soft, swatch?.rgb)
+                val full = loadImage(context, artworkModel(source)) { size(128) } ?: return@withContext null
+                ArtSample(blurred(squareThumbnail(full, SIZE), 4), artworkHue(full))
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 null
             }
         }
-
-    private fun soften(source: Bitmap): Bitmap {
-        val side = minOf(source.width, source.height)
-        val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
-        return blurred(Bitmap.createScaledBitmap(square, SIZE, SIZE, true), 4)
-    }
 
     /** Deterministic soft shapes for tracks without usable artwork. */
     private fun synthetic(seed: String): ArtSample {
@@ -100,17 +79,17 @@ object ArtSampler {
                 if (d < 1f) v += (1f - d) * (1f - d) * 0.9f
             }
             val g = (v.coerceAtMost(1f) * 255).toInt()
-            pixels[y * SIZE + x] = android.graphics.Color.rgb(g, g, g)
+            pixels[y * SIZE + x] = (255 shl 24) or (g shl 16) or (g shl 8) or g
         }
-        return ArtSample(Bitmap.createBitmap(pixels, SIZE, SIZE, Bitmap.Config.ARGB_8888), null)
+        return ArtSample(imageBitmapOf(pixels, SIZE, SIZE), null)
     }
 }
 
 @Composable
 fun rememberArtSample(source: String?, seed: String): ArtSample? {
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val sample by produceState(ArtSampler.cached(source ?: "seed:$seed"), source, seed) {
-        value = ArtSampler.load(context.applicationContext, source, seed)
+        value = ArtSampler.load(applicationContext(context), source, seed)
     }
     return sample
 }

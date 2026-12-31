@@ -1,6 +1,7 @@
 package dev.ytlisten.ui.library
 
-import android.os.StatFs
+import dev.ytlisten.platform.InputHints
+import dev.ytlisten.platform.availableDiskBytes
 import dev.ytlisten.ui.components.rememberAppearance
 import dev.ytlisten.ui.components.appear
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
@@ -15,7 +16,7 @@ import dev.ytlisten.ui.components.CircleToggle
 import dev.ytlisten.ui.components.PopupMenu
 import dev.ytlisten.ui.components.MenuItem
 import dev.ytlisten.ui.components.CircleStyle
-import androidx.activity.compose.BackHandler
+import dev.ytlisten.platform.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -93,7 +94,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import dev.ytlisten.platform.LocalPlatformContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -178,7 +179,7 @@ fun LibraryScreen() {
     val nav = LocalNav.current
     val haptics = rememberHaptics()
     val focus = LocalFocusManager.current
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val tab by app.libraryTab.collectAsStateWithLifecycle()
     val server by app.serverStatus.collectAsStateWithLifecycle()
     val overview by model.overview.collectAsStateWithLifecycle()
@@ -630,7 +631,7 @@ private fun PlaylistsTab(model: LibraryViewModel, layout: TabLayout, active: Boo
     val playlists by model.playlistRows.collectAsStateWithLifecycle()
     val app = LocalApp.current
     val nav = LocalNav.current
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val scope = rememberCoroutineScope()
     var creating by rememberSaveable { mutableStateOf(false) }
     var importing by rememberSaveable { mutableStateOf(false) }
@@ -795,7 +796,7 @@ private fun DownloadsTab(model: LibraryViewModel, storage: Long, layout: TabLayo
                 EmptyState(
                     Illustration.Download,
                     "Nothing downloading",
-                    if (trackCount > done.size) "Tap the download arrow beside a track to keep it offline." else if (done.isEmpty()) "Downloads will appear here." else "Everything in your library is on this device.",
+                    if (trackCount > done.size) "${InputHints.tap} the download arrow beside a track to keep it offline." else if (done.isEmpty()) "Downloads will appear here." else "Everything in your library is on this device.",
                 )
             }
         }
@@ -808,7 +809,7 @@ private fun DownloadsTab(model: LibraryViewModel, storage: Long, layout: TabLayo
 
 @Composable
 private fun StorageCard(bytes: Long, count: Int) {
-    val context = LocalContext.current
+    val context = LocalPlatformContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val completedBytes by rememberUpdatedState(bytes)
     var freeBytes by remember(context) { mutableStateOf<Long?>(null) }
@@ -820,8 +821,7 @@ private fun StorageCard(bytes: Long, count: Int) {
             snapshotFlow { completedBytes to resumeCount }.collect {
                 freeBytes = withContext(Dispatchers.IO) {
                     try {
-                        val directory = context.filesDir ?: return@withContext null
-                        StatFs(directory.absolutePath).availableBytes.takeIf { it >= 0 }
+                        availableDiskBytes(context)
                     } catch (_: IllegalArgumentException) {
                         null
                     } catch (_: SecurityException) {

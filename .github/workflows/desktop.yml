@@ -1,0 +1,159 @@
+name: Desktop
+
+on:
+  pull_request:
+    paths:
+      - 'app/src/main/**'
+      - 'app/schemas/**'
+      - 'desktop/**'
+      - 'gradle/**'
+      - '**/*.gradle.kts'
+      - 'scripts/desktop-*'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+    inputs:
+      all_hosts:
+        description: Also build the macOS and Windows installers
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.all_hosts && '["linux-x64","macos-arm64","macos-x64","windows-x64"]' || '["linux-x64"]') }}
+    runs-on: >-
+      ${{ matrix.target == 'linux-x64' && 'ubuntu-24.04'
+        || matrix.target == 'macos-arm64' && 'macos-15'
+        || matrix.target == 'macos-x64' && 'macos-15-intel'
+        || 'windows-2025' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Linux build and smoke tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y musl-tools linux-libc-dev nasm dpkg-dev desktop-file-utils xvfb xauth x11-utils openbox xdotool imagemagick dbus-x11 libglib2.0-bin libasound2t64 iproute2
+
+      - name: Apple Intel assembler
+        if: matrix.target == 'macos-x64'
+        run: brew list nasm >/dev/null 2>&1 || brew install nasm
+
+      - name: Windows C toolchain
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make nasm diffutils tar xz curl
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+
+      - name: Build the bundled audio and camera tools
+        if: runner.os != 'Windows'
+        env:
+          LISTEN_STATIC_FFMPEG: ${{ runner.os == 'Linux' && '1' || '0' }}
+        run: bash scripts/desktop-tools.sh
+
+      - name: Build the Windows audio and camera tools
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: bash scripts/desktop-tools.sh
+
+      - name: Test and package with the host JVM
+        shell: bash
+        env:
+          PACKAGE: ${{ runner.os == 'Linux' && 'packageDeb' || runner.os == 'macOS' && 'packageDmg' || 'packageMsi' }}
+        run: |
+          runner=()
+          flags=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            flags=(-PdesktopAppCds)
+            runner=(dbus-run-session --config-file=scripts/desktop-test-bus.conf -- env LISTEN_TEST_MPRIS=1)
+          fi
+          "${runner[@]}" ./gradlew --no-daemon -PdesktopOnly -PbundleDesktopTools "${flags[@]}" :desktop:test :desktop:createDistributable ":desktop:$PACKAGE"
+
+      - name: Test the packaged application
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./desktop/build/compose/binaries/main/deb/*.deb
+          desktop-file-validate /usr/share/applications/dev.ytlisten.Listen.desktop
+          test -s /opt/listen/lib/app/launch.jsa
+          test -x /opt/listen/lib/app/resources/bin/ffmpeg
+          test -x /opt/listen/lib/app/resources/bin/yt-dlp
+          test ! -w /opt/listen/lib/app
+          bash scripts/desktop-smoke.sh /usr/bin/listen
+
+      - name: Pair two Linux profiles over an isolated LAN
+        if: runner.os == 'Linux'
+        run: |
+          if unshare --user --map-root-user --net -- ip link add listen0 type veth peer name listen1; then
+            sudo apt-get install -y ffmpeg zbar-tools
+            bash scripts/desktop-lan-smoke.sh /usr/bin/listen
+          else
+            echo "::notice::User network namespaces are unavailable on this runner. Skipping the virtual LAN test."
+          fi
+
+      - name: Identify the package and write checksums
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          EXTENSION: ${{ runner.os == 'Linux' && 'deb' || runner.os == 'macOS' && 'dmg' || 'msi' }}
+        run: |
+          version=$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*/\1/p' app/build.gradle.kts | head -1)
+          test -n "$version"
+          artifacts=desktop/build/compose/binaries/main
+          mkdir -p dist
+          cp "$artifacts/$EXTENSION/"*."$EXTENSION" "dist/listen-$version-$TARGET.$EXTENSION"
+          if [[ "$TARGET" == linux-* ]]; then
+            scripts/desktop-linux-archive.sh
+          fi
+          cd dist
+          if command -v sha256sum >/dev/null; then sha256sum listen-* > SHA256SUMS
+          else shasum -a 256 listen-* > SHA256SUMS; fi
+
+      - name: Test the portable archive in a different directory
+        if: runner.os == 'Linux'
+        run: |
+          root="$RUNNER_TEMP/portable apps"
+          mkdir -p "$root"
+          tar xzf dist/*.tar.gz -C "$root"
+          export XDG_DATA_HOME="$RUNNER_TEMP/test-menu"
+          entry="$XDG_DATA_HOME/applications/dev.ytlisten.Listen.desktop"
+          "$root/Listen/menu.sh"
+          desktop-file-validate "$entry"
+          "$root/Listen/menu.sh" --remove
+          test ! -e "$entry"
+          bash scripts/desktop-smoke.sh "$root/Listen/bin/Listen" desktop/build/smoke/portable
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: listen-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-reports-${{ matrix.target }}
+          path: |
+            desktop/build/reports/tests/test/
+            desktop/build/smoke/
+          retention-days: 7

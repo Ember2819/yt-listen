@@ -20,8 +20,8 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Release checklist: bump both, then run scripts/release.sh <versionName>. versionCode must always grow;
         // each ABI APK gets versionCode * 10 + ABI index (see androidComponents below).
-        versionCode = 20
-        versionName = "1.11.0"
+        versionCode = 22
+        versionName = "1.13.0"
         // Read by the in-app updater (no key needed for public repos). Empty = user sets it in Settings.
         buildConfigField("String", "DEFAULT_UPDATE_REPO", "\"Ember2819/yt-listen\"")
     }
@@ -111,6 +111,8 @@ androidComponents {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    implementation(libs.journeyapps.zxing)
+    implementation(libs.zxing)
     coreLibraryDesugaring(libs.desugar)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

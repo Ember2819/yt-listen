@@ -2,7 +2,7 @@
 
 package dev.ytlisten.ui.library
 
-import android.util.Log
+import dev.ytlisten.platform.AppLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -136,7 +136,7 @@ class LibraryViewModel(private val deps: UiDeps, private val app: AppViewModel) 
     internal fun refreshDownloads() {
         viewModelScope.launch {
             attempt { deps.library.reconcileCompletedDownloads() }
-                .onFailure { Log.w("Library", "Couldn't reconcile completed downloads", it) }
+                .onFailure { AppLog.w("Library", "Couldn't reconcile completed downloads", it) }
         }
     }
 

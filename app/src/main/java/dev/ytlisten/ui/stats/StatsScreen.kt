@@ -34,7 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.platform.LocalContext
+import dev.ytlisten.platform.LocalPlatformContext
+import dev.ytlisten.platform.applicationContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -74,7 +75,7 @@ import java.util.Locale
 
 @Composable
 fun StatsScreen() {
-    val context = LocalContext.current.applicationContext
+    val context = applicationContext(LocalPlatformContext.current)
     val model = depsViewModel { deps, app -> StatsViewModel(deps, app, systemClockChanges(context)) }
     val datedStats = model.stats.collectAsStateWithLifecycle().value
     val nav = LocalNav.current
@@ -137,7 +138,7 @@ fun StatsScreen() {
     if (confirmReset) {
         ConfirmDialog(
             "Reset listening stats?",
-            "This clears every minute and play counted so far. Your library and play counts on tracks stay as they are.",
+            "This clears listening time and plays here and on devices you sync with next. Your library and per-track play counts stay as they are.",
             "Reset",
             model::reset,
             { confirmReset = false },

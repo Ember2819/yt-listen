@@ -62,8 +62,7 @@ import dev.ytlisten.ui.theme.Slate
 import kotlinx.coroutines.launch
 
 /**
- * Signs in to a Navidrome (or other Subsonic) server. The password is only used to make the signing token; the
- * sheet stays open with the server's answer when that fails.
+ * Signs in to a Navidrome or Subsonic server. Keep the sheet open with the server's answer on failure.
  */
 @Composable
 fun ConnectServerSheet(onDismiss: () -> Unit, onConnected: (NavidromeServer) -> Unit = {}) {
@@ -103,8 +102,8 @@ fun ConnectServerSheet(onDismiss: () -> Unit, onConnected: (NavidromeServer) -> 
         Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(bottom = 16.dp)) {
             SectionHeader("Connect a server")
             Text(
-                "Stream your own music from Navidrome or any Subsonic server. Songs play straight from it, with nothing " +
-                    "stored on this phone. Your password is never saved, only a token made from it.",
+                "Stream or download music from Navidrome or another Subsonic server. Listen saves a sign-in token on this device. " +
+                    "For servers without token support, it saves a recoverable copy of your password.",
                 Modifier.padding(horizontal = 20.dp),
                 style = Slate.type.small,
                 color = Slate.colors.textSecondary,
@@ -133,7 +132,7 @@ fun ConnectServerSheet(onDismiss: () -> Unit, onConnected: (NavidromeServer) -> 
             }
             if (url.trim().startsWith("http://", ignoreCase = true)) {
                 Text(
-                    "Plain http:// is fine at home or over a VPN. Elsewhere, music and sign-in travel unencrypted.",
+                    "HTTP sends sign-in details and audio without encryption. Use HTTPS if your server supports it.",
                     Modifier.padding(horizontal = 22.dp, vertical = 4.dp),
                     style = Slate.type.small,
                     color = Slate.colors.textTertiary,

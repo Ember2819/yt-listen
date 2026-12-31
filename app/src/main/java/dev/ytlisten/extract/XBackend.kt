@@ -66,7 +66,8 @@ internal object HlsMaster {
 }
 
 /** Streams videos and livestreams from X ([XId]), audio only wherever X offers that. */
-class XBackend(private val x: XClient = XClient(), private val client: OkHttpClient = Http.client) : StreamBackend {
+class XBackend(private val x: XClient = XClient(), client: OkHttpClient? = null) : StreamBackend {
+    private val client by lazy { client ?: Http.client }
     override val name = "X"
 
     override suspend fun resolve(videoId: String, quality: AudioQuality): ResolvedStream {

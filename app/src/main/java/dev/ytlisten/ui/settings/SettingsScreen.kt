@@ -1,9 +1,6 @@
 package dev.ytlisten.ui.settings
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import dev.ytlisten.platform.InputHints
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -64,17 +61,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -85,25 +79,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.ytlisten.LauncherIcon
-import dev.ytlisten.R
+import dev.ytlisten.BuildConfig
 import dev.ytlisten.core.AudioQuality
 import dev.ytlisten.core.ColorPalette
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.ThemeMode
 import dev.ytlisten.core.WallpaperStyle
-import dev.ytlisten.playback.HapticBass
+import dev.ytlisten.download.supportsUnmeteredDownloads
+import dev.ytlisten.platform.LocalPlatformContext
+import dev.ytlisten.platform.applicationContext
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalNav
-import dev.ytlisten.ui.common.NotificationPermission
 import dev.ytlisten.ui.common.OnReselect
 import dev.ytlisten.ui.common.depsViewModel
 import dev.ytlisten.ui.common.formatBytes
 import dev.ytlisten.ui.common.plural
 import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.components.ConfirmDialog
-import dev.ytlisten.ui.components.Hairline
 import dev.ytlisten.ui.components.NameDialog
 import dev.ytlisten.ui.components.PillButton
 import dev.ytlisten.ui.components.PillStyle
@@ -134,38 +127,50 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
     val settings by model.settings.collectAsStateWithLifecycle()
     val storage by model.storage.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
-    val context = LocalContext.current
+    val context = applicationContext(LocalPlatformContext.current)
     val app = LocalApp.current
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) app.perform("Couldn’t open that image. Try another photo.") {
-            app.wallpaper.replace(context.applicationContext, uri)
-            model.update { it.copy(wallpaperStyle = WallpaperStyle.PHOTO) }
-        }
-    }
+    val chooseWallpaper = rememberWallpaperPicker(
+        onPicked = { image ->
+            app.perform("Couldn’t open that image. Try another photo.") {
+                app.wallpaper.replace(context, image)
+                model.update { it.copy(wallpaperStyle = WallpaperStyle.PHOTO) }
+            }
+        },
+        onFailure = { app.message("Couldn’t open the photo picker") },
+    )
     val update by model.update.collectAsStateWithLifecycle()
     val backup = app.backup
-    val resolver = context.applicationContext.contentResolver
     val backupState by backup.state.collectAsStateWithLifecycle()
     var backupPickerOpen by rememberSaveable { mutableStateOf(false) }
-    val exportContract = remember { ActivityResultContracts.CreateDocument(LibraryTransfer.EXPORT_TYPE) }
-    val importContract = remember { ActivityResultContracts.OpenDocument() }
-    val exportPicker = rememberLauncherForActivityResult(exportContract) { uri ->
-        backupPickerOpen = false
-        if (uri != null) backup.export(resolver, uri)
-    }
-    val importPicker = rememberLauncherForActivityResult(importContract) { uri ->
-        backupPickerOpen = false
-        if (uri != null) backup.pickedImport(resolver, uri)
-    }
-    fun launchBackupPicker(failureMessage: String, launch: () -> Unit) {
+    val saveBackup = rememberExportPicker(
+        onPicked = { document ->
+            backupPickerOpen = false
+            if (document != null) backup.export(document)
+        },
+        onFailure = {
+            backupPickerOpen = false
+            app.message("No file manager to save with")
+        },
+    )
+    val openBackup = rememberImportPicker(
+        onPicked = { document ->
+            backupPickerOpen = false
+            if (document != null) backup.pickedImport(document)
+        },
+        onFailure = {
+            backupPickerOpen = false
+            app.message("No file manager to open with")
+        },
+    )
+    fun launchBackupPicker(launch: () -> Unit) {
         if (backupPickerOpen || !backup.state.value.canPick) return
         backupPickerOpen = true
-        runCatching(launch).onFailure {
-            backupPickerOpen = false
-            app.message(failureMessage)
-        }
+        launch()
     }
 
+    val syncDemo = LocalSyncDemo.current
+    var syncing by remember { mutableStateOf(syncDemo != null) }
+    if (syncing) DeviceSyncSheet { syncing = false }
     var editingPiped by rememberSaveable { mutableStateOf(false) }
     var editingRepo by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -174,7 +179,8 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
     val server by model.server.collectAsStateWithLifecycle()
     val bottom = LocalBottomInset.current
     val nav = LocalNav.current
-    val canVibrate = remember(context) { HapticBass.isAvailable(context) }
+    val canLimitDownloads by produceState(UNMETERED_ALWAYS_SUPPORTED) { value = supportsUnmeteredDownloads() }
+    val canVibrate = remember(context) { canVibrateWithBass(context) }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Settings", large = true)
@@ -201,10 +207,10 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                 WallpaperSetting(
                     current.wallpaperStyle, current.wallpaperBlur,
                     select = { style -> set { it.copy(wallpaperStyle = style) } },
-                    choose = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    choose = chooseWallpaper,
                     remove = {
                         app.perform("Couldn’t remove the wallpaper") {
-                            app.wallpaper.replace(context.applicationContext, null)
+                            app.wallpaper.replace(context, null)
                             model.update { it.copy(wallpaperStyle = WallpaperStyle.NONE) }
                         }
                     },
@@ -212,7 +218,7 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                 )
                 ToggleRow(
                     "Audio visualizer",
-                    if (LocalReduceMotion.current) "Paused while Android animations are off."
+                    if (LocalReduceMotion.current) REDUCED_MOTION_DETAIL
                     else "Show the live audio spectrum in Now playing.",
                     current.visualizer,
                 ) { on -> set { it.copy(visualizer = on) } }
@@ -225,8 +231,10 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                 DitherSetting(current.ditherIntensity) { value -> set { it.copy(ditherIntensity = value) } }
             }
             group("Downloads") {
-                ToggleRow("Download on Wi-Fi only", "Waits for an unmetered network.", current.downloadOnWifiOnly) { on ->
-                    set { it.copy(downloadOnWifiOnly = on) }
+                if (canLimitDownloads) {
+                    ToggleRow(UNMETERED_ONLY_TITLE, "Waits for an unmetered network.", current.downloadOnWifiOnly) { on ->
+                        set { it.copy(downloadOnWifiOnly = on) }
+                    }
                 }
                 Column(Modifier.padding(horizontal = Inset, vertical = 10.dp)) {
                     Text("Audio quality", style = Slate.type.bodyStrong)
@@ -287,7 +295,7 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                     }
                     else -> ValueRow(
                         "Connect a server",
-                        "Stream your own music from Navidrome or any Subsonic server, with nothing stored on this phone.",
+                        "Stream your own music from Navidrome or any Subsonic server, with nothing stored on this $DEVICE.",
                         nav::openServer,
                         chevron = true,
                     )
@@ -318,19 +326,18 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                     PillButton("Clear downloads", { confirmClear = true }, style = PillStyle.Danger, enabled = storage.downloaded.isNotEmpty())
                 }
             }
+            group("Device sync") {
+                ValueRow("Sync with another device", "Pair over your local network to share your library and listening stats.", { syncing = true }, chevron = true)
+            }
             group("Library backup") {
                 LibraryBackupContent(
                     state = backupState,
                     pickerOpen = backupPickerOpen,
                     onExport = {
-                        launchBackupPicker("No file manager to save with") {
-                            exportPicker.launch(backup.suggestedFileName())
-                        }
+                        launchBackupPicker { saveBackup(backup.suggestedFileName()) }
                     },
                     onImport = {
-                        launchBackupPicker("No file manager to open with") {
-                            importPicker.launch(LibraryTransfer.IMPORT_TYPES)
-                        }
+                        launchBackupPicker(openBackup)
                     },
                     onDismiss = backup::dismiss,
                 )
@@ -351,11 +358,11 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                     when {
                         current.updateRepo != null -> repo ?: current.updateRepo
                         repo != null -> "$repo (default)"
-                        else -> "Not set. Tap to add one."
+                        else -> "Not set. ${InputHints.tap} to add one."
                     },
                     { editingRepo = true },
                 )
-                ToggleRow("Check automatically", "Looks for a new release once a day and notifies you.", current.autoCheckUpdates) { on ->
+                ToggleRow("Check automatically", AUTO_CHECK_DETAIL, current.autoCheckUpdates) { on ->
                     set { it.copy(autoCheckUpdates = on) }
                 }
                 ToggleRow("Include pre-releases", "Offers beta and release-candidate builds too.", current.includePrereleases) { on ->
@@ -363,12 +370,9 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
                     model.dismissUpdate()
                 }
             }
-            add(SettingsItem("notifications") { NotificationRow() })
+            add(SettingsItem("platform") { PlatformSettingsRows() })
             group("About") {
-                val version = remember {
-                    runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "—"
-                }
-                ValueRow("Listen", "No account, no API keys. Audio stays on this device.", null, trailing = version)
+                ValueRow("Listen", "No account, no API keys. Audio stays on this device.", null, trailing = BuildConfig.VERSION_NAME)
                 ValueRow("Typefaces", "Geist and Geist Mono, SIL Open Font License 1.1", { license = true })
             }
         }
@@ -405,7 +409,7 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
             initial = settings?.updateRepo.orEmpty(),
             placeholder = "owner/repo",
             allowEmpty = true,
-            hint = "A public GitHub repo or link. Only releases signed like this app will install. Leave empty for the default.",
+            hint = "A public GitHub repo or link. $REPO_TRUST_HINT Leave empty for the default.",
             error = { if (it.isBlank() || model.parseRepo(it) != null) null else "Enter owner/repo or a github.com link." },
             onConfirm = model::setUpdateRepo,
             onDismiss = { editingRepo = false },
@@ -423,13 +427,13 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
     }
     (backupState as? BackupState.ConfirmImport)?.let { pending ->
         val importServer = (server as? ServerStatus.Connected)?.server
-        var linkOlder by remember(pending.uri, importServer) { mutableStateOf(false) }
+        var linkOlder by remember(pending.document, importServer) { mutableStateOf(false) }
         ConfirmDialog(
             "Import library?",
             listOfNotNull(pending.name, IMPORT_CONSEQUENCES).joinToString("\n\n"),
             "Import",
-            { backup.confirmImport(resolver, pending.uri, importServer.takeIf { linkOlder }) },
-            { backup.closeConfirmation(pending.uri) },
+            { backup.confirmImport(pending.document, importServer.takeIf { linkOlder }) },
+            { backup.closeConfirmation(pending.document) },
             options = {
                 if (importServer != null) {
                     ToggleRow(
@@ -452,7 +456,7 @@ fun SettingsScreen(updatesFocusRequest: String? = null, onUpdatesFocused: (Strin
         )
     }
     if (license) {
-        val text = remember { context.resources.openRawResource(R.raw.font_license_ofl).bufferedReader().use { it.readText() } }
+        val text = remember { fontLicense(context) }
         SlateSheet({ license = false }) { _ ->
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 24.dp)) {
                 Text(text, style = Slate.type.monoSmall, color = Slate.colors.textSecondary)
@@ -470,14 +474,14 @@ private fun MutableList<SettingsItem>.group(title: String, first: Boolean = fals
 }
 
 /** Where text and controls start inside a settings card. */
-private val Inset = 16.dp
+internal val Inset = 16.dp
 
 /**
  * A titled card of settings. The title sits on the screen's left rail with the page title; the card is a
  * plain tinted surface, with no outline, so the rows inside carry the detail.
  */
 @Composable
-private fun SettingsGroup(title: String, first: Boolean, content: @Composable () -> Unit) {
+internal fun SettingsGroup(title: String, first: Boolean, content: @Composable () -> Unit) {
     val colors = Slate.colors
     val shape = RoundedCornerShape(Radius.l)
     Text(
@@ -530,7 +534,7 @@ private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange:
 
 /** A setting that shows a value or opens something. [chevron] marks one that leads to another screen. */
 @Composable
-private fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trailing: String? = null, chevron: Boolean = false) {
+internal fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trailing: String? = null, chevron: Boolean = false) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -552,28 +556,8 @@ private fun ValueRow(title: String, detail: String, onClick: (() -> Unit)?, trai
 }
 
 @Composable
-private fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+internal fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     SegmentedTabs(labels, selected, onSelect, inset = 0.dp)
-}
-
-@Composable
-private fun LauncherIconSetting() {
-    val context = LocalContext.current
-    val app = LocalApp.current
-    val preview = LocalInspectionMode.current
-    var current by remember(context, preview) {
-        mutableStateOf(if (preview) LauncherIcon.DEFAULT else LauncherIcon.current(context))
-    }
-    Column(Modifier.padding(horizontal = Inset).padding(top = 8.dp, bottom = 6.dp)) {
-        Text("App icon", style = Slate.type.bodyStrong)
-        Spacer(Modifier.height(4.dp))
-        Segments(LauncherIcon.entries.map { it.label }, current.ordinal) { index ->
-            val icon = LauncherIcon.entries[index]
-            runCatching { if (!preview) icon.select(context) }
-                .onSuccess { current = icon }
-                .onFailure { app.message("Couldn’t change the app icon") }
-        }
-    }
 }
 
 @Composable
@@ -650,8 +634,8 @@ private fun WallpaperSetting(
                     val selectedOption = option == active
                     val thumbnail = when (option) {
                         WallpaperStyle.NONE -> null
-                        WallpaperStyle.PHOTO -> photo?.asImageBitmap()
-                        else -> rememberPreset(option, 160)?.asImageBitmap()
+                        WallpaperStyle.PHOTO -> photo?.toPreview()
+                        else -> rememberPreset(option, 160)?.toPreview()
                     }
                     val image = if (selectedOption && option != WallpaperStyle.NONE) preview ?: thumbnail else thumbnail
                     val ring by animateColorAsState(if (selectedOption) colors.accent else Color.Transparent, label = "wallpaperRing")
@@ -850,29 +834,5 @@ private fun SettingSlider(
             Size(handleW, handleH),
             CornerRadius(handleW / 2f),
         )
-    }
-}
-
-@Composable
-private fun NotificationRow() {
-    if (!NotificationPermission.relevant) return
-    val context = LocalContext.current
-    val focused = LocalWindowInfo.current.isWindowFocused
-    var granted by remember { mutableStateOf(NotificationPermission.granted(context)) }
-    LaunchedEffect(focused) { granted = NotificationPermission.granted(context) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        granted = ok
-        // Once the system stops showing the prompt, the settings page is the only way in.
-        if (!ok) NotificationPermission.openSystemSettings(context)
-    }
-    if (granted) return
-    Hairline(Modifier.padding(top = 14.dp))
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Notifications are off", style = Slate.type.bodyStrong)
-            Text("Needed for playback controls and download progress.", style = Slate.type.small, color = Slate.colors.textSecondary)
-        }
-        Spacer(Modifier.width(12.dp))
-        PillButton("Allow", { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }, style = PillStyle.Secondary)
     }
 }

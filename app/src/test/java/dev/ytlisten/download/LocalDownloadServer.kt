@@ -23,13 +23,14 @@ internal class LocalDownloadServer : Closeable {
         path: String,
         prefix: ByteArray,
         release: CountDownLatch,
+        extraHeaders: String = "",
         reply: (List<String>) -> Pair<String, ByteArray>,
     ) {
         var stalled = false
         serveRaw { lines, output ->
             if (!stalled && lines.first().split(' ')[1] == path) {
                 stalled = true
-                output.writeResponse("200 OK\r\nContent-Length: ${prefix.size + 1}", prefix)
+                output.writeResponse("200 OK\r\nContent-Length: ${prefix.size + 1}$extraHeaders", prefix)
                 release.await(15, TimeUnit.SECONDS)
             } else {
                 val (head, body) = reply(lines)

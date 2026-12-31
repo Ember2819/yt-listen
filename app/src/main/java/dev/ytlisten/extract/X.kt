@@ -271,7 +271,10 @@ internal object XJson {
  * Reads X the way its site does for someone who isn't signed in: with a guest token anyone is given. Only public posts
  * are visible that way. Private accounts and posts X limits to signed-in people are reported as such, never worked around.
  */
-class XClient(private val client: OkHttpClient = Http.client, private val api: String = "https://api.x.com") {
+class XClient(client: OkHttpClient? = null, private val api: String = "https://api.x.com") {
+    // Creating the shared client reads the certificate store, which starting the app shouldn't wait for.
+    private val client by lazy { client ?: Http.client }
+
     /** Where the next page of an account's posts starts. */
     data class Cursor(val userId: String, val value: String)
 

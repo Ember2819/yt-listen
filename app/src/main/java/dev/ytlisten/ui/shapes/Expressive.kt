@@ -12,10 +12,13 @@ import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Cubic
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
+import androidx.graphics.shapes.TransformResult
 import androidx.graphics.shapes.circle
 import androidx.graphics.shapes.rectangle
 import androidx.graphics.shapes.star
-import androidx.graphics.shapes.transformed
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * The expressive shape set: soft polygons in the spirit of Material 3's shape library, every one
@@ -67,9 +70,14 @@ object Shapes {
     }
 
     private fun rotated(polygon: RoundedPolygon, degrees: Float): RoundedPolygon {
-        val matrix = android.graphics.Matrix().apply { setRotate(degrees) }
-        return polygon.transformed(matrix).normalized()
+        val radians = Math.toRadians(degrees.toDouble())
+        val s = snap(sin(radians))
+        val c = snap(cos(radians))
+        return polygon.transformed { x, y -> TransformResult(c * x - s * y, s * x + c * y) }.normalized()
     }
+
+    /** Exact right angles, so an upright shape's edges stay straight. */
+    private fun snap(value: Double): Float = if (abs(value) < 1.0 / 4096) 0f else value.toFloat()
 }
 
 private fun Path.appendCubics(cubics: List<Cubic>, width: Float, height: Float) {
