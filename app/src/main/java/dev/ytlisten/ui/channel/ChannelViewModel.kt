@@ -2,6 +2,7 @@
 
 package dev.ytlisten.ui.channel
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.XId
 import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.attempt
@@ -22,6 +24,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/** Which of an account's items to list. Only accounts on X mix videos and livestreams in one place. */
+enum class UploadKind(val label: String) { ALL("All"), VIDEOS("Videos"), LIVESTREAMS("Livestreams") }
+
+/** Pages without anything of the chosen kind to read before asking whether to go on. */
+private const val MAX_BARREN_PAGES = 3
 
 class ChannelViewModel(
     private val channelId: String,
@@ -36,6 +44,11 @@ class ChannelViewModel(
         private set
     var videos by mutableStateOf<List<VideoItem>>(emptyList())
         private set
+    var kind by mutableStateOf(UploadKind.ALL)
+        private set
+    /** The loaded [videos] of the chosen [kind]. */
+    val shown by derivedStateOf { videos.filter { it.isKind(kind) } }
+    private var barrenPages = 0
     var nextPage by mutableStateOf<Any?>(null)
         private set
     var loadingMore by mutableStateOf(false)
@@ -79,6 +92,7 @@ class ChannelViewModel(
                     nextPage = it.videos.nextPage
                     moreError = null
                     pagingPaused = false
+                    barrenPages = 0
                     if (videos.isEmpty()) {
                         stopSelecting()
                     } else if (selection.isNotEmpty()) {
@@ -96,16 +110,19 @@ class ChannelViewModel(
         val token = nextPage ?: return
         if (loading || loadingMore || (!retry && (moreError != null || pagingPaused))) return
         loadingMore = true
+        if (retry) barrenPages = 0
         val current = videos
         moreJob = viewModelScope.launch {
             loadNextPages(
                 current, token, consumedPages, VideoItem::id,
                 fetch = { deps.search.channelVideos(id, it) },
             ) { page, keepLoading, paused ->
+                val before = shown.size
                 videos = page.items
                 nextPage = page.nextPage
                 moreError = null
-                pagingPaused = paused
+                barrenPages = if (shown.size > before) 0 else barrenPages + 1
+                pagingPaused = paused || (!keepLoading && page.nextPage != null && barrenPages >= MAX_BARREN_PAGES)
                 loadingMore = keepLoading
             }.onFailure {
                 moreError = friendlyError(it)
@@ -113,6 +130,14 @@ class ChannelViewModel(
                 loadingMore = false
             }
         }
+    }
+
+    fun selectKind(value: UploadKind) {
+        if (value == kind) return
+        kind = value
+        barrenPages = 0
+        pagingPaused = false
+        stopSelecting()
     }
 
     fun setSaved(shouldSave: Boolean) {
@@ -154,11 +179,17 @@ class ChannelViewModel(
     }
 
     fun toggleAll() {
-        selection = if (selection.size == videos.size) emptySet() else videos.mapTo(HashSet()) { it.id }
+        selection = if (selection.size == shown.size) emptySet() else shown.mapTo(HashSet()) { it.id }
     }
 
     fun addSelected() {
         app.addAll(videos.filter { it.id in selection })
         stopSelecting()
     }
+}
+
+private fun VideoItem.isKind(kind: UploadKind) = when (kind) {
+    UploadKind.ALL -> true
+    UploadKind.VIDEOS -> !XId.isLivestream(id)
+    UploadKind.LIVESTREAMS -> XId.isLivestream(id)
 }

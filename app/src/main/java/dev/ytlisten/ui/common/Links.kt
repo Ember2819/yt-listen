@@ -2,8 +2,10 @@ package dev.ytlisten.ui.common
 
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.XId
 import dev.ytlisten.core.isShareable
 import dev.ytlisten.extract.MusicLinks
+import dev.ytlisten.extract.XLinks
 import dev.ytlisten.extract.YouTubeLinks
 import dev.ytlisten.platform.PlatformContext
 
@@ -17,14 +19,14 @@ fun findYouTubeLink(text: String?): String? =
     text?.let { youtubeUrl.find(it)?.value?.trimEnd('.', ',', ')', ']') }
 
 /**
- * The first link inside arbitrary text that Listen can open: YouTube, or a Spotify, SoundCloud or Pandora link
- * (see [MusicLinks]).
+ * The first link inside arbitrary text that Listen can open: YouTube, a Spotify, SoundCloud or Pandora link
+ * (see [MusicLinks]), or a post, livestream or account on X (see [XLinks]).
  */
-fun findSupportedLink(text: String?): String? = findYouTubeLink(text) ?: MusicLinks.find(text)
+fun findSupportedLink(text: String?): String? = findYouTubeLink(text) ?: MusicLinks.find(text) ?: XLinks.find(text)
 
 /**
  * Shares a playlist as its name followed by `watch_videos` links, which YouTube opens as playlists, and the links of
- * its SoundCloud tracks, in the playlist's order. Listen offers to save the whole thing back as a playlist (see [YouTubeLinks.collection]).
+ * its SoundCloud tracks and videos on X, in the playlist's order. Listen offers to save the whole thing back as a playlist (see [YouTubeLinks.collection]).
  */
 fun sharePlaylist(context: PlatformContext, name: String, all: List<Track>) {
     // Songs on a private server have no public link, so they're left out.
@@ -48,7 +50,7 @@ fun shareTracks(context: PlatformContext, all: List<Track>) {
         else -> shareLink(
             context,
             plural(tracks.size, "track"),
-            tracks.joinToString("\n\n") { "${it.title}\n${SoundCloudId.url(it.id) ?: YouTubeLinks.shortVideoUrl(it.id)}" },
+            tracks.joinToString("\n\n") { "${it.title}\n${SoundCloudId.url(it.id) ?: XId.url(it.id) ?: YouTubeLinks.shortVideoUrl(it.id)}" },
         )
     }
 }

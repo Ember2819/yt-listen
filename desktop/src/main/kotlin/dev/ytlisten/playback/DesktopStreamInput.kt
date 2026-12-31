@@ -183,7 +183,8 @@ internal class DesktopStreamInput(stream: ResolvedStream) : Closeable {
         val REJECTIONS = setOf(401, 403, 404, 410)
         val STREAM_HEADERS = setOf("user-agent", "origin", "referer", "authorization", "cookie")
         val RESPONSE_HEADERS = listOf("Content-Type", "Content-Range", "Accept-Ranges")
-        const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+        /** A day-long livestream on X lists some 40,000 segments, in over 4 MB. */
+        const val MAX_MANIFEST_BYTES = 16 * 1024 * 1024
     }
 }
 

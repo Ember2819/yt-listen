@@ -13,6 +13,7 @@ import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.XId
 import dev.ytlisten.data.Storage
 import dev.ytlisten.data.TrackEntity
 import dev.ytlisten.extract.YouTubeLinks
@@ -83,14 +84,14 @@ object MediaItems {
 
 /**
  * Read-only provider serving cached artwork (`content://<pkg>.artwork/<videoId>`), so out-of-process
- * media surfaces (Android Auto, Wear, SystemUI) can load artwork offline. Only exposes YouTube, SoundCloud and Navidrome artwork.
+ * media surfaces (Android Auto, Wear, SystemUI) can load artwork offline. Only exposes YouTube, SoundCloud, X and Navidrome artwork.
  */
 class ArtworkProvider : ContentProvider() {
     override fun onCreate() = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Read-only")
-        val id = uri.lastPathSegment?.takeIf { YouTubeLinks.isVideoId(it) || SoundCloudId.isTrack(it) || NavidromeId.isSong(it) } ?: throw FileNotFoundException(uri.toString())
+        val id = uri.lastPathSegment?.takeIf { YouTubeLinks.isVideoId(it) || SoundCloudId.isTrack(it) || XId.isTrack(it) || NavidromeId.isSong(it) } ?: throw FileNotFoundException(uri.toString())
         val ctx = context ?: throw FileNotFoundException(uri.toString())
         val file = Storage(ctx.filesDir).cachedArtworkFile(id) ?: throw FileNotFoundException(uri.toString())
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)

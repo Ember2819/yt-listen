@@ -1,6 +1,7 @@
 package dev.ytlisten.extract
 
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.XId
 import java.net.URI
 import java.net.URLDecoder
 
@@ -11,7 +12,7 @@ object YouTubeLinks {
         data class Channel(val ref: ChannelRef) : Parsed
     }
 
-    /** Several videos (or SoundCloud tracks) shared together, in order. [name] is only known for a shared playlist. */
+    /** Several videos (or SoundCloud tracks, or videos on X) shared together, in order. [name] is only known for a shared playlist. */
     data class Collection(val name: String?, val ids: List<String>)
 
     /** YouTube plays a `watch_videos` link as an unnamed playlist, but stops reading ids after this many. */
@@ -78,7 +79,7 @@ object YouTubeLinks {
     /** A link YouTube opens as a playlist of these videos (at most [WATCH_VIDEOS_MAX] are read). */
     fun watchVideosUrl(ids: List<String>) = "https://www.youtube.com/watch_videos?video_ids=" + ids.joinToString(",")
 
-    /** Links that hold [ids] in order: runs of YouTube videos as `watch_videos` links, SoundCloud tracks as their own. */
+    /** Links that hold [ids] in order: runs of YouTube videos as `watch_videos` links, SoundCloud tracks and videos on X as their own. */
     fun playlistUrls(ids: List<String>): List<String> {
         val out = ArrayList<String>()
         val run = ArrayList<String>()
@@ -87,8 +88,8 @@ object YouTubeLinks {
             run.clear()
         }
         for (id in ids.distinct()) {
-            val soundCloud = SoundCloudId.url(id)
-            if (soundCloud == null) run += id else { flush(); out += soundCloud }
+            val own = SoundCloudId.url(id) ?: XId.url(id)
+            if (own == null) run += id else { flush(); out += own }
         }
         flush()
         return out
@@ -98,16 +99,16 @@ object YouTubeLinks {
 
     /**
      * Several videos in [text]: one or more `watch_videos` links (how Listen shares a playlist), or two or more video
-     * or SoundCloud track links (several tracks shared at once). Null when [text] holds fewer than that.
+     * or SoundCloud track links, or posts and livestreams on X (several tracks shared at once). Null when [text] holds fewer than that.
      * The playlist name is the first line of a shared playlist's text, when that line is not a link itself.
      */
     fun collection(text: String): Collection? {
         val ids = LinkedHashSet<String>()
         var watchVideos = false
-        val soundCloud = SoundCloudLinks.tracks(text)
-        val links = URL_IN_TEXT.findAll(text).map { it.range.first to it.value } + soundCloud
+        val others = SoundCloudLinks.tracks(text) + XLinks.tracks(text)
+        val links = URL_IN_TEXT.findAll(text).map { it.range.first to it.value } + others
         for ((_, link) in links.sortedBy { it.first }) {
-            if (SoundCloudId.isTrack(link)) { ids += link; continue }
+            if (SoundCloudId.isTrack(link) || XId.isTrack(link)) { ids += link; continue }
             val raw = link.trimEnd('.', ',', ')', ']', '!', '?')
             val url = if (raw.startsWith("http", ignoreCase = true)) raw else "https://$raw"
             val listed = watchVideosIds(url)
@@ -120,11 +121,11 @@ object YouTubeLinks {
         }
         if (ids.isEmpty()) return null
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(2).toList()
-        // A SoundCloud-only playlist has a track count even when only one track was shareable.
+        // A playlist with nothing from YouTube has a track count even when only one track was shareable.
         val playlist = watchVideos || lines.getOrNull(1)?.let { TRACK_COUNT.containsMatchIn(it) } == true
         if (!playlist && ids.size < 2) return null
         val name = if (!playlist) null else lines.firstOrNull()
-            ?.takeUnless { URL_IN_TEXT.containsMatchIn(it) || SoundCloudLinks.find(it) != null }
+            ?.takeUnless { URL_IN_TEXT.containsMatchIn(it) || SoundCloudLinks.find(it) != null || XLinks.find(it) != null }
             ?.take(120)
         return Collection(name, ids.toList())
     }

@@ -5,7 +5,7 @@
 <h1 align="center">Listen</h1>
 
 <p align="center">
-  Save YouTube videos and SoundCloud tracks as audio and listen offline. No account, no API keys.
+  Save YouTube videos, SoundCloud tracks and videos from X as audio and listen offline. No account, no API keys.
 </p>
 
 <p align="center">
@@ -32,8 +32,9 @@
 - Ask Android Auto to play a saved song, artist or playlist by name. A general play request resumes your queue
 - Use **Settings → Library backup** to export a compressed `.listen` file or merge one into your library. It includes tracks, favourites, ordered playlists, saved channels and per-track play history. Audio, playlist pins and sign-in details stay on the device
 - Play and download music straight from SoundCloud: share, paste or copy a link to a track, set or artist. Tracks SoundCloud doesn't stream freely (Go+, DRM-protected or blocked in your region) are found on YouTube instead
+- Open someone’s videos and past livestreams on X: choose **X** in Search and enter their username. Play them, save them for offline or follow the account like a YouTube channel. Links to posts, livestreams and accounts open too. You see what X shows visitors who aren’t signed in, so private accounts, sensitive posts and some older posts are missing
 - Open Spotify and Pandora links (songs, albums, playlists and artists) the same way: each song is found on YouTube, so you can play it or save it offline
-- The main Search tab searches YouTube. Library filters work offline
+- The main Search tab searches YouTube, and opens X accounts by username. Library filters work offline
 - Connect a Navidrome or Subsonic server in **Settings → Navidrome** to unlock its own tab. Browse albums, artists and playlists, search your server, or shuffle the whole collection
 - Update the destination device to Listen 1.11.0 or later before restoring a Navidrome backup made with 1.11.0. Older versions can skip server songs and their playlist entries
 - Use **Link older songs** during import only for backups from the connected account. For a mixed backup, leave it off. Connect to each song’s original server with the same username and choose **Link server account** from the song’s menu. Downloaded songs still play offline
@@ -93,7 +94,7 @@ See [docs/RELEASING.md](docs/RELEASING.md) for signed release builds and [ARCHIT
 
 ## Disclaimer
 
-Listen is not affiliated with or endorsed by YouTube, Google, Spotify, SoundCloud or Pandora. Use it only for content you have the right to download.
+Listen is not affiliated with or endorsed by YouTube, Google, Spotify, SoundCloud, Pandora or X. Use it only for content you have the right to download.
 
 ## License
 

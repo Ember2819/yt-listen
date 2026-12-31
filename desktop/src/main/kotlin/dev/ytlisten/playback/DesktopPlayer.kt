@@ -8,6 +8,7 @@ import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Settings
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.XId
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.sameQueueAs
 import dev.ytlisten.data.Engine
@@ -888,7 +889,7 @@ class DesktopPlayer internal constructor(
                 if (run.local) ignoreLocal = true
                 val backend = run.resolved?.backend
                 if (backend != null && (run.pcm.rejected || retries > 1) &&
-                    !NavidromeId.isSong(id) && !SoundCloudId.isTrack(id)) {
+                    !NavidromeId.isSong(id) && !SoundCloudId.isTrack(id) && !XId.isTrack(id)) {
                     exclusions.add(backend)
                 }
                 startDecode()

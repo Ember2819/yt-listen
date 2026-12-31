@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.XId
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -22,7 +23,7 @@ import java.util.concurrent.Future
 
 /**
  * Media sources for `ytlisten://track/<id>` items. YouTube audio and downloads are single files, which [files] plays
- * through [TrackResolver]. A SoundCloud track may stream over HLS instead, which is only known once it is resolved.
+ * through [TrackResolver]. A SoundCloud track or a video on X may stream over HLS instead, which is only known once it is resolved.
  */
 @UnstableApi
 class TrackSourceFactory(
@@ -38,7 +39,7 @@ class TrackSourceFactory(
         if (serverSourceKey != null) {
             return ServerTrackSource(files.createMediaSource(mediaItem), serverSourceKey, resolver.serverBuffers)
         }
-        return if (id != null && SoundCloudId.isTrack(id)) ResolvedTrackSource(id, mediaItem, files, hls, resolver, executor)
+        return if (id != null && (SoundCloudId.isTrack(id) || XId.isTrack(id))) ResolvedTrackSource(id, mediaItem, files, hls, resolver, executor)
         else files.createMediaSource(mediaItem)
     }
 

@@ -18,6 +18,7 @@ import dev.ytlisten.core.SortOrder
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.XId
 import dev.ytlisten.core.hasLocalAudioFile
 import dev.ytlisten.core.offlineDownloadStatus
 import dev.ytlisten.extract.YouTubeLinks
@@ -249,7 +250,7 @@ class RoomLibraryRepository(private val engine: Engine) : LibraryRepository {
         val now = System.currentTimeMillis()
         return db.withTransaction {
             val items = videos.filter {
-                !it.isLive && (YouTubeLinks.isVideoId(it.id) || SoundCloudId.isTrack(it.id) || NavidromeId.isSong(it.id))
+                !it.isLive && (YouTubeLinks.isVideoId(it.id) || SoundCloudId.isTrack(it.id) || XId.isTrack(it.id) || NavidromeId.isSong(it.id))
             }.distinctBy { it.id }
             if (playlistName != null) require(items.isNotEmpty()) { "No playable tracks" }
             val rows = items.mapIndexed { i, v ->

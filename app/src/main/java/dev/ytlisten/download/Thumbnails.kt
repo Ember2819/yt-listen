@@ -2,6 +2,7 @@ package dev.ytlisten.download
 
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.XId
 import dev.ytlisten.data.Storage
 import dev.ytlisten.extract.Http
 import dev.ytlisten.extract.useResponse
@@ -68,7 +69,7 @@ object Thumbnails {
         if (out.hasThumbnail() && sq.hasThumbnail()) return@withTrack out
         // Never fetch a stored signed server URL without the session that authorized it.
         if (NavidromeId.isSong(videoId) && session == null) return@withTrack null
-        val youtubeUrls = if (SoundCloudId.isTrack(videoId) || NavidromeId.isSong(videoId)) emptyList() else listOf(
+        val youtubeUrls = if (SoundCloudId.isTrack(videoId) || XId.isTrack(videoId) || NavidromeId.isSong(videoId)) emptyList() else listOf(
             "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
             "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
             "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",

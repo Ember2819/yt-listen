@@ -13,9 +13,10 @@ import kotlinx.coroutines.flow.map
 interface SearchRepository {
     suspend fun search(query: String, filter: SearchFilter, page: Any? = null): Page<SearchItem>
     suspend fun suggestions(query: String): List<String>
+    /** A YouTube channel, or an account on X by its [XId]. */
     suspend fun channel(channelIdOrUrl: String): ChannelDetails
     suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem>
-    /** Accepts a pasted youtube / youtu.be / music.youtube / shorts link. Returns null if not a recognised link. */
+    /** Accepts a pasted youtube / youtu.be / music.youtube / shorts link, or an X post, livestream or account. Returns null if not a recognised link. */
     suspend fun resolveLink(text: String): SearchItem?
     /** Metadata for several videos, in order; ids that fail to resolve are skipped. */
     suspend fun resolveVideos(ids: List<String>): List<VideoItem>

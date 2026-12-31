@@ -34,6 +34,7 @@ import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.XId
 import dev.ytlisten.core.YouTubePlaylist
 import dev.ytlisten.core.offlineDownloadStatus
 import dev.ytlisten.core.sameQueueAs
@@ -135,10 +136,21 @@ class FakeSearchRepository(
 
     override suspend fun channel(channelIdOrUrl: String): ChannelDetails {
         delay(latency)
+        if (XId.isAccount(channelIdOrUrl)) return xAccount(channelIdOrUrl)
         val channel = channels.firstOrNull { it.id == channelIdOrUrl } ?: channels.first()
         val own = videos.filter { it.channelId == channel.id }
         val rest = videos.filterNot { it.channelId == channel.id }.map { it.copy(channelId = channel.id, channelName = channel.name, id = it.id + "-c") }
         return ChannelDetails(channel, art(5), Page(own + rest, 1))
+    }
+
+    private fun xAccount(id: String): ChannelDetails {
+        val channel = channels.first().copy(id = id, videoCount = -1)
+        val posts = videos.mapIndexed { i, video ->
+            // Every third one is a past livestream.
+            val own = checkNotNull(if (i % 3 == 1) XId.broadcast("sample$i") else XId.video("${i + 1}", 1))
+            video.copy(id = own, channelId = id, channelName = channel.name)
+        }
+        return ChannelDetails(channel, art(5), Page(posts, null))
     }
 
     override suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem> {

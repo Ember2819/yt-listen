@@ -4,6 +4,7 @@ import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.LibraryImportResult
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.XId
 import dev.ytlisten.extract.YouTubeLinks
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
@@ -32,7 +33,7 @@ import java.util.zip.GZIPOutputStream
  * daily listening stats, settings and Navidrome sign-in details. Legacy Navidrome song IDs include their account
  * namespace when known. Navidrome cover links are signed with the account's token (sometimes its password), so no
  * Navidrome thumbnail is ever written. YouTube thumbnails are rebuilt from the video id, and only SoundCloud's
- * public CDN artwork links are kept.
+ * and X's public CDN artwork links are kept.
  *
  * Importing never deletes or overwrites what is already there: see [LibraryImportPlanner].
  */
@@ -156,7 +157,7 @@ internal object LibraryBackup {
     private val CHANNEL_ID = Regex("^[A-Za-z0-9_-]{1,100}$")
     internal val MATCH_KEY = Regex("^[0-9a-f]{64}$")
     /** Public image CDNs whose links carry no account data. Anything else (proxies, private servers) is dropped. */
-    private val PUBLIC_IMAGE_HOSTS = listOf("sndcdn.com", "ytimg.com", "ggpht.com", "googleusercontent.com")
+    private val PUBLIC_IMAGE_HOSTS = listOf("sndcdn.com", "ytimg.com", "ggpht.com", "googleusercontent.com", "twimg.com")
 
     @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
@@ -165,7 +166,7 @@ internal object LibraryBackup {
         encodeDefaults = false
     }
 
-    fun isSupportedTrackId(id: String) = YouTubeLinks.isVideoId(id) || SoundCloudId.isTrack(id) || NavidromeId.isSong(id)
+    fun isSupportedTrackId(id: String) = YouTubeLinks.isVideoId(id) || SoundCloudId.isTrack(id) || XId.isTrack(id) || NavidromeId.isSong(id)
 
     /** Keep a stable identity across title edits without putting the previous title in a backup. */
     fun legacyMatchKey(id: String, title: String, addedAt: Long): String {
@@ -361,9 +362,9 @@ internal object LibraryBackup {
 
     /**
      * The thumbnail link worth keeping for a track: none for YouTube (rebuilt from the id) or Navidrome (signed with
-     * the server account), and SoundCloud's own artwork only when it's a plain public CDN link.
+     * the server account), and SoundCloud's or X's own artwork only when it's a plain public CDN link.
      */
-    fun exportedThumbnail(id: String, url: String?): String? = if (SoundCloudId.isTrack(id)) publicImage(url) else null
+    fun exportedThumbnail(id: String, url: String?): String? = if (SoundCloudId.isTrack(id) || XId.isTrack(id)) publicImage(url) else null
 
     /** [url] when it's an https link on a public image CDN with no credentials, query or fragment; else null. */
     fun publicImage(url: String?): String? {

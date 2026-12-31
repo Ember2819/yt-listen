@@ -47,6 +47,9 @@ sourceSets.main {
     resources.include("font/**", "raw/font_license_ofl.txt", "listen/**")
 }
 
+// Media samples shared with the phone's tests.
+sourceSets.test { resources.srcDir("../app/src/sharedTest/resources") }
+
 // Room needs the shipped schema history to generate auto-migrations. Don't let a
 // parallel desktop build write into Android's committed schema directory.
 val prepareRoomSchemas by tasks.registering(Sync::class) {

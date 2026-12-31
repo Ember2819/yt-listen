@@ -14,6 +14,7 @@ import dev.ytlisten.core.MusicLinkKind
 import dev.ytlisten.core.MusicLinkMatches
 import dev.ytlisten.core.MusicService
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.XId
 import dev.ytlisten.core.YouTubePlaylist
 import dev.ytlisten.platform.AppLog
 import kotlinx.coroutines.CancellationException
@@ -79,8 +80,8 @@ object Chain {
 
 /**
  * Resolves a playable audio URL for a video through NewPipe → Piped → Invidious → yt-dlp, with a short-lived cache.
- * A SoundCloud track ([SoundCloudId]) only ever resolves through [soundCloud], and a song on the listener's Navidrome
- * server ([NavidromeId]) only through [navidrome].
+ * A SoundCloud track ([SoundCloudId]) only ever resolves through [soundCloud], a video on X ([XId]) through [x], and a
+ * song on the listener's Navidrome server ([NavidromeId]) through [navidrome].
  */
 class StreamResolver(
     private val settings: SettingsRepository,
@@ -90,6 +91,7 @@ class StreamResolver(
     val ytDlp: YtDlpBackend,
     private val soundCloud: SoundCloudBackend = SoundCloudBackend(),
     private val navidrome: NavidromeBackend? = null,
+    private val x: XBackend = XBackend(),
     /** Told the chapters of every stream resolved, none included. */
     private val onChapters: (id: String, chapters: List<Chapter>) -> Unit = { _, _ -> },
 ) {
@@ -109,9 +111,10 @@ class StreamResolver(
         if (useCache) {
             cache.get(videoId, q, sessionId, exclude)?.let { return it }
         }
-        // SoundCloud tracks and server songs have one source, so a rejected URL is retried there with a fresh one
+        // SoundCloud tracks, videos on X and server songs have one source, so a rejected URL is retried there with a fresh one
         // rather than excluded.
         val backends = if (SoundCloudId.isTrack(videoId)) listOf(soundCloud)
+        else if (XId.isTrack(videoId)) listOf(x)
         else if (NavidromeId.isSong(videoId)) listOfNotNull(navidrome)
         else buildList<StreamBackend> {
             add(newPipe); add(piped); add(invidious)
@@ -120,7 +123,7 @@ class StreamResolver(
         val (stream, _) = Chain.firstSuccess("resolve $videoId", backends, timeoutMs = {
             when (it) {
                 is YtDlpBackend -> 120_000L // first run unpacks Python
-                is NewPipeBackend, is SoundCloudBackend, is NavidromeBackend -> 25_000L
+                is NewPipeBackend, is SoundCloudBackend, is XBackend, is NavidromeBackend -> 25_000L
                 else -> 40_000L // instance rotation tries several instances
             }
         }) { it.resolve(videoId, q) }
@@ -137,7 +140,7 @@ class StreamResolver(
     }
 }
 
-/** [SearchRepository] over NewPipe → Piped → Invidious. Pages are always continued by the backend that produced them. */
+/** [SearchRepository] over NewPipe → Piped → Invidious, and [x] for accounts on X. Pages are always continued by the backend that produced them. */
 class ChainSearchRepository(
     private val newPipe: NewPipeBackend,
     private val piped: PipedBackend,
@@ -145,6 +148,7 @@ class ChainSearchRepository(
     private val resolver: StreamResolver,
     /** Where music links' song lists are read from. Songs are only ever searched for on YouTube. */
     musicSources: List<MusicLinkSource>? = null,
+    private val x: XClient = XClient(),
 ) : SearchRepository {
     // A local library launch shouldn't initialize TLS and read the platform certificate store.
     private val musicSources by lazy { musicSources ?: listOf(SpotifyClient(), SoundCloudClient(), PandoraClient()) }
@@ -183,12 +187,14 @@ class ChainSearchRepository(
     }
 
     override suspend fun channel(channelIdOrUrl: String): ChannelDetails {
+        XId.username(channelIdOrUrl)?.let { return x.channel(it) }
         val ref = toRef(channelIdOrUrl) ?: throw IllegalArgumentException("Not a YouTube channel: $channelIdOrUrl")
         val (r, b) = Chain.firstSuccess("channel", channelBackends, ::timeout) { it.channel(ref) }
         return r.copy(videos = r.videos.wrap(b.name))
     }
 
     override suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem> {
+        XId.username(channelId)?.let { return x.videos(it, page as? XClient.Cursor) }
         if (page is PageToken) {
             val b = channelBackends.first { it.name == page.backend }
             val r = try {
@@ -206,6 +212,7 @@ class ChainSearchRepository(
 
     override suspend fun resolveLink(text: String): SearchItem? {
         val trimmed = text.trim()
+        XLinks.parse(trimmed)?.let { return x.open(it) }
         val parsed = YouTubeLinks.parse(trimmed) ?: return null
         val isRawToken = !trimmed.contains('/') && !trimmed.contains('.')
         return try {
@@ -232,7 +239,7 @@ class ChainSearchRepository(
             channelName = s.channelName ?: "",
             channelId = s.channelId,
             durationSec = s.durationSec,
-            thumbnailUrl = if (SoundCloudId.isTrack(id)) s.thumbnailUrl else YouTubeLinks.videoThumbnail(id),
+            thumbnailUrl = if (SoundCloudId.isTrack(id) || XId.isTrack(id)) s.thumbnailUrl else YouTubeLinks.videoThumbnail(id),
             isLive = s.isLive,
         )
     }
