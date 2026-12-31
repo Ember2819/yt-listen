@@ -12,6 +12,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Zero leaves the start to the player: that is the beginning of a recording, but the latest moment of a livestream. */
+internal fun startPosition(savedMs: Long): Long = if (savedMs > 0) savedMs else C.TIME_UNSET
+
 /** What a livestream needs from the player that a recording doesn't. Add it as a listener to [player]. */
 internal class LivePlayback(
     private val player: Player,

@@ -116,7 +116,7 @@ regular YouTube video search, and `extract/TrackMatcher.kt` picks the upload of 
 length within seconds; no unasked-for live/cover/sped-up versions). The matches are ordinary `VideoItem`s, so the
 shared-link sheet, library, downloads and player treat them like any YouTube video.
 
-### YouTube livestreams
+## YouTube livestreams
 
 A channel's Live tab is a list of its own (`SearchRepository.channelLivestreams`), because YouTube leaves streams out of
 its videos. Streams that haven't started are dropped: NewPipe and Piped list them as videos without a length, dated in
