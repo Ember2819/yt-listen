@@ -39,7 +39,7 @@ class SoundCloudBackend : StreamBackend {
                 // DJ sets often have their tracklist in the description.
                 chapters = Chapters.of(emptyList(), runCatching { track.description?.content }.getOrNull(), track.length),
                 thumbnailUrl = runCatching { NewPipeBackend.bestImage(track.thumbnails) }.getOrNull(), // some have no artwork
-                isHls = best.extra == DeliveryMethod.HLS,
+                isHls = best.isHls,
                 lifetimeMs = URL_LIFETIME_MS,
             )
         }
@@ -59,9 +59,9 @@ class SoundCloudBackend : StreamBackend {
                     MediaFormat.M4A -> "audio/mp4" to "m4a"
                     else -> return@mapNotNull null // Ogg Opus over HLS is something ExoPlayer can't play
                 }
-                AudioCandidate(s.content, mime, ext, s.averageBitrate.coerceAtLeast(0) * 1000, -1, false, s.deliveryMethod)
+                AudioCandidate(s.content, mime, ext, s.averageBitrate.coerceAtLeast(0) * 1000, -1, isOpus = false, isHls = hls)
             }
-            return AudioPicker.pick(candidates.sortedBy { it.extra == DeliveryMethod.HLS }, quality)
+            return AudioPicker.pick(candidates.sortedBy { it.isHls }, quality)
         }
     }
 }

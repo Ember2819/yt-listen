@@ -28,6 +28,8 @@ class ShufflingPlayerTest {
     private var playWhenReady = false
     private var playbackState = Player.STATE_IDLE
     private var playerError: ExoPlaybackException? = null
+    private var live = false
+    private var wentLive = false
 
     /** Models playlist navigation and the app-visible playback state. */
     @Suppress("UNCHECKED_CAST")
@@ -38,6 +40,9 @@ class ShufflingPlayerTest {
             "getCurrentMediaItemIndex" -> currentIndex
             "getPreviousMediaItemIndex" -> previousMediaItemIndex()
             "getPlaybackState" -> playbackState
+            "isCurrentMediaItemLive" -> live
+            "hasPreviousMediaItem" -> previousMediaItemIndex() != C.INDEX_UNSET
+            "seekToDefaultPosition" -> { wentLive = true; null }
             "getPlayWhenReady" -> playWhenReady
             "getPlayerError" -> playerError
             "getShuffleModeEnabled" -> shuffle
@@ -152,6 +157,19 @@ class ShufflingPlayerTest {
         assertEquals(0, currentIndex)
         assertEquals(0, preparedIndex)
         assertEquals(listOf("download", "stream"), ids())
+    }
+
+    @Test fun previousInALivestreamGoesBackToLiveUnlessThereIsAnEarlierItem() {
+        val player = ShufflingPlayer(exo)
+        player.setMediaItems(arrayListOf(item("before"), item("live")), 1, 3_000_000L)
+        live = true
+        player.seekToPrevious()
+        assertEquals(0, currentIndex)
+        assertFalse(wentLive)
+
+        player.seekToPrevious()
+        assertEquals(0, currentIndex)
+        assertTrue(wentLive)
     }
 
     @Test fun previousFromAFailedPausedItemSelectsThePreviousItemWithRepeatOne() {

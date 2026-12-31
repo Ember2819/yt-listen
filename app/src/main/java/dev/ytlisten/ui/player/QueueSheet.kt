@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.canSaveQueue
+import dev.ytlisten.core.isLiveStream
 import dev.ytlisten.core.upNextIndices
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
@@ -244,7 +245,7 @@ internal fun QueueSheet(state: PlayerState, onDismiss: () -> Unit) {
                                     }
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        formatDuration(entry.track.durationSec),
+                                        if (entry.track.isLiveStream) "Live" else formatDuration(entry.track.durationSec),
                                         style = Slate.type.mono,
                                         color = if (isCurrent) colors.accent else colors.textTertiary,
                                         maxLines = 1,

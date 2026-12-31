@@ -155,11 +155,16 @@ class InvidiousBackend(context: PlatformContext) : SearchBackend, ChannelBackend
         return channelVideosPage(channelId, c?.continuation, c?.name)
     }
 
-    private suspend fun channelVideosPage(channelId: String, continuation: String?, name: String?): Page<VideoItem> {
+    override suspend fun channelLivestreams(channelId: String, page: Any?): Page<VideoItem> {
+        val c = page as? ChannelCursor
+        return channelVideosPage(channelId, c?.continuation, c?.name, tab = "streams")
+    }
+
+    private suspend fun channelVideosPage(channelId: String, continuation: String?, name: String?, tab: String = "videos"): Page<VideoItem> {
         val q = continuation?.let { "?continuation=${enc(it)}" } ?: ""
-        return api("/api/v1/channels/$channelId/videos$q") { o, a, _ ->
+        return api("/api/v1/channels/$channelId/$tab$q") { o, a, _ ->
             val arr = o?.arrAt("videos") ?: a ?: throw java.io.IOException("Malformed response")
-            val videos = arr.mapNotNull { it.obj()?.let { v -> mapVideo(v, name, channelId) } }
+            val videos = arr.mapNotNull { it.obj() }.filterNot { tab == "streams" && it.bool("isUpcoming") == true }.mapNotNull { mapVideo(it, name, channelId) }
             Page(videos, o?.str("continuation")?.let { ChannelCursor(channelId, it, name) })
         }
     }
@@ -193,7 +198,6 @@ class InvidiousBackend(context: PlatformContext) : SearchBackend, ChannelBackend
         val (r, base) = pool.withInstance(null, perInstanceTimeoutMs = 12_000) { base ->
             val o = Http.apiClient.getJson("$base/api/v1/videos/$videoId?local=true").obj() ?: throw java.io.IOException("Malformed response")
             o.str("error")?.let { throw java.io.IOException(it.lineSequence().first().take(120)) }
-            if (o.bool("liveNow") == true) throw IllegalStateException("Live streams can't be saved")
             val candidates = o.arrAt("adaptiveFormats")?.mapNotNull { it.obj() }
                 ?.filter { (it.str("type") ?: "").startsWith("audio/") && it.str("url") != null }
                 ?.filter { f -> f.objAt("audioTrack")?.bool("audioIsDefault") != false }
@@ -210,10 +214,15 @@ class InvidiousBackend(context: PlatformContext) : SearchBackend, ChannelBackend
                         isOpus = "opus" in type,
                     )
                 } ?: emptyList()
-            val best = AudioPicker.pick(candidates, quality) ?: throw IllegalStateException("No audio streams found")
+            val live = o.bool("liveNow") == true
+            val best = (if (live) null else AudioPicker.pick(candidates, quality))
+                ?: HlsMaster.candidate(absolutize(o.str("hlsUrl"), base), quality)
+                ?: throw IllegalStateException("No audio streams found")
             best to o
         }
         val (best, o) = r
+        val live = o.bool("liveNow") == true
+        val duration = if (live) -1 else o.long("lengthSeconds") ?: -1
         return ResolvedStream(
             url = best.url,
             mimeType = best.mimeType,
@@ -226,9 +235,13 @@ class InvidiousBackend(context: PlatformContext) : SearchBackend, ChannelBackend
             title = o.str("title"),
             channelName = o.str("author"),
             channelId = o.str("authorId"),
-            durationSec = o.long("lengthSeconds") ?: -1,
+            durationSec = duration,
             thumbnailUrl = YouTubeLinks.videoThumbnail(videoId, "hqdefault"),
-            chapters = Chapters.of(emptyList(), o.str("description"), o.long("lengthSeconds") ?: -1),
+            isLive = live,
+            isHls = best.isHls,
+            mayBePartial = best.isHls && !live,
+            lifetimeMs = LIVE_LIFETIME_MS.takeIf { live },
+            chapters = Chapters.of(emptyList(), o.str("description"), duration),
         )
     }
 }

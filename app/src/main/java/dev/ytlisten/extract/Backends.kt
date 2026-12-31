@@ -27,6 +27,8 @@ interface ChannelBackend : Backend {
     /** [ref] is a [ChannelRef]. */
     suspend fun channel(ref: ChannelRef): ChannelDetails
     suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem>
+    /** The channel's Live tab: what is on now, then past streams. Scheduled ones are left out, as there is nothing to play yet. */
+    suspend fun channelLivestreams(channelId: String, page: Any?): Page<VideoItem>
 }
 
 interface StreamBackend : Backend {
@@ -61,15 +63,23 @@ data class ResolvedStream(
     /** How long [url] works for, when the backend knows better than [expiresAt]'s guess. */
     val lifetimeMs: Long? = null,
     val chapters: List<Chapter> = emptyList(),
+    /** The recording may still be missing its beginning: YouTube takes a while to process a stream that has just ended. */
+    val mayBePartial: Boolean = false,
 ) {
-    /** googlevideo URLs carry an `expire` epoch-seconds param; otherwise assume ~5h. */
+    /** googlevideo URLs carry an `expire` time in epoch seconds, as a parameter or in the path; otherwise assume ~5h. */
     val expiresAt: Long
         get() {
             if (lifetimeMs != null) return resolvedAt + lifetimeMs
-            val exp = Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()
+            val exp = Regex("[?&/]expire[=/](\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()
             return if (exp != null) exp * 1000 - 5 * 60_000 else resolvedAt + 5 * 3600_000L
         }
 }
+
+/** How long to go by a live stream's address. It works for hours, but the stream can end at any moment and become a recording. */
+internal const val LIVE_LIFETIME_MS = 10 * 60_000L
+
+/** The stream is still on, so there is no whole recording to save yet. */
+class StillLiveException : java.io.IOException("Still live. You can save it once the stream has ended.")
 
 /** Opaque page token wrapping a backend-specific cursor, so a page is always continued by the backend that made it. */
 data class PageToken(val backend: String, val cursor: Any)
@@ -107,7 +117,7 @@ data class AudioCandidate(
     val bitrate: Int,
     val contentLength: Long,
     val isOpus: Boolean,
-    val extra: Any? = null,
+    val isHls: Boolean = false,
 )
 
 object AudioPicker {

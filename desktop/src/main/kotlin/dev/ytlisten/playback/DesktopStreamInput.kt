@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** One capability URL for FFmpeg. Signed upstream URLs and request headers stay in this process. */
-internal class DesktopStreamInput(stream: ResolvedStream) : Closeable {
+internal class DesktopStreamInput(stream: ResolvedStream, private val live: DesktopLiveWindow? = null) : Closeable {
     private val hls = stream.isHls
     private val upstream = stream.url.toHttpUrlOrNull()?.takeIf(HttpUrl::hasNoUserInfo)
         ?: throw IOException("Invalid stream address")
@@ -93,7 +93,9 @@ internal class DesktopStreamInput(stream: ResolvedStream) : Closeable {
     private fun forward(exchange: HttpExchange, route: DesktopStreamRoutes.Route) {
         var target = route.url
         repeat(8) {
-            val request = Request.Builder().url(target).header("Accept-Encoding", "identity")
+            val request = Request.Builder().url(target)
+            // A livestream's playlist is fetched every few seconds, and is a hundred times smaller compressed.
+            if (!route.playlist) request.header("Accept-Encoding", "identity")
             for ((key, value) in headers) {
                 if (key.equals("User-Agent", true) || upstream.sameOrigin(target)) request.header(key, value)
             }
@@ -135,7 +137,8 @@ internal class DesktopStreamInput(stream: ResolvedStream) : Closeable {
         if (route.playlist) {
             val text = body.byteStream().readNBytes(MAX_MANIFEST_BYTES + 1)
             if (text.size > MAX_MANIFEST_BYTES) throw IOException("Stream playlist is too large")
-            val rewritten = routes.rewrite(text.toString(Charsets.UTF_8), response.request.url).toByteArray()
+            val playlist = text.toString(Charsets.UTF_8).let { live?.trim(it) ?: it }
+            val rewritten = routes.rewrite(playlist, response.request.url).toByteArray()
             exchange.responseHeaders.set("Content-Type", "application/vnd.apple.mpegurl")
             downstream {
                 exchange.sendResponseHeaders(200, rewritten.size.toLong())

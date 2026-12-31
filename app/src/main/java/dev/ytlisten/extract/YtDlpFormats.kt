@@ -30,7 +30,8 @@ internal fun parseYtDlpStream(output: String, source: String): ResolvedStream {
     } catch (_: SerializationException) {
         throw IOException("yt-dlp returned invalid metadata")
     }
-    if (o.bool("is_live") == true) throw IllegalStateException("Live streams can't be saved")
+    val live = o.bool("is_live") == true
+    val hls = o.str("protocol")?.startsWith("m3u8") == true
     val url = o.str("url")?.takeIf {
         val parsed = it.toHttpUrlOrNull()
         parsed != null && parsed.username.isEmpty() && parsed.password.isEmpty()
@@ -45,7 +46,7 @@ internal fun parseYtDlpStream(output: String, source: String): ResolvedStream {
             fields.str(key)?.takeIf { value -> value.all { it == '\t' || it in ' '..'~' } }?.let { key to it }
         }.toMap()
     }.orEmpty()
-    val duration = o.long("duration") ?: -1
+    val duration = if (live) -1 else o.long("duration") ?: -1
     return ResolvedStream(
         url = url,
         mimeType = when (ext) {
@@ -67,7 +68,10 @@ internal fun parseYtDlpStream(output: String, source: String): ResolvedStream {
         channelId = o.str("channel_id"),
         durationSec = duration,
         thumbnailUrl = o.str("thumbnail"),
-        isHls = o.str("protocol")?.startsWith("m3u8") == true,
+        isLive = live,
+        isHls = hls,
+        mayBePartial = hls && !live,
+        lifetimeMs = LIVE_LIFETIME_MS.takeIf { live },
         chapters = Chapters.of(
             o.arrAt("chapters").orEmpty().mapNotNull { it.obj() }.mapNotNull { c ->
                 c.str("start_time")?.toDoubleOrNull()?.let { Chapter((it * 1000).toLong(), c.str("title").orEmpty()) }

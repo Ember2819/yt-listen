@@ -1,5 +1,6 @@
 package dev.ytlisten.playback
 
+import androidx.media3.common.C
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -11,6 +12,11 @@ class QueueStartTest {
         assertEquals(QueueStart(0, 0), QueueStart.forSave(3, 150_000, ended = true))
         assertEquals(QueueStart(3, 150_000), QueueStart.forSave(3, 150_000, ended = false))
         assertEquals(QueueStart(1, 0), QueueStart.forSave(1, -1, ended = false))
+    }
+
+    @Test fun theBeginningIsLeftToThePlayerSoALivestreamStartsLive() {
+        assertEquals(C.TIME_UNSET, startPosition(0))
+        assertEquals(5_000L, startPosition(5_000))
     }
 
     @Test fun keepsThePlaceWhenNothingIsGone() {

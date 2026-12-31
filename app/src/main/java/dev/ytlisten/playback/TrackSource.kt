@@ -22,8 +22,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 /**
- * Media sources for `ytlisten://track/<id>` items. YouTube audio and downloads are single files, which [files] plays
- * through [TrackResolver]. A SoundCloud track or a video on X may stream over HLS instead, which is only known once it is resolved.
+ * Media sources for `ytlisten://track/<id>` items. Downloads and most streams are single files, which [files] plays
+ * through [TrackResolver]. Livestreams, SoundCloud tracks and videos on X may come over HLS instead, which is only
+ * known once they are resolved.
  */
 @UnstableApi
 class TrackSourceFactory(
@@ -39,7 +40,7 @@ class TrackSourceFactory(
         if (serverSourceKey != null) {
             return ServerTrackSource(files.createMediaSource(mediaItem), serverSourceKey, resolver.serverBuffers)
         }
-        return if (id != null && (SoundCloudId.isTrack(id) || XId.isTrack(id))) ResolvedTrackSource(id, mediaItem, files, hls, resolver, executor)
+        return if (id != null) ResolvedTrackSource(id, mediaItem, files, hls, resolver, executor)
         else files.createMediaSource(mediaItem)
     }
 

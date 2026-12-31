@@ -12,6 +12,7 @@ import dev.ytlisten.extract.AllSourcesFailedException
 import dev.ytlisten.extract.Chain
 import dev.ytlisten.extract.ErrorText
 import dev.ytlisten.extract.ResolvedStream
+import dev.ytlisten.extract.StillLiveException
 import dev.ytlisten.platform.AppLog
 import dev.ytlisten.platform.elapsedRealtime
 import kotlinx.coroutines.CancellationException
@@ -104,6 +105,7 @@ internal class TrackDownload(private val engine: Engine) {
                 finishWithFallback(id, settings.enableYtDlpFallback, failures)
                 return@coroutineScope
             }
+            if (stream.isLive) throw StillLiveException()
             session?.checkCurrent()
             if (session != null && !serverThumbnailStarted && stream.thumbnailUrl != null) {
                 launchThumb(id, stream.thumbnailUrl, session)

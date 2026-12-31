@@ -36,6 +36,7 @@ import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
 import dev.ytlisten.core.XId
 import dev.ytlisten.core.YouTubePlaylist
+import dev.ytlisten.core.isLiveStream
 import dev.ytlisten.core.offlineDownloadStatus
 import dev.ytlisten.core.sameQueueAs
 import dev.ytlisten.core.upNextIndices
@@ -156,6 +157,13 @@ class FakeSearchRepository(
     override suspend fun channelVideos(channelId: String, page: Any?): Page<VideoItem> {
         delay(latency)
         return Page(videos.map { it.copy(id = "${it.id}-p$page", channelId = channelId) }, null)
+    }
+
+    override suspend fun channelLivestreams(channelId: String, page: Any?): Page<VideoItem> {
+        delay(latency)
+        val past = videos.mapIndexed { i, video -> video.copy(id = "past${i}stream".padEnd(11, '-').take(11), channelId = channelId, uploadedText = "Streamed ${video.uploadedText}") }
+        val onAir = SampleData.livestream.copy(channelId = channelId, thumbnailUrl = art(0))
+        return Page(listOf(onAir) + past.drop(1), null)
     }
 
     override suspend fun resolveLink(text: String): SearchItem? {
@@ -351,6 +359,8 @@ class FakeLibraryRepository(
     override suspend fun clearListeningStats() = listenState.update { emptyList() }
 }
 
+private const val LIVE_WINDOW_MS = 3_600_000L
+
 class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerController {
     private var lastOccurrence = 0L
     private fun occurrences(count: Int) = List(count) { ++lastOccurrence }
@@ -378,7 +388,8 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
                 if (timedOut) value.value = s.copy(isPlaying = false, sleepTimerEndsAt = null)
                 else if (s.isPlaying) {
                     val next = s.positionMs + (500 * s.speed).toLong()
-                    if (next >= s.durationMs) next() else value.value = s.copy(positionMs = next)
+                    if (s.isLive) value.value = s.copy(positionMs = next.coerceAtMost(s.durationMs - 15_000))
+                    else if (next >= s.durationMs) next() else value.value = s.copy(positionMs = next)
                 }
             }
         }
@@ -396,9 +407,10 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
                 shuffle = newQueueShuffle ?: it.shuffle,
                 currentIndex = if (track == null) -1 else index,
                 isPlaying = track != null,
-                positionMs = 0,
-                durationMs = (track?.durationSec ?: 0) * 1000,
+                positionMs = if (track?.isLiveStream == true) LIVE_WINDOW_MS - 15_000 else 0,
+                durationMs = if (track?.isLiveStream == true) LIVE_WINDOW_MS else (track?.durationSec ?: 0) * 1000,
                 bufferedMs = (track?.durationSec ?: 0) * 600,
+                isLive = track?.isLiveStream == true,
             )
         }
     }
@@ -416,6 +428,7 @@ class FakePlayerController(initial: List<Track>, simulate: Boolean) : PlayerCont
         if (s.queue.isNotEmpty()) show(s.queue, (s.currentIndex - 1 + s.queue.size) % s.queue.size)
     }
     override fun seekTo(positionMs: Long) = value.update { it.copy(positionMs = positionMs) }
+    override fun seekToLive() = value.update { it.copy(positionMs = it.durationMs - 15_000) }
     override fun skipToQueueIndex(index: Int) = show(value.value.queue, index)
     override fun playNext(track: Track) = addTracks(listOf(track), playNext = true)
     override fun addToQueue(tracks: List<Track>) = addTracks(tracks, playNext = false)

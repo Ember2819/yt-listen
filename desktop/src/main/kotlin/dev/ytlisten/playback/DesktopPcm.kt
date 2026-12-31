@@ -60,7 +60,7 @@ internal data class DesktopAudioOptions(val speed: Float, val skipSilence: Boole
 
 internal sealed interface DesktopDecoderInput {
     class Local(val file: File) : DesktopDecoderInput
-    class Loopback(val url: String, val hls: Boolean) : DesktopDecoderInput
+    class Loopback(val url: String, val hls: Boolean, val live: Boolean = false) : DesktopDecoderInput
 }
 
 internal fun desktopFfmpegCommand(
@@ -79,11 +79,13 @@ internal fun desktopFfmpegCommand(
             if (input.hls) {
                 val extensions = "m3u8,key,ts,aac,ac3,ec3,eac3,mp3,mp4,m4a,m4s,cmfa,fmp4,flac,ogg,oga,wav"
                 addAll(listOf("-f", "hls", "-allowed_extensions", extensions))
+                // The playlist begins where playback does.
+                if (input.live) addAll(listOf("-live_start_index", "0"))
             }
             input.url
         }
     }
-    if (positionMs > 0) {
+    if (positionMs > 0 && (input as? DesktopDecoderInput.Loopback)?.live != true) {
         addAll(listOf("-ss", "${positionMs / 1000}.${(positionMs % 1000).toString().padStart(3, '0')}"))
     }
     addAll(listOf("-threads", "2", "-i", url, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1"))
@@ -188,16 +190,16 @@ internal class DesktopPcmRun(
         progressAt = elapsedRealtime()
     }
 
-    suspend fun play(file: File?, remote: ResolvedStream?, allowEmpty: Boolean = false): Boolean {
+    suspend fun play(file: File?, remote: ResolvedStream?, allowEmpty: Boolean = false, live: DesktopLiveWindow? = null): Boolean {
         var child: Process? = null
         try {
             val input = synchronized(lock) {
                 checkActive()
                 if (file != null) DesktopDecoderInput.Local(file)
                 else {
-                    val bridge = DesktopStreamInput(checkNotNull(remote))
+                    val bridge = DesktopStreamInput(checkNotNull(remote), live)
                     stream = bridge
-                    DesktopDecoderInput.Loopback(bridge.url, remote.isHls)
+                    DesktopDecoderInput.Loopback(bridge.url, remote.isHls, live != null)
                 }
             }
             child = synchronized(lock) {

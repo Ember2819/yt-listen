@@ -109,6 +109,8 @@ import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.behindLiveMs
+import dev.ytlisten.core.isLiveStream
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
 import dev.ytlisten.ui.common.LocalNav
@@ -187,9 +189,9 @@ internal fun NowPlaying(
             val actionsInHeader = landscape && maxHeight < 390.dp
             val space = spectrumSpace(landscape, compact)
             val controls: @Composable ColumnScope.() -> Unit = {
-                TitleBlock(track, compact, onCollapse)
+                TitleBlock(track, state.isLive, compact, onCollapse)
                 Spacer(Modifier.height(if (compact) 2.dp else 12.dp))
-                SeekSection(clock, chapters) { onOverlay(PlayerOverlay.Chapters) }
+                SeekSection(clock, state.isLive, chapters) { onOverlay(PlayerOverlay.Chapters) }
                 Spacer(Modifier.height(if (compact) 0.dp else 6.dp))
                 Transport(state, compact)
                 if (!actionsInHeader) {
@@ -427,7 +429,7 @@ private fun Modifier.centredOnLine(line: Dp) = layout { measurable, constraints 
 }
 
 @Composable
-private fun TitleBlock(track: Track, compact: Boolean, onCollapse: () -> Unit) {
+private fun TitleBlock(track: Track, onAir: Boolean, compact: Boolean, onCollapse: () -> Unit) {
     val library = LocalDeps.current.library
     val app = LocalApp.current
     val nav = LocalNav.current
@@ -443,7 +445,11 @@ private fun TitleBlock(track: Track, compact: Boolean, onCollapse: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp)) {
         if (shown.localPath == null) {
             Text(
-                if (saved && shown.downloadState != DownloadState.STREAMING) "Streaming · ${downloadStatusText(shown)}" else "Streaming",
+                when {
+                    onAir -> "Live"
+                    saved && shown.downloadState != DownloadState.STREAMING -> "Streaming · ${downloadStatusText(shown)}"
+                    else -> "Streaming"
+                },
                 Modifier.padding(bottom = 2.dp),
                 style = Slate.type.small,
                 color = colors.accent,
@@ -466,7 +472,7 @@ private fun TitleBlock(track: Track, compact: Boolean, onCollapse: () -> Unit) {
                         haptics.toggle(!shown.favorite)
                         app.perform { library.setFavorite(shown.id, !shown.favorite) }
                     }
-                } else {
+                } else if (!onAir && !shown.isLiveStream) {
                     AddButton(false, { app.add(shown.asVideo()) }, Modifier.padding(2.dp))
                 }
             }
@@ -554,7 +560,7 @@ private fun FavouriteToggle(favourite: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun SeekSection(clock: PlaybackClock, chapters: List<Chapter>, onChapters: () -> Unit) {
+private fun SeekSection(clock: PlaybackClock, live: Boolean, chapters: List<Chapter>, onChapters: () -> Unit) {
     val player = LocalDeps.current.player
     val haptics = rememberHaptics()
     var scrub by remember { mutableStateOf<Float?>(null) }
@@ -583,6 +589,13 @@ private fun SeekSection(clock: PlaybackClock, chapters: List<Chapter>, onChapter
             dither = LocalDitherAccents.current,
             marks = marks,
         )
+        if (live) {
+            LiveTimes(clock, { scrub }) {
+                haptics.tick()
+                player.seekToLive()
+            }
+            return@Box
+        }
         val elapsed by remember(clock) {
             derivedStateOf { formatMs(scrub?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs) }
         }
@@ -604,6 +617,38 @@ private fun SeekSection(clock: PlaybackClock, chapters: List<Chapter>, onChapter
                 }
             }
             Text(remaining, style = Slate.type.mono, color = Slate.colors.textTertiary)
+        }
+    }
+}
+
+/** How far behind a livestream playback is, with the way back. A livestream has no beginning or end to count from. */
+@Composable
+private fun LiveTimes(clock: PlaybackClock, scrub: () -> Float?, onLive: () -> Unit) {
+    val colors = Slate.colors
+    val behind by remember(clock) {
+        derivedStateOf {
+            val position = scrub()?.let { (it * clock.durationMs).toLong() } ?: clock.positionMs
+            // Whole seconds, so the label only changes when it reads differently.
+            behindLiveMs(position, clock.durationMs) / 1000 * 1000
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, top = 28.dp).height(28.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (behind > 0) "−${formatMs(behind)}" else "Live",
+            Modifier.weight(1f),
+            style = Slate.type.mono,
+            color = if (scrub() != null || behind == 0L) colors.accent else colors.textSecondary,
+        )
+        if (behind > 0) {
+            Text(
+                "Go to live",
+                Modifier
+                    .clip(RoundedCornerShape(Radius.s))
+                    .tappable(onLive, role = Role.Button)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                style = Slate.type.small,
+                color = colors.accent,
+            )
         }
     }
 }

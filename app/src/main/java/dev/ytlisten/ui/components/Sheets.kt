@@ -72,6 +72,7 @@ import dev.ytlisten.core.NavidromeServer
 import dev.ytlisten.core.Playlist
 import dev.ytlisten.core.Track
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.isLiveStream
 import dev.ytlisten.ui.common.ClipboardMemory
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalDeps
@@ -167,7 +168,7 @@ fun VideoActionsSheet(video: VideoItem, onDismiss: () -> Unit, showChannelAction
             add(SongAction(Icons.AutoMirrored.Rounded.QueueMusic, "Add to queue", { close { app.enqueue(video) } }, short = "Queue"))
             if (inLibrary) {
                 add(SongAction(Icons.Rounded.TaskAlt, "In your library", {}, short = "Saved", enabled = false))
-            } else {
+            } else if (!video.isLive) {
                 add(SongAction(Icons.Rounded.Add, "Add to library", { close { app.add(video) } }, short = "Save"))
             }
             val channelId = video.channelId
@@ -286,10 +287,10 @@ fun TrackActionsSheet(
                     description = "Favourite",
                     active = favourite,
                 ))
-            } else {
+            } else if (!current.isLiveStream) {
                 add(SongAction(Icons.Rounded.Add, "Add to library", { close { app.add(current.asVideo()) } }, short = "Save"))
             }
-            add(SongAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", { picking = true }, short = "Playlist"))
+            if (saved || !current.isLiveStream) add(SongAction(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", { picking = true }, short = "Playlist"))
             if (saved && streaming) {
                 add(SongAction(Icons.Rounded.ArrowDownward, "Download for offline listening", { close { app.download(current) } }, short = "Download"))
             }
@@ -354,7 +355,7 @@ fun TrackActionsSheet(
         }
         val meta = listOfNotNull(
             current.durationSec.takeIf { it > 0 }?.let(::formatDuration),
-            if (saved) downloadStatusText(current) else "Streaming",
+            if (saved) downloadStatusText(current) else if (current.isLiveStream) "Live" else "Streaming",
         ).joinToString(" · ")
         SongMenu(current.thumbnailUrl, current.id, current.title, current.channelName, meta, actions, danger)
     }

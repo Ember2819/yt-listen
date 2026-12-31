@@ -30,7 +30,7 @@ kotlin {
             "**/download/DownloadActionReceiver.kt", "**/download/DownloadScheduler.kt",
             "**/download/DownloadWorker.kt",
             "**/extract/YtDlpBackend.kt",
-            "**/playback/HapticBass.kt", "**/playback/MediaControllerPlayer.kt", "**/playback/MediaItems.kt",
+            "**/playback/HapticBass.kt", "**/playback/LivePlayback.kt", "**/playback/MediaControllerPlayer.kt", "**/playback/MediaItems.kt",
             "**/playback/PlaybackBookmarks.kt", "**/playback/PlaybackSearch.kt", "**/playback/PlaybackService.kt",
             "**/playback/QueueOccurrences.kt", "**/playback/ShufflingPlayer.kt", "**/playback/SpectrumTap.kt",
             "**/playback/TrackResolver.kt", "**/playback/TrackSource.kt",

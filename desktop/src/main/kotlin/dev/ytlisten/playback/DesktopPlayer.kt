@@ -2,6 +2,7 @@ package dev.ytlisten.playback
 
 import dev.ytlisten.core.AudioSpectrum
 import dev.ytlisten.core.DownloadState
+import dev.ytlisten.core.LIVE_EDGE_MS
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.PlayerState
@@ -10,6 +11,7 @@ import dev.ytlisten.core.Settings
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.XId
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.behindLiveMs
 import dev.ytlisten.core.sameQueueAs
 import dev.ytlisten.data.Engine
 import dev.ytlisten.data.ListeningClockSample
@@ -52,6 +54,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** One command loop owns queue and clock state. A child on IO owns each active decode. */
 class DesktopPlayer internal constructor(
     private val engine: Engine,
+    private val resolve: suspend (id: String, exclude: Set<String>, useCache: Boolean) -> ResolvedStream =
+        { id, exclude, useCache -> engine.resolver.resolve(id, exclude = exclude, useCache = useCache) },
     private val sinkFactory: () -> DesktopPcmSink = ::DesktopJavaSoundSink,
 ) : PlayerController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -92,6 +96,8 @@ class DesktopPlayer internal constructor(
     private var position = 0L
     private var duration = 0L
     private var buffered = 0L
+    /** When what is playing was live, on the [elapsedRealtime] clock. Null unless the current track is a livestream. */
+    private var liveMoment: Long? = null
     private var playing = false
     private var buffering = false
     private var ended = false
@@ -107,11 +113,12 @@ class DesktopPlayer internal constructor(
     private var queueIds = emptyList<String>()
     private val current get() = entries.getOrNull(index)
 
-    private class Attempt(val session: Long?) {
+    private class Attempt(val session: Long?, val start: Long) {
         @Volatile var remoteSession: Long? = null
         @Volatile var resolved: ResolvedStream? = null
         @Volatile var decoding = false
         @Volatile var local = false
+        @Volatile var live: DesktopLiveWindow? = null
         lateinit var pcm: DesktopPcmRun
         lateinit var job: Job
         var playedMs = 0L
@@ -303,6 +310,7 @@ class DesktopPlayer internal constructor(
             isPlaying = playing, isBuffering = buffering, positionMs = position,
             durationMs = duration, bufferedMs = buffered, speed = speed, shuffle = shuffle, repeat = repeat,
             sleepTimerEndsAt = sleepEndsAt, sleepAtEndOfTrack = sleepOccurrence != null,
+            isLive = liveMoment != null,
         )
     }
 
@@ -328,6 +336,7 @@ class DesktopPlayer internal constructor(
 
     private fun saveBookmark(completed: Boolean = false) {
         val track = currentTrack() ?: return
+        if (liveMoment != null) return
         if (!completed && duration <= LONG_TRACK_MS) return
         val bookmark = if (completed || duration - position < 15_000) 0 else position
         saves.enqueue { safely("Couldn't save playback position") { engine.library.savePosition(track.id, bookmark) } }
@@ -335,7 +344,7 @@ class DesktopPlayer internal constructor(
 
     private fun saveSnapshot() {
         if (!canPersist) return
-        val start = QueueStart.forSave(index.coerceAtLeast(0), position, ended)
+        val start = QueueStart.forSave(index.coerceAtLeast(0), if (liveMoment != null) 0 else position, ended)
         val snapshot = PlaybackSnapshot(
             queueIds = queueIds, index = start.index, positionMs = start.positionMs, shuffle = shuffle,
             repeat = repeat, speed = speed, streams = entries.queuedStreams(),
@@ -507,6 +516,10 @@ class DesktopPlayer internal constructor(
         if (next != null && next != index) select(next, resume = true, play = attempt != null || failed)
     }
 
+    override fun seekToLive() = command {
+        if (liveMoment != null) seek(duration)
+    }
+
     override fun previous() = command {
         if (current == null) return@command
         val previous = when {
@@ -514,10 +527,11 @@ class DesktopPlayer internal constructor(
             repeat == RepeatMode.ALL && entries.size > 1 -> entries.lastIndex
             else -> null
         }
-        if (previous != null && (position <= 3_000 || failed)) {
+        // The start of a livestream is only as far back as it goes, which is no place to go back to.
+        if (previous != null && (position <= 3_000 || failed || liveMoment != null)) {
             select(previous, resume = true, play = attempt != null || failed)
         } else if (!failed) {
-            seek(0)
+            seek(if (liveMoment != null) duration else 0)
         }
     }
 
@@ -529,7 +543,7 @@ class DesktopPlayer internal constructor(
         if (current?.occurrence != occurrence) return@command
         val delta = offsetMicros / 1_000
         val target = position.coerceAtMost(Long.MAX_VALUE - delta.coerceAtLeast(0)) + delta
-        if (duration > 0 && target > duration) selectNext() else seek(target.coerceAtLeast(0))
+        if (duration > 0 && target > duration && liveMoment == null) selectNext() else seek(target.coerceAtLeast(0))
     }
 
     internal fun seekToOccurrence(occurrence: Long, positionMs: Long) = command {
@@ -547,6 +561,7 @@ class DesktopPlayer internal constructor(
         stopDecode()
         position = boundPosition(ms)
         buffered = position
+        if (liveMoment != null) liveMoment = elapsedRealtime() - behindLiveMs(position, duration)
         ended = false
         sleptAtEnd = false
         if (wasPlaying) startDecode() else publish()
@@ -567,6 +582,7 @@ class DesktopPlayer internal constructor(
 
     private fun resetSelection() {
         stopped.value = false
+        liveMoment = null
         ended = false
         sleptAtEnd = false
         counted = false
@@ -607,12 +623,15 @@ class DesktopPlayer internal constructor(
         val track = currentTrack() ?: return
         stopped.value = false
         val id = track.id
-        val start = position
+        // A livestream has moved on since it was paused, maybe past the point of going back.
+        val behind = liveMoment?.let { elapsedRealtime() - it }
+        if (behind != null && speed > 1f && behind <= LIVE_EDGE_MS) speed = 1f
+        val start = if (behind != null) 0 else position
         val expectedDuration = duration
         val useLocal = !ignoreLocal
         val account = engine.navidromeStore
         val session = account.sessionId.takeIf { NavidromeId.isSong(id) }
-        val run = Attempt(session)
+        val run = Attempt(session, start)
         val options = DesktopAudioOptions(speed, settings.skipSilence, settings.normalizeVolume)
         run.pcm = DesktopPcmRun(start, options, { volume * sleepGain }, {
             run.remoteSession?.let { it == account.sessionId } ?: true
@@ -636,14 +655,22 @@ class DesktopPlayer internal constructor(
                         return@launch
                     }
                     run.resolved = cached ?: withTimeout(90_000) {
-                        engine.resolver.resolve(id, exclude = exclude, useCache = !retrying && exclude.isEmpty())
+                        resolve(id, exclude, !retrying && exclude.isEmpty())
                     }
+                }
+                val stream = run.resolved
+                if (stream?.isLive == true) {
+                    run.live = DesktopLiveWindow(behind?.takeIf { it < expectedDuration } ?: 0)
+                } else if (behind != null) {
+                    submit { onStreamEnded(run) }
+                    return@launch
                 }
                 if (isStale(run)) Outcome.STALE else {
                     run.pcm.starting()
                     run.decoding = true
                     val decoded = run.pcm.play(
-                        file, run.resolved, allowEmpty = expectedDuration > 0 && start >= expectedDuration,
+                        file, run.resolved, allowEmpty = run.live == null && expectedDuration > 0 && start >= expectedDuration,
+                        live = run.live,
                     )
                     when {
                         isStale(run) -> Outcome.STALE
@@ -670,6 +697,18 @@ class DesktopPlayer internal constructor(
             }
             submit { onFinished(run, result) }
         }
+    }
+
+    /** The livestream is over, so what is left of it plays from its recording, which runs up to where the stream did. */
+    private suspend fun onStreamEnded(run: Attempt) {
+        if (attempt !== run) return
+        val behind = liveMoment?.let { elapsedRealtime() - it } ?: 0
+        run.resolved?.let { duration = it.durationSec.asDurationMs() }
+        stopDecode()
+        liveMoment = null
+        position = if (duration > 0) (duration - behind).coerceAtLeast(0) else 0
+        buffered = position
+        startDecode()
     }
 
     private suspend fun downloadedFile(id: String): File? {
@@ -725,6 +764,12 @@ class DesktopPlayer internal constructor(
             return
         }
         sample(run)
+        if (speed > 1f && liveMoment?.let { now - it < CAUGHT_UP_MS } == true) {
+            // Any faster and it would run out over and over.
+            speed = 1f
+            restartDecode()
+            return
+        }
         if (run.decoding && now - run.pcm.progressAt > DECODER_TIMEOUT_MS) {
             onFinished(run, if (run.resolved != null) Outcome.OFFLINE else Outcome.UNAVAILABLE)
             return
@@ -743,8 +788,17 @@ class DesktopPlayer internal constructor(
             pinnedSession = run.session
             if (it.durationSec > 0) duration = it.durationSec.asDurationMs()
         }
-        position = boundPosition(sample.positionMs)
-        buffered = boundPosition(sample.bufferedMs)
+        val live = run.live
+        if (live == null) {
+            position = boundPosition(sample.positionMs)
+            buffered = boundPosition(sample.bufferedMs)
+        } else live.startedAt?.let { startedAt ->
+            val moment = startedAt + sample.positionMs - run.start
+            liveMoment = moment
+            duration = live.lengthMs
+            position = boundPosition(duration - (elapsedRealtime() - moment))
+            buffered = boundPosition(position + sample.bufferedMs - sample.positionMs)
+        }
         val played = sample.playedMs - run.playedMs
         run.playedMs = sample.playedMs
         val now = elapsedRealtime()
@@ -823,10 +877,11 @@ class DesktopPlayer internal constructor(
             Outcome.END -> {
                 // The decoder knows the precise duration after a full pass, including skipped silence.
                 val actual = run.pcm.snapshot().positionMs
-                if (actual > 0) duration = actual
+                if (actual > 0 && run.live == null) duration = actual
                 position = duration
                 buffered = position
                 saveBookmark(completed = true)
+                liveMoment = null
                 if (sleepOccurrence != null) {
                     sleepOccurrence = null
                     sleptAtEnd = true
@@ -934,5 +989,7 @@ class DesktopPlayer internal constructor(
         const val MAX_RETRIES = 2
         const val FADE_MS = 8_000L
         const val DECODER_TIMEOUT_MS = 30_000L
+        /** Closer to live than this, a livestream has no more than the next segment ready. */
+        const val CAUGHT_UP_MS = 7_000L
     }
 }

@@ -23,7 +23,7 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
 
     data class Pinned(
         val uri: Uri, val headers: Map<String, String>, val local: Boolean, val expiresAt: Long,
-        val backend: String?, val isHls: Boolean = false, val sessionId: Long? = null,
+        val backend: String?, val isHls: Boolean = false, val sessionId: Long? = null, val isLive: Boolean = false,
     )
 
     private val pinned = ConcurrentHashMap<String, Pinned>()
@@ -64,7 +64,7 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
                 if (sessionId != null && sessionId != engine.navidromeStore.sessionId) {
                     throw IOException("The server account changed during playback")
                 }
-                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend, s.isHls, sessionId)
+                Pinned(Uri.parse(s.url), s.headers, false, s.expiresAt, s.backend, s.isHls, sessionId, s.isLive)
             }
         }
     } catch (e: IOException) {
@@ -81,7 +81,8 @@ class TrackResolver(private val engine: Engine) : ResolvingDataSource.Resolver {
     /** Forget the resolution for [id]; if [rejected], also skip the backend that produced the failing URL. */
     fun invalidate(id: String, rejected: Boolean) {
         val p = pinned.remove(id)
-        if (rejected && p != null && !p.local && p.backend != null) {
+        // An address that has run its time says nothing about the backend it came from.
+        if (rejected && p != null && !p.local && p.backend != null && p.expiresAt > System.currentTimeMillis()) {
             excluded.getOrPut(id) { ConcurrentHashMap.newKeySet() }.add(p.backend)
         }
         engine.resolver.invalidate(id)

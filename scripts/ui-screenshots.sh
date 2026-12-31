@@ -81,6 +81,8 @@ capture 18-sync 8 --es screen sync
 capture 19-sync-code 8 --es screen sync-code --es theme light
 capture 06-stats 8 --es screen stats
 capture 07-channel 9 --es screen channel
+tap "Livestreams"; sleep 3; shot 22-channel-livestreams
+capture 23-now-playing-live 9 --es screen live
 capture 18-x-account 9 --es screen x
 tap "Livestreams"; sleep 2; shot 19-x-livestreams
 capture 08-playlist 8 --es screen playlist

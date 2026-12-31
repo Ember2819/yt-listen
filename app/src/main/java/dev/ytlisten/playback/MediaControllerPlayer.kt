@@ -21,6 +21,7 @@ import dev.ytlisten.core.PlayerController
 import dev.ytlisten.core.PlayerState
 import dev.ytlisten.core.RepeatMode
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.behindLiveMs
 import dev.ytlisten.core.sameQueueAs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -230,7 +231,7 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
         val current = queue.getOrNull(index)
         val extras = c.sessionExtras
         val sleepAt = extras.getLong(Commands.EXTRA_SLEEP_ENDS_AT, 0L).takeIf { it > System.currentTimeMillis() }
-        val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: ((current?.durationSec ?: 0L) * 1000)
+        val duration = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: ((current?.durationSec ?: 0L).coerceAtLeast(0) * 1000)
         _state.value = PlayerState(
             current = current,
             queue = queue,
@@ -247,6 +248,7 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
             speed = c.playbackParameters.speed,
             sleepTimerEndsAt = sleepAt,
             sleepAtEndOfTrack = extras.getBoolean(Commands.EXTRA_SLEEP_END_OF_TRACK, false),
+            isLive = c.isCurrentMediaItemLive,
         )
     }
 
@@ -318,8 +320,18 @@ class MediaControllerPlayer(context: Context, private val library: LibraryReposi
     override fun next() = exec { it.seekToNext() }
     override fun previous() = exec { it.seekToPrevious() }
     override fun seekTo(positionMs: Long) = exec {
+        // The last seconds of a livestream aren't there to play yet.
+        if (it.isCurrentMediaItemLive && it.duration != C.TIME_UNSET && behindLiveMs(positionMs, it.duration) == 0L) {
+            it.seekToDefaultPosition()
+            return@exec publish()
+        }
         // Naming the item makes this work before it has loaded too (a restored queue, say), when a plain seek is ignored.
         it.seekTo(it.currentMediaItemIndex, positionMs.coerceAtLeast(0))
+        publish()
+    }
+
+    override fun seekToLive() = exec {
+        it.seekToDefaultPosition()
         publish()
     }
 
