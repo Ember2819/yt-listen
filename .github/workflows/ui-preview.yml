@@ -1,6 +1,7 @@
 # Builds the debug APK on any branch other than master, runs the unit tests, and captures
-# screenshots of the sample-data demo screen (DemoActivity) on an emulator. The APK and the
-# screenshots are uploaded as artifacts. Releases are still built by release.yml.
+# screenshots of the sample-data demo screen (DemoActivity) on an emulator, where the instrumented
+# tests run too. The APK and the screenshots are uploaded as artifacts. Releases are still built by
+# release.yml.
 name: UI preview
 
 on:
@@ -55,7 +56,10 @@ jobs:
           profile: pixel_7
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash scripts/ui-screenshots.sh screenshots
+          # Downloads and playback that need Android's own media framework, after the screenshots.
+          script: |
+            bash scripts/ui-screenshots.sh screenshots
+            ./gradlew --no-daemon :app:connectedDebugAndroidTest
 
       - uses: actions/upload-artifact@v4
         if: always()

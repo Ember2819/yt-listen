@@ -24,7 +24,7 @@ import dev.ytlisten.ui.preview.FakeContainer
  * the visualizer. For screenshots and design review:
  *
  *   adb shell am start -n dev.ytlisten.debug/dev.ytlisten.debug.DemoActivity \
- *     --es screen <home|search|library|settings|stats|channel|playlist|player|empty> \
+ *     --es screen <home|search|library|settings|stats|channel|x|playlist|player|empty> \
  *     [--es theme <system|light|dark|black>] [--es palette <SLATE|GRAPHITE|...>] [--ez dither true]
  */
 class DemoActivity : ComponentActivity() {
@@ -50,6 +50,7 @@ class DemoActivity : ComponentActivity() {
             "settings" -> SettingsRoute
             "stats" -> StatsRoute
             "channel" -> ChannelRoute("UCslowharbour000000000001")
+            "x" -> ChannelRoute("x-slowharbour")
             "playlist" -> PlaylistRoute(1)
             else -> HomeRoute
         }

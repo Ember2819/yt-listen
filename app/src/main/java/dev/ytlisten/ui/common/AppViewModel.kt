@@ -22,6 +22,7 @@ import dev.ytlisten.core.sourceUrl
 import dev.ytlisten.extract.MusicLinkException
 import dev.ytlisten.extract.MusicLinks
 import dev.ytlisten.extract.PlaylistUnavailableException
+import dev.ytlisten.extract.XLinks
 import dev.ytlisten.extract.YouTubeLinks
 import dev.ytlisten.ui.components.ToastState
 import dev.ytlisten.ui.server.serverStatus
@@ -560,12 +561,12 @@ class AppViewModel internal constructor(
                     onFailure = { link.value = LinkState.Failed(text, friendlyError(it), true) },
                 )
             } else {
-                val target = findYouTubeLink(text) ?: text.trim()
+                val target = findYouTubeLink(text) ?: XLinks.find(text) ?: text.trim()
                 link.value = LinkState.Resolving(target)
                 attempt { deps.search.resolveLink(target) }.fold(
                     onSuccess = { item ->
                         link.value = if (item != null) LinkState.Found(item)
-                        else LinkState.Failed(target, "That doesn't look like a YouTube video, playlist or channel link.", false)
+                        else LinkState.Failed(target, "That doesn't look like a YouTube or X link Listen can open.", false)
                     },
                     onFailure = { link.value = LinkState.Failed(target, friendlyError(it), true) },
                 )

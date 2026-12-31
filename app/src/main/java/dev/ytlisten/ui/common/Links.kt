@@ -11,7 +11,9 @@ import android.view.textclassifier.TextClassifier
 import androidx.core.content.FileProvider
 import dev.ytlisten.core.SoundCloudId
 import dev.ytlisten.core.Track
+import dev.ytlisten.core.XId
 import dev.ytlisten.extract.MusicLinks
+import dev.ytlisten.extract.XLinks
 import dev.ytlisten.extract.YouTubeLinks
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -27,10 +29,10 @@ fun findYouTubeLink(text: String?): String? =
     text?.let { youtubeUrl.find(it)?.value?.trimEnd('.', ',', ')', ']') }
 
 /**
- * The first link inside arbitrary text that Listen can open: YouTube, or a Spotify, SoundCloud or Pandora link
- * (see [MusicLinks]).
+ * The first link inside arbitrary text that Listen can open: YouTube, a Spotify, SoundCloud or Pandora link
+ * (see [MusicLinks]), or a post, livestream or account on X (see [XLinks]).
  */
-fun findSupportedLink(text: String?): String? = findYouTubeLink(text) ?: MusicLinks.find(text)
+fun findSupportedLink(text: String?): String? = findYouTubeLink(text) ?: MusicLinks.find(text) ?: XLinks.find(text)
 
 /** Remembers links this app put on the clipboard so we never offer them back to the user. */
 object ClipboardMemory {
@@ -50,7 +52,7 @@ object ClipboardMemory {
     }
 
     /**
-     * A YouTube, Spotify, SoundCloud or Pandora link currently on the clipboard. The content is only read once per clip, and on
+     * A YouTube, Spotify, SoundCloud, Pandora or X link currently on the clipboard. The content is only read once per clip, and on
      * Android 12+ only when the system already classified it as containing a URL, so we do not
      * trigger the "pasted from clipboard" notice for unrelated text.
      */
@@ -93,7 +95,7 @@ fun shareLink(context: Context, title: String, url: String) {
 
 /**
  * Shares a playlist as its name followed by `watch_videos` links, which YouTube opens as playlists, and the links of
- * its SoundCloud tracks, in the playlist's order. Listen offers to save the whole thing back as a playlist (see [YouTubeLinks.collection]).
+ * its SoundCloud tracks and videos on X, in the playlist's order. Listen offers to save the whole thing back as a playlist (see [YouTubeLinks.collection]).
  */
 fun sharePlaylist(context: Context, name: String, all: List<Track>) {
     // Songs on a private server have no public link, so they're left out.
@@ -117,7 +119,7 @@ fun shareTracks(context: Context, all: List<Track>) {
         else -> shareLink(
             context,
             plural(tracks.size, "track"),
-            tracks.joinToString("\n\n") { "${it.title}\n${SoundCloudId.url(it.id) ?: YouTubeLinks.shortVideoUrl(it.id)}" },
+            tracks.joinToString("\n\n") { "${it.title}\n${SoundCloudId.url(it.id) ?: XId.url(it.id) ?: YouTubeLinks.shortVideoUrl(it.id)}" },
         )
     }
 }

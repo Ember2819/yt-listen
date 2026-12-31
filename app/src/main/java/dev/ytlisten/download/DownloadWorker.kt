@@ -16,6 +16,7 @@ import androidx.work.WorkerParameters
 import dev.ytlisten.ListenActivity
 import dev.ytlisten.core.DownloadState
 import dev.ytlisten.core.SoundCloudId
+import dev.ytlisten.core.XId
 import dev.ytlisten.core.NavidromeId
 import dev.ytlisten.core.hasLocalAudioFile
 import dev.ytlisten.data.Engine
@@ -142,7 +143,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val id = track.id
         // If yt-dlp only failed at *resolving*, a direct download won't do better.
         val ytDlpResolveFailed = failures.any { it.first == engine.ytDlp.name && it.second !is StreamRejectedException }
-        if (!ytDlpEnabled || SoundCloudId.isTrack(id) || NavidromeId.isSong(id) || ytDlpResolveFailed || failures.all { ErrorText.isNetwork(it.second) }) {
+        if (!ytDlpEnabled || SoundCloudId.isTrack(id) || XId.isTrack(id) || NavidromeId.isSong(id) || ytDlpResolveFailed || failures.all { ErrorText.isNetwork(it.second) }) {
             throw Chain.failed("download", failures.distinctBy { it.first })
         }
         try {

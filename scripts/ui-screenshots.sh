@@ -50,6 +50,21 @@ shot() {
   { echo "=== $1"; adb logcat -d '*:E' 2>/dev/null | grep -v -E 'chatty|GoogleApiManager|Finsky|gms' | tail -n 80; } >> "$OUT/errors.txt"
 }
 
+# Taps the first element with exactly this text. A dump needs a quiet moment, so give it a few tries.
+tap() {
+  local at x1 y1 x2 y2
+  for _ in 1 2 3 4 5 6; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+    at="$(adb shell cat /sdcard/ui.xml 2>/dev/null | grep -oE " text=\"$1\"[^>]*bounds=\"[^\"]*\"" | head -1 | grep -oE 'bounds="[^"]*"' | grep -oE '[0-9]+' | tr '\n' ' ')"
+    read -r x1 y1 x2 y2 <<<"$at"
+    if [[ -n "${y2:-}" ]]; then
+      adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+      return 0
+    fi
+  done
+  echo "!! nothing to tap: $1"
+}
+
 capture() {
   local name="$1" wait="$2"; shift 2
   open_screen "$@"
@@ -64,8 +79,19 @@ capture 04-library 8 --es screen library
 capture 05-settings 8 --es screen settings
 capture 06-stats 8 --es screen stats
 capture 07-channel 9 --es screen channel
+capture 18-x-account 9 --es screen x
+tap "Livestreams"; sleep 2; shot 19-x-livestreams
 capture 08-playlist 8 --es screen playlist
 capture 09-empty 5 --es screen empty
+
+# Search for an X account: pick the X chip, then type a username.
+open_screen --es screen search
+sleep 4
+tap "X"; sleep 1
+adb shell input text "slowharbour"
+sleep 2; shot 20-search-x
+adb shell input keyevent 66
+sleep 5; shot 21-search-x-opened
 
 # The chapter list, opened by its name under the seek bar. A dump needs a quiet moment, so give it a few tries.
 open_screen --es screen player

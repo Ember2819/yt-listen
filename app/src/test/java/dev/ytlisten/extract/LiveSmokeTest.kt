@@ -159,4 +159,44 @@ class LiveSmokeTest {
         for (b in piped) println("PIPED $b: " + runCatching { Http.apiClient.getJson("$b/streams/dQw4w9WgXcQ").obj()?.arrAt("audioStreams")?.size?.let { "$it audio streams" } ?: "no audioStreams" }.getOrElse { ErrorText.short(it) })
         for (b in inv) println("INVIDIOUS $b: " + runCatching { Http.apiClient.getJson("$b/api/v1/videos/dQw4w9WgXcQ?local=true").obj()?.arrAt("adaptiveFormats")?.size?.let { "$it formats" } ?: "no formats" }.getOrElse { ErrorText.short(it) })
     }
+
+    @Test fun xAccountsListResolveAndDownload() = runBlocking {
+        live()
+        val x = XClient()
+        val backend = XBackend(x)
+        // An account that posts both videos and livestreams.
+        val first = x.channel("SpaceX")
+        println("X: ${first.channel}")
+        var page = first.videos
+        val items = page.items.toMutableList()
+        repeat(2) {
+            page = x.videos("SpaceX", page.nextPage as? XClient.Cursor ?: return@repeat)
+            items += page.items
+        }
+        items.forEach { println("X:   ${it.id} ${it.durationSec}s live=${it.isLive} ${it.uploadedText} \"${it.title}\"") }
+        assertTrue(items.isNotEmpty())
+
+        val video = items.first { !dev.ytlisten.core.XId.isLivestream(it.id) }
+        val stream = backend.resolve(video.id, AudioQuality.BEST)
+        println("X VIDEO: ${stream.bitrate}bps ${stream.url.substringBefore('?')}")
+        val out = File.createTempFile("ytlisten-x", ".part")
+        try {
+            dev.ytlisten.download.HlsDownloader().join(stream, out) {}
+            println("X VIDEO: ${out.length()} bytes for ${video.durationSec}s")
+            assertTrue(out.length() > video.durationSec * 2_000)
+        } finally {
+            out.delete()
+        }
+
+        val replay = items.firstOrNull { dev.ytlisten.core.XId.isLivestream(it.id) && !it.isLive } ?: return@runBlocking println("X: no replay listed")
+        val s = backend.resolve(replay.id, AudioQuality.BEST)
+        val playlist = Http.client.newCall(okhttp3.Request.Builder().url(s.url).build()).await().use { checkNotNull(it.body).string() }
+        val segments = dev.ytlisten.download.HlsPlaylist.parse(s.url, playlist)
+        println("X REPLAY: ${replay.durationSec}s in ${segments.size} segments")
+        val segment = Http.client.newCall(okhttp3.Request.Builder().url(segments[segments.size / 2]).build()).await().use { checkNotNull(it.body).bytes() }
+        var kept = 0
+        with(dev.ytlisten.download.TransportStreamAudio { _, _, n -> kept += n }) { feed(segment, segment.size); finish() }
+        println("X REPLAY: kept $kept of ${segment.size} bytes")
+        assertTrue(kept in 1 until segment.size)
+    }
 }

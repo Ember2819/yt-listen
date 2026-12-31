@@ -272,6 +272,42 @@ class ChannelViewModelTest {
         assertFalse(model.selecting)
     }
 
+    @Test fun filteringAnXAccountPausesWhenPagesHaveNothingOfThatKind() = runTest {
+        val clip = video("x.v.1.1")
+        val live = video("x.b.live01")
+        val requests = mutableListOf<Any?>()
+        createModel(firstPage = { details(listOf(clip, live), 1) }) { token ->
+            requests += token
+            val n = token as Int
+            Page(listOf(video(if (n == 5) "x.b.live05" else "x.v.9.$n")), if (n < 6) n + 1 else null)
+        }
+        runCurrent()
+        model.startSelecting(clip.id)
+        model.selectKind(UploadKind.LIVESTREAMS)
+        assertEquals(listOf(live), model.shown)
+        assertFalse(model.selecting)
+        assertTrue(model.selection.isEmpty())
+        model.toggleAll()
+        assertEquals(setOf(live.id), model.selection)
+
+        repeat(5) { model.loadMore(); runCurrent() }
+        assertEquals(listOf<Any?>(1, 2, 3), requests)
+        assertTrue(model.pagingPaused)
+        assertEquals(5, model.videos.size)
+
+        // Asking for more goes on from there, and finding one lifts the pause.
+        model.loadMore(retry = true); runCurrent()
+        assertFalse(model.pagingPaused)
+        model.loadMore(); runCurrent()
+        assertEquals(listOf(live.id, "x.b.live05"), model.shown.map { it.id })
+        assertFalse(model.pagingPaused)
+
+        model.selectKind(UploadKind.VIDEOS)
+        assertEquals(5, model.shown.size)
+        model.selectKind(UploadKind.ALL)
+        assertEquals(model.videos, model.shown)
+    }
+
     private fun createModel(
         firstPage: suspend () -> ChannelDetails,
         library: LibraryRepository? = null,

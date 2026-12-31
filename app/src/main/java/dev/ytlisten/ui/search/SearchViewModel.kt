@@ -9,6 +9,8 @@ import dev.ytlisten.core.ChannelItem
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.SearchFilter
 import dev.ytlisten.core.SearchItem
+import dev.ytlisten.core.XId
+import dev.ytlisten.extract.XLinks
 import dev.ytlisten.ui.common.AppViewModel
 import dev.ytlisten.ui.common.UiDeps
 import dev.ytlisten.ui.common.attempt
@@ -40,6 +42,9 @@ data class SearchResults(
     val pagingPaused: Boolean = false,
 )
 
+/** How a visited X account is kept among recent searches: as its address, which also opens it from there. */
+internal const val X_RECENT = "x.com/"
+
 class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) : ViewModel() {
     var query by mutableStateOf("")
         private set
@@ -49,6 +54,10 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
         private set
 
     var filter by mutableStateOf(SearchFilter.ALL)
+        private set
+
+    /** Whether the field takes an X username rather than a YouTube search. */
+    var onX by mutableStateOf(false)
         private set
 
     var results by mutableStateOf(SearchResults())
@@ -88,7 +97,7 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
         if (text == submitted) return
         moreJob?.cancel()
         if (results.loadingMore) results = results.copy(loadingMore = false)
-        if (findSupportedLink(text) != null) return
+        if (onX || findSupportedLink(text) != null) return
 
         suggestionJob = viewModelScope.launch {
             delay(220)
@@ -132,7 +141,26 @@ class SearchViewModel(private val deps: UiDeps, private val app: AppViewModel) :
         load()
     }
 
+    /** The page of the X account [text] names, remembering it as a recent search. Null when it can't be a username. */
+    fun xAccount(text: String): String? {
+        val username = XLinks.username(text) ?: return null
+        app.perform("Couldn't remember that search") { deps.library.addRecentSearch(X_RECENT + username) }
+        return XId.account(username)
+    }
+
+    fun selectX() = switchTo(x = true)
+
+    /** What is typed stays, but means something else now, so it isn't looked up until it is submitted again. */
+    private fun switchTo(x: Boolean) {
+        if (onX == x) return
+        val typed = query
+        reset()
+        onX = x
+        onQueryChange(typed)
+    }
+
     fun selectFilter(value: SearchFilter) {
+        switchTo(x = false)
         if (value == filter) return
         filter = value
         if (submitted != null) load()

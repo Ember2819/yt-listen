@@ -75,6 +75,38 @@ class SearchViewModelTest {
         Dispatchers.resetMain()
     }
 
+    @Test fun anXUsernameOpensAnAccountWithoutSearchingYouTube() = runTest {
+        backgroundScope.launch { model.recents.collect {} }
+        model.selectX()
+        model.onQueryChange("@NASA")
+        advanceTimeBy(500) // asking for suggestions would fail the test
+        assertEquals("x-nasa", model.xAccount(model.query))
+        assertEquals("x-nasa", model.xAccount("https://x.com/NASA/media"))
+        assertNull(model.xAccount("two words"))
+        assertNull(model.xAccount("https://youtu.be/dQw4w9WgXcQ"))
+        runCurrent()
+        assertEquals("x.com/NASA", model.recents.value?.first())
+        assertNull(model.submitted)
+    }
+
+    @Test fun switchingToXKeepsWhatIsTypedAndDropsTheResults() = runTest {
+        lookup = { _, _, _ -> Page(emptyList(), null) }
+        suggest = { listOf("$it launch") }
+        model.submit("nasa")
+        runCurrent()
+        model.selectX()
+        assertTrue(model.onX)
+        assertEquals("nasa", model.query)
+        assertNull(model.submitted)
+
+        model.selectFilter(SearchFilter.VIDEOS)
+        advanceTimeBy(221)
+        assertFalse(model.onX)
+        assertEquals("nasa", model.query)
+        assertEquals(SearchFilter.VIDEOS, model.filter)
+        assertEquals(listOf("nasa launch"), model.suggestions)
+    }
+
     @Test fun removingARecentOnlyDeletesTheExactStoredQuery() = runTest {
         library.addRecentSearch("header")
         library.addRecentSearch("Header")

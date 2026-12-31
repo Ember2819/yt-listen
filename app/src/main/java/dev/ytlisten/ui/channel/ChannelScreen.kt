@@ -78,6 +78,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ytlisten.core.ChannelDetails
 import dev.ytlisten.core.SavedChannel
 import dev.ytlisten.core.VideoItem
+import dev.ytlisten.core.XId
 import dev.ytlisten.ui.common.LocalApp
 import dev.ytlisten.ui.common.LocalBottomInset
 import dev.ytlisten.ui.common.LocalNav
@@ -89,6 +90,7 @@ import dev.ytlisten.ui.common.rememberHaptics
 import dev.ytlisten.ui.common.shareLink
 import dev.ytlisten.ui.components.Artwork
 import dev.ytlisten.ui.components.PillStyle
+import dev.ytlisten.ui.components.Chip
 import dev.ytlisten.ui.components.ConfirmDialog
 import dev.ytlisten.ui.components.EmptyState
 import dev.ytlisten.ui.components.ErrorState
@@ -129,6 +131,7 @@ fun ChannelScreen(channelId: String) {
     var menu by remember { mutableStateOf<VideoItem?>(null) }
     var confirmAll by rememberSaveable { mutableStateOf(false) }
     val details = model.details
+    val onX = XId.isAccount(channelId)
     val density = LocalDensity.current
     val threshold = with(density) { (BannerHeight + 40.dp).roundToPx() }
     val scrolled by remember(state) {
@@ -138,7 +141,7 @@ fun ChannelScreen(channelId: String) {
     BackHandler(model.selecting) { model.stopSelecting() }
     val nextPage = model.nextPage
     if (nextPage != null && !model.loading && !model.loadingMore && model.moreError == null && !model.pagingPaused) {
-        if (model.videos.isEmpty()) {
+        if (model.shown.isEmpty()) {
             LaunchedEffect(nextPage) { model.loadMore() }
         } else {
             OnNearEnd(state, model.videos.size) { model.loadMore() }
@@ -154,7 +157,7 @@ fun ChannelScreen(channelId: String) {
             if (details == null) {
                 item(key = "pending") {
                     if (model.error != null) {
-                        ErrorState(model.error!!, model::load, Modifier.padding(top = status + 96.dp), "Couldn't open this channel")
+                        ErrorState(model.error!!, model::load, Modifier.padding(top = status + 96.dp), if (onX) "Couldn't open @${XId.username(channelId)}" else "Couldn't open this channel")
                     } else {
                         ChannelSkeleton(status)
                     }
@@ -182,11 +185,11 @@ fun ChannelScreen(channelId: String) {
                 item(key = "videosHeader") {
                     Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                         SectionHeader(
-                            "Videos",
+                            if (model.kind == UploadKind.LIVESTREAMS) "Livestreams" else "Videos",
                             Modifier.weight(1f),
-                            count = if (model.videos.isEmpty()) null else "${model.videos.size}${if (model.nextPage != null) "+" else ""}",
+                            count = if (model.shown.isEmpty()) null else "${model.shown.size}${if (model.nextPage != null) "+" else ""}",
                         )
-                        if (model.videos.isNotEmpty()) {
+                        if (model.shown.isNotEmpty()) {
                             CircleIconButton(
                                 if (model.selecting) Icons.Rounded.Close else Icons.Rounded.Checklist,
                                 if (model.selecting) "Stop selecting" else "Select videos",
@@ -197,7 +200,22 @@ fun ChannelScreen(channelId: String) {
                         }
                     }
                 }
-                items(model.videos, key = { it.id }) { video ->
+                if (onX) item(key = "kinds") {
+                    Column(Modifier.padding(horizontal = 20.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            UploadKind.entries.forEach { kind -> Chip(kind.label, model.kind == kind, { model.selectKind(kind) }) }
+                        }
+                        if (model.kind == UploadKind.LIVESTREAMS) {
+                            Text(
+                                "X sends replays with the picture, so an hour can use up to 500 MB of data. Listen keeps only the audio.",
+                                Modifier.padding(top = 4.dp, bottom = 6.dp),
+                                style = Slate.type.small,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+                items(model.shown, key = { it.id }) { video ->
                     VideoRow(
                         video,
                         onClick = {
@@ -226,9 +244,13 @@ fun ChannelScreen(channelId: String) {
                             PillButton("Load more", { model.loadMore(retry = true) })
                         }
                     }
-                    model.videos.isEmpty() && nextPage != null -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
-                    model.videos.isEmpty() -> item(key = "noVideos") {
-                        EmptyState(Illustration.Wave, "No videos", "This channel hasn't published anything we can play.")
+                    model.shown.isEmpty() && nextPage != null -> item(key = "more") { SkeletonRows(SkeletonKind.Video, 2) }
+                    model.shown.isEmpty() -> item(key = "noVideos") {
+                        when {
+                            !onX -> EmptyState(Illustration.Wave, "No videos", "This channel hasn't published anything we can play.")
+                            model.kind == UploadKind.LIVESTREAMS -> EmptyState(Illustration.Wave, "No livestreams", "None of the posts X shows signed-out visitors has a livestream you can replay.")
+                            else -> EmptyState(Illustration.Wave, "No videos", "None of the posts X shows signed-out visitors has a video.")
+                        }
                     }
                 }
             }
@@ -251,7 +273,7 @@ fun ChannelScreen(channelId: String) {
             DockedBar {
                 Text("${model.selection.size} selected", Modifier.weight(1f).padding(start = 12.dp), style = Slate.type.bodyStrong, maxLines = 1)
                 PillButton(
-                    if (model.selection.size == model.videos.size) "None" else "All",
+                    if (model.selection.size == model.shown.size) "None" else "All",
                     model::toggleAll,
                     style = PillStyle.Ghost,
                 )
@@ -263,11 +285,11 @@ fun ChannelScreen(channelId: String) {
     menu?.let { VideoActionsSheet(it, onDismiss = { menu = null }, showChannelAction = false) }
     if (confirmAll && details != null) {
         ConfirmDialog(
-            title = "Add ${plural(model.videos.size, "video")}?",
-            body = "Every video listed so far from ${details.channel.name} will be added and its audio downloaded." +
+            title = "Add ${plural(model.shown.size, if (model.kind == UploadKind.LIVESTREAMS) "livestream" else "video")}?",
+            body = "Everything listed so far from ${details.channel.name} will be added and its audio downloaded." +
                 if (model.nextPage != null) " Scroll further to include older uploads." else "",
             confirmLabel = "Add all",
-            onConfirm = { app.addAll(model.videos.map { it.withChannel(details) }) },
+            onConfirm = { app.addAll(model.shown.map { it.withChannel(details) }) },
             onDismiss = { confirmAll = false },
         )
     }
@@ -321,6 +343,7 @@ private fun ChannelHeader(
 ) {
     val colors = Slate.colors
     val channel = details.channel
+    val username = XId.username(channel.id)
     val intensity = LocalDither.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
@@ -360,7 +383,7 @@ private fun ChannelHeader(
                 Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (membershipLoaded) {
                         PillButton(
-                            if (saved == null) "Save channel" else "Saved",
+                            if (saved != null) "Saved" else if (username != null) "Save account" else "Save channel",
                             onToggleSave,
                             style = if (saved == null) PillStyle.Primary else PillStyle.Secondary,
                             icon = if (saved == null) Icons.Rounded.Add else Icons.Rounded.Check,
@@ -368,7 +391,7 @@ private fun ChannelHeader(
                         )
                         Spacer(Modifier.width(4.dp))
                     }
-                    CircleIconButton(Icons.Rounded.Share, "Share channel", onShare, style = CircleStyle.Tonal)
+                    CircleIconButton(Icons.Rounded.Share, if (username != null) "Share account" else "Share channel", onShare, style = CircleStyle.Tonal)
                 }
             }
             Text(
@@ -379,7 +402,8 @@ private fun ChannelHeader(
                 overflow = TextOverflow.Ellipsis,
             )
             val stats = buildList {
-                if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} subscribers")
+                if (username != null) add("@$username on X")
+                if (channel.subscriberCount >= 0) add("${formatCount(channel.subscriberCount)} ${if (username != null) "followers" else "subscribers"}")
                 if (channel.videoCount >= 0) add("${formatCount(channel.videoCount)} videos")
             }.joinToString(" · ")
             if (stats.isNotEmpty()) {
@@ -416,7 +440,12 @@ private fun ChannelHeader(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text("Auto-add new uploads", style = Slate.type.bodyStrong)
-                        Text("New videos are downloaded when you refresh.", Modifier.padding(top = 2.dp), style = Slate.type.small, color = colors.textSecondary)
+                        Text(
+                            if (username != null) "New videos over a minute and livestream replays are downloaded when you refresh." else "New videos are downloaded when you refresh.",
+                            Modifier.padding(top = 2.dp),
+                            style = Slate.type.small,
+                            color = colors.textSecondary,
+                        )
                     }
                     Spacer(Modifier.width(12.dp))
                     SlateToggle(enabled, null)
